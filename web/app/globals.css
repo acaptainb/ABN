@@ -320,3 +320,4 @@ dl.kv dd { margin: 0; }
 .portal-stop.next { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .portal-stop.done { opacity: .6; }
 button.big, .btn.big { min-height: 52px; font-size: 17px; padding: 12px 20px; flex: 1; border-radius: 12px; }
+.insight-row { padding: 12px 4px; border-bottom: 1px solid var(--line); }

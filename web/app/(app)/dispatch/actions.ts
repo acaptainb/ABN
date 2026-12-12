@@ -188,3 +188,18 @@ export async function addLoadNote(loadId: number, fd: FormData) {
   revalidatePath(`/dispatch/loads/${loadId}`);
   redirect(`/dispatch/loads/${loadId}`);
 }
+
+/** Assign a suggested truck (and its driver) to a load. */
+export async function assignTruck(loadId: number, truckId: number, personId: number | null) {
+  try {
+    await db(async (q) => {
+      await q(`update loads set truck_id = $2, person_id = $3, updated_note = 'Assigned from suggestions',
+                      dispatch_status = case when dispatch_status in ('new','available') then 'assigned' else dispatch_status end
+                where id = $1 and batch_id is null`, [loadId, truckId, personId]);
+    }, "dispatch.edit");
+  } catch (e) {
+    back(`/dispatch/loads/${loadId}`, (e as Error).message, true);
+  }
+  revalidatePath("/dispatch");
+  redirect(`/dispatch/loads/${loadId}?saved=${encodeURIComponent("Truck assigned.")}`);
+}

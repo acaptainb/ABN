@@ -9,5 +9,6 @@ export const NOTIFICATION_KINDS: Record<string, string> = {
   maintenance_due: "Maintenance due or overdue",
   alerts: "New money-leak alerts",
   load_assigned: "My new loads (drivers)",
+  insight: "Insights (unusual costs, MPG drops, losing lanes, idle trucks…)",
   driver_message: "Messages and paperwork from drivers",
 };

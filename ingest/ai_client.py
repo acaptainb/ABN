@@ -110,8 +110,9 @@ def _ollama(model: str, system: str, prompt: str, schema: dict, attachments: lis
     user: dict = {"role": "user", "content": f"{docs}\n\n{prompt}".strip()}
     if images:
         user["images"] = images
-    body = {"model": model, "stream": False, "format": schema, "keep_alive": os.environ.get("OLLAMA_KEEP_ALIVE", "24h"),
-            "options": {"temperature": 0, "num_ctx": int(os.environ.get("OLLAMA_NUM_CTX", "16384"))},
+    body = {"model": model, "stream": False, "format": schema, "think": os.environ.get("OLLAMA_THINK") == "1", "keep_alive": os.environ.get("OLLAMA_KEEP_ALIVE", "24h"),
+            "options": {"temperature": 0, "num_ctx": int(os.environ.get("OLLAMA_NUM_CTX", "16384")),
+                        "num_predict": int(os.environ.get("OLLAMA_NUM_PREDICT", "6000"))},   # hard cap: a looping model can't run forever
             "messages": [{"role": "system", "content": system}, user]}
     req = urllib.request.Request(f"{url}/api/chat", data=json.dumps(body).encode(), headers={"content-type": "application/json"})
     try:
@@ -124,6 +125,8 @@ def _ollama(model: str, system: str, prompt: str, schema: dict, attachments: lis
         raise RuntimeError(f"Local AI error {e.code}: {detail}") from e
     except urllib.error.URLError as e:
         raise RuntimeError(f"Local AI isn't running at {url} (start Ollama)") from e
+    if out.get("done_reason") == "length":
+        raise RuntimeError("The local AI's answer was cut off (too long) — try again or use a larger OLLAMA_NUM_PREDICT")
     return json.loads(out["message"]["content"])
 
 

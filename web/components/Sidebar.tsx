@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
-  IconLayoutDashboard, IconTool, IconTruck, IconUsers, IconGasStation, IconReceipt, IconAlertTriangle, IconMap2,
+  IconLayoutDashboard, IconBulb, IconTool, IconTruck, IconUsers, IconGasStation, IconReceipt, IconAlertTriangle, IconMap2,
   IconFileImport, IconCash, IconChartBar, IconFileInvoice, IconSparkles, IconInbox, IconSettings, IconClipboardList, IconRoute, IconFiles, IconLogout,
 } from "@tabler/icons-react";
 
@@ -20,6 +20,7 @@ const SECTIONS: { label: string; items: Item[] }[] = [
     { href: "/maintenance", label: "Maintenance", icon: IconTool, perms: ["maintenance.view"] },
     { href: "/documents", label: "Documents", icon: IconFiles, perms: ["documents.view"] },
     { href: "/alerts", label: "Alerts", icon: IconAlertTriangle, perms: ["alerts.view"] },
+    { href: "/insights", label: "Insights", icon: IconBulb, perms: ["dashboard.view", "reports.view", "finance.view", "maintenance.view"] },
     { href: "/ai", label: "ABN AI", icon: IconSparkles, perms: ["ai.view"] },
   ]},
   { label: "Money", items: [

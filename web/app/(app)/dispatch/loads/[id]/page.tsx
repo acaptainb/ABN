@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Suggestions, type Suggestion } from "./Suggestions";
 import { notFound } from "next/navigation";
 import { db, has } from "@/lib/auth";
 import { moneyExact, money, num, dateTime, toLocalInput } from "@/lib/format";
@@ -38,6 +39,8 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
       opts: sp.edit && has(u, "dispatch.edit") ? await loadFormOptions(q) : null,
       pay: await q<{ pay_cents: number; fuel_share_cents: number; expense_cents: number; revenue_status: string }>(
         "select pay_cents, fuel_share_cents, expense_cents, revenue_status from load_profit where load_id = $1", [id]),
+      suggest: ["new", "available", "assigned", "on_hold"].includes(l.dispatch_status) && has(u, "dispatch.view")
+        ? await q<Suggestion>("select * from app.suggest_trucks($1)", [id]) : [],
       expenses: await q<{ id: number; kind: string; amount_cents: number; paid_by: string; billable: boolean; reimburse: boolean; note: string | null }>(
         "select id, kind, amount_cents, paid_by, billable, reimburse, note from load_expenses where load_id = $1 order by id", [id]),
     };
@@ -111,6 +114,8 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
               </div>
             )}
           </div>
+
+          {d.suggest.length > 0 && <Suggestions loadId={id} rows={d.suggest} canEdit={canEdit} currentTruck={l.truck_id} />}
 
           <div className="panel">
             <h2>Details</h2>

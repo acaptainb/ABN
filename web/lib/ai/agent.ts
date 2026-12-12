@@ -47,11 +47,11 @@ async function loopOllama(model: string, system: string, history: Turn[], exec: 
   const tools = TOOL_DEFS.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } }));
   for (let step = 0; step < MAX_STEPS; step++) {
     const r = await fetch(`${url}/api/chat`, { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model, messages, tools, stream: false, keep_alive: process.env.OLLAMA_KEEP_ALIVE ?? "24h",
-        options: { temperature: 0, num_ctx: Number(process.env.OLLAMA_NUM_CTX ?? 16384) } }) }).catch(() => null);
+      body: JSON.stringify({ model, messages, tools, stream: false, think: process.env.OLLAMA_THINK === "1", keep_alive: process.env.OLLAMA_KEEP_ALIVE ?? "24h",
+        options: { temperature: 0, num_ctx: Number(process.env.OLLAMA_NUM_CTX ?? 16384), num_predict: 3000 } }) }).catch(() => null);
     if (!r) throw new Error(`The local AI isn't running at ${url} — start Ollama on the ABN server.`);
     if (!r.ok) throw new Error(`Local AI error ${r.status}: ${(await r.text()).slice(0, 200)}`);
-    const j = await r.json() as { message: { content: string; tool_calls?: { function: { name: string; arguments: Record<string, unknown> | string } }[] } };
+    const j = await r.json() as { done_reason?: string; message: { content: string; tool_calls?: { function: { name: string; arguments: Record<string, unknown> | string } }[] } };
     const calls = j.message.tool_calls ?? [];
     if (!calls.length) return (j.message.content ?? "").trim();
     messages.push(j.message as unknown as Record<string, unknown>);
