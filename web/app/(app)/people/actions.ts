@@ -1,0 +1,22 @@
+"use server";
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { db } from "@/lib/auth";
+
+export async function addLedgerEntry(personId: number, fd: FormData) {
+  const type = String(fd.get("type"));
+  const amount = String(fd.get("amount") ?? "").replace(/[$,\s]/g, "");
+  const note = String(fd.get("note") ?? "").trim();
+  const ts = String(fd.get("ts") ?? "");
+  if (!/^\d+(\.\d{1,2})?$/.test(amount) || !ts) redirect(`/people/${personId}?tab=ledger&error=Enter+a+date+and+a+dollar+amount`);
+  const [w, fr = ""] = amount.split(".");
+  let cents = Number(w) * 100 + Number((fr + "00").slice(0, 2));
+  // + means the person owes the company (deposit owed back, advance); − means the company owes them
+  if (type === "repayment") cents = -cents;
+  if (type === "adjustment" && fd.get("direction") === "company_owes") cents = -cents;
+  await db(async (q) => {
+    await q("insert into person_ledger (person_id, ts, type, amount_cents, note) values ($1,$2,$3,$4,$5)", [personId, ts, type, cents, note || null]);
+  }, "admin");
+  revalidatePath(`/people/${personId}`);
+  redirect(`/people/${personId}?tab=ledger&saved=1`);
+}

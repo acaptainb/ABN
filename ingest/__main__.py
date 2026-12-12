@@ -1,0 +1,64 @@
+"""ABN command line. Prints one JSON object on the last line (the web app reads it).
+
+  python -m ingest import <source> <file> [--mode preview|commit] [--account-id N] [--entity-id N]
+  python -m ingest rules --month YYYY-MM
+  python -m ingest settlements --entity-id N --start YYYY-MM-DD --end YYYY-MM-DD
+  python -m ingest resolve
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from datetime import date
+from pathlib import Path
+
+from .db import connect
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="ingest")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    i = sub.add_parser("import")
+    i.add_argument("source")
+    i.add_argument("file")
+    i.add_argument("--filename")
+    i.add_argument("--mode", default="preview", choices=["preview", "commit"])
+    i.add_argument("--account-id", type=int)
+    i.add_argument("--entity-id", type=int)
+    r = sub.add_parser("rules")
+    r.add_argument("--month", required=True)
+    s = sub.add_parser("settlements")
+    s.add_argument("--entity-id", type=int, required=True)
+    s.add_argument("--start", required=True)
+    s.add_argument("--end", required=True)
+    sub.add_parser("resolve")
+    a = p.parse_args(argv)
+
+    try:
+        with connect() as conn:
+            if a.cmd == "import":
+                from .importers import IMPORTERS
+                from .importers.base import run_import
+                if a.source not in IMPORTERS:
+                    out = {"error": f"unknown source {a.source}"}
+                else:
+                    out = run_import(IMPORTERS[a.source](), conn, Path(a.file), a.filename or Path(a.file).name, a.mode,
+                                     account_id=a.account_id, entity_id=a.entity_id)
+            elif a.cmd == "rules":
+                from .rules import run_rules
+                out = run_rules(conn, a.month)
+            elif a.cmd == "settlements":
+                from .settlements.runner import draft_run
+                out = draft_run(conn, a.entity_id, date.fromisoformat(a.start), date.fromisoformat(a.end))
+            else:
+                out = conn.execute("select app.resolve_all() r").fetchone()["r"]
+                conn.commit()
+    except Exception as e:  # report as JSON so the UI can show it
+        out = {"error": f"{type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}"}
+    print(json.dumps(out, default=str))
+    return 0 if "error" not in out else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

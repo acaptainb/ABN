@@ -1,0 +1,4 @@
+-- Copy to db/seed/local.sql (gitignored) and fill in your companies.
+-- insert into entities (name, short_name, tonu_enabled) values
+--   ('Example Logistics LLC', 'Example', false)
+-- on conflict (name) do nothing;

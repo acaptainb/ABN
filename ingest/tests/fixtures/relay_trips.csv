@@ -1,0 +1,6 @@
+Trip ID,Load ID,Trip Stage,Start Date,End Date,Facility Sequence,Estimate Distance,Estimated Cost,Driver Name,Tractor/Vehicle ID,Loads
+T-1001,L1,Completed,11/03/2026,11/04/2026,"Joliet, IL -> Dallas, TX",920,2850.00,T. Owner,080,1/1 Loads
+T-1002,L2,Completed,11/06/2026,11/07/2026,"Dallas, TX -> Memphis, TN",450,1400.00,T. Owner,,1/1 Loads
+T-1003,L3,Cancelled,11/08/2026,11/08/2026,"Memphis, TN -> Joliet, IL",0,0,T. Owner,080,1/1 Loads
+T-1004,L4,TONU,11/09/2026,11/09/2026,"Joliet, IL -> Joliet, IL",0,250.00,T. Owner,080,1/1 Loads
+T-2001,L5,Completed,11/03/2026,11/05/2026,"Chicago, IL -> Denver, CO",1000,3100.00,T Driver,112,2/2 Loads

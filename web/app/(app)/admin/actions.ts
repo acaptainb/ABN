@@ -1,0 +1,200 @@
+"use server";
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { db, hashPassword } from "@/lib/auth";
+import { sectionByKey, type Field, type Section } from "@/lib/admin-config";
+import type { Q } from "@/lib/db";
+
+const ident = (s: string) => {
+  if (!/^[a-z_][a-z0-9_]*$/.test(s)) throw new Error("bad identifier");
+  return `"${s}"`;
+};
+
+function parseValue(f: Field, raw: FormDataEntryValue | null, all: FormData): unknown {
+  if (f.type === "bool") return all.get(f.name) === "on";
+  const v = raw == null ? "" : String(raw).trim();
+  if (v === "") return null;
+  switch (f.type) {
+    case "number": case "percent": {
+      const n = Number(v.replace(/[,%\s]/g, ""));
+      if (!Number.isFinite(n)) throw new UserError(`${f.label} must be a number`);
+      return n;
+    }
+    case "money": {
+      // dollars in, integer cents out — no floats stored
+      const m = v.replace(/[$,\s]/g, "");
+      if (!/^-?\d+(\.\d{1,2})?$/.test(m)) throw new UserError(`${f.label} must be a dollar amount like 1250.00`);
+      const [whole, frac = ""] = m.replace("-", "").split(".");
+      const cents = Number(whole) * 100 + Number((frac + "00").slice(0, 2));
+      return m.startsWith("-") ? -cents : cents;
+    }
+    case "tags": return v.split(",").map((x) => x.trim()).filter(Boolean);
+    case "json":
+      try { return JSON.stringify(JSON.parse(v)); } catch { throw new UserError(`${f.label} must be valid JSON`); }
+    default: return v;
+  }
+}
+
+class UserError extends Error {}
+
+/** Turn database errors into something a person can act on. */
+function friendly(e: unknown): string {
+  const err = e as { code?: string; message?: string; constraint?: string; detail?: string };
+  if (e instanceof UserError) return err.message!;
+  switch (err.code) {
+    case "23505": {
+      const m = /Key \((.+?)\)=\((.+?)\)/.exec(err.detail ?? "");
+      return m ? `${m[1].replaceAll("_", " ")} “${m[2]}” is already used.` : `That already exists (${(err.constraint ?? "").replace(/_key$/, "").replaceAll("_", " ")}).`;
+    }
+    case "23P01": return "That overlaps an existing record for the same dates (e.g. a person already assigned, or the card already active).";
+    case "23503": return "It's still referenced by other records. Archive it instead of deleting.";
+    case "23514": return `A value isn't allowed (${err.constraint}).`;
+    case "23502": return "A required field is missing.";
+    case "42501": return "Your role can't make this change.";
+    case "P0001": return err.message ?? "Rejected by a database rule.";
+    case "22P02": case "22007": case "22008": return "A value has the wrong format.";
+  }
+  console.error(e);
+  return "Something went wrong saving this. Nothing was changed.";
+}
+
+function assertEditor(sec: Section, role: string) {
+  if (!(sec.editRoles ?? ["admin"]).includes(role)) throw new UserError("Your role can't edit this section.");
+}
+
+export async function saveRecord(key: string, id: string | null, fd: FormData) {
+  const sec = sectionByKey(key);
+  if (!sec) throw new Error("unknown section");
+  const pk = sec.pk ?? "id";
+  let dest = `/admin/${key}`;
+  try {
+    dest = await db(async (q, u) => {
+      assertEditor(sec, u.role);
+      const cols: string[] = [];
+      const vals: unknown[] = [];
+      for (const f of sec.fields) {
+        if (f.virtual) continue;
+        if (id && f.createOnly) continue;
+        if (!id && f.editOnly) continue;
+        const v = parseValue(f, fd.get(f.name), fd);
+        if (f.required && (v == null || v === "")) throw new UserError(`${f.label} is required`);
+        cols.push(f.name);
+        vals.push(v);
+      }
+      const row = Object.fromEntries(cols.map((c, i) => [c, vals[i]]));
+
+      // ── section-specific rules ──
+      if (sec.key === "users") {
+        const pw = String(fd.get("password") ?? "");
+        if (!id && pw.length < 10) throw new UserError("Set a password of at least 10 characters.");
+        if (pw) {
+          if (pw.length < 10) throw new UserError("Passwords need at least 10 characters.");
+          cols.push("password_hash"); vals.push(hashPassword(pw));
+        }
+        const i = cols.indexOf("email"); vals[i] = String(vals[i]).toLowerCase();
+        if (id && Number(id) === u.id && (row.role !== "admin" || row.active === false)) {
+          throw new UserError("You can't remove your own admin access.");
+        }
+      }
+      if (sec.key === "fuel-cards" && row.status !== "active" && !row.end_date) {
+        vals[cols.indexOf("end_date")] = new Date().toISOString().slice(0, 10);
+      }
+      if (sec.key === "pay-tiers" && id) {
+        const [cur] = await q<{ code: string; percent: number; team_model: string }>("select code, percent, team_model from pay_tiers where id = $1", [id]);
+        if (cur && (Number(cur.percent) !== row.percent || cur.team_model !== row.team_model) && fd.get("confirm") !== cur.code) {
+          throw new UserError(`Changing a standard tier's percent or team model needs confirmation: type "${cur.code}".`);
+        }
+      }
+      if (sec.key === "targets" && row.month) {
+        vals[cols.indexOf("month")] = String(row.month).slice(0, 8) + "01";
+      }
+      if (sec.key === "recurring-costs" && id) {
+        const [cur] = await q<{ amount_cents: number; start_date: string; end_date: string | null }>(
+          "select amount_cents, start_date, end_date from recurring_costs where id = $1", [id]);
+        if (cur && cur.amount_cents !== row.amount_cents) {
+          const eff = String(fd.get("effective_date") ?? "");
+          if (!eff) throw new UserError("You changed the amount: set “Change takes effect” so history keeps the old amount.");
+          if (eff <= cur.start_date) throw new UserError("The change must take effect after the cost started.");
+          await q("update recurring_costs set end_date = ($2::date - 1) where id = $1", [id, eff]);
+          const ins = cols.filter((c) => c !== "start_date" && c !== "end_date");
+          const insVals = ins.map((c) => vals[cols.indexOf(c)]);
+          const [r] = await q<{ id: number }>(
+            `insert into recurring_costs (${ins.map(ident).join(",")}, start_date, end_date, replaces_id)
+             values (${ins.map((_, i) => `$${i + 1}`).join(",")}, $${ins.length + 1}, $${ins.length + 2}, $${ins.length + 3}) returning id`,
+            [...insVals, eff, cur.end_date, id],
+          );
+          return `/admin/${key}/${r.id}?saved=replaced`;
+        }
+      }
+
+      let wasOpen = false;
+      if (sec.key === "assignments" && id) {
+        const [cur] = await q<{ end_date: string | null }>("select end_date from truck_assignments where id = $1", [id]);
+        wasOpen = cur?.end_date == null;
+      }
+
+      let newId: string;
+      if (id) {
+        await q(`update ${ident(sec.table)} set ${cols.map((c, i) => `${ident(c)} = $${i + 1}`).join(", ")} where ${ident(pk)} = $${cols.length + 1}`, [...vals, id]);
+        newId = id;
+      } else {
+        const [r] = await q<Record<string, unknown>>(
+          `insert into ${ident(sec.table)} (${cols.map(ident).join(",")}) values (${cols.map((_, i) => `$${i + 1}`).join(",")}) returning ${ident(pk)} as pk`,
+          vals,
+        );
+        newId = String(r.pk);
+      }
+
+      // Ending an assignment: offer the replacement straight away (§10.4)
+      if (sec.key === "assignments" && wasOpen && row.end_date) {
+        const next = new Date(String(row.end_date) + "T12:00:00"); next.setDate(next.getDate() + 1);
+        return `/admin/assignments/new?truck_id=${row.truck_id}&start_date=${next.toISOString().slice(0, 10)}&ended=1`;
+      }
+      return `/admin/${key}/${encodeURIComponent(newId)}?saved=1`;
+    });
+  } catch (e) {
+    const msg = friendly(e);
+    const back = id ? `/admin/${key}/${encodeURIComponent(id)}` : `/admin/${key}/new`;
+    redirect(`${back}?error=${encodeURIComponent(msg)}`);
+  }
+  revalidatePath("/", "layout");
+  redirect(dest);
+}
+
+export async function archiveRecord(key: string, id: string) {
+  const sec = sectionByKey(key);
+  if (!sec || !sec.archive) throw new Error("not archivable");
+  let msg = "archived";
+  try {
+    await db(async (q, u) => {
+      assertEditor(sec, u.role);
+      if (sec.key === "users" && Number(id) === u.id) throw new UserError("You can't deactivate yourself.");
+      if (sec.archive === "active") await q(`update ${ident(sec.table)} set active = not active where id = $1`, [id]);
+      else await q(`update ${ident(sec.table)} set end_date = coalesce(end_date, current_date) ${sec.key === "fuel-cards" ? ", status = case when status = 'active' then 'closed' else status end" : ""} where id = $1`, [id]);
+    });
+  } catch (e) {
+    msg = friendly(e);
+    redirect(`/admin/${key}/${id}?error=${encodeURIComponent(msg)}`);
+  }
+  revalidatePath("/", "layout");
+  redirect(`/admin/${key}/${id}?saved=${msg}`);
+}
+
+export async function deleteRecord(key: string, id: string) {
+  const sec = sectionByKey(key);
+  if (!sec) throw new Error("unknown section");
+  try {
+    await db(async (q: Q) => {
+      await q(`delete from ${ident(sec.table)} where ${ident(sec.pk ?? "id")} = $1`, [id]);
+    }, "admin");
+  } catch (e) {
+    redirect(`/admin/${key}/${encodeURIComponent(id)}?error=${encodeURIComponent(friendly(e))}`);
+  }
+  revalidatePath("/", "layout");
+  redirect(`/admin/${key}?saved=deleted`);
+}
+
+export async function forceSignOut(id: string) {
+  await db(async (q) => { await q("update users set sessions_revoked_at = now() where id = $1", [id]); }, "admin");
+  redirect(`/admin/users/${id}?saved=signed+out`);
+}

@@ -1,0 +1,106 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { db } from "@/lib/auth";
+import { sectionByKey } from "@/lib/admin-config";
+import { PageHeader } from "@/components/PageHeader";
+import { dateTime } from "@/lib/format";
+import { loadRefOptions } from "../../lib";
+import { FieldInput } from "../../Field";
+import { saveRecord, archiveRecord, deleteRecord, forceSignOut } from "../../actions";
+
+export default async function SectionRecord(props: PageProps<"/admin/[section]/[id]">) {
+  const { section, id: rawId } = await props.params;
+  const sp = await props.searchParams;
+  const sec = sectionByKey(section);
+  if (!sec) notFound();
+  const id = decodeURIComponent(rawId);
+  const isNew = id === "new";
+  const pk = sec.pk ?? "id";
+  const prefill: Record<string, string> = {};
+  if (isNew) for (const f of sec.fields) if (typeof sp[f.name] === "string") prefill[f.name] = sp[f.name] as string;
+
+  const d = await db(async (q, u) => {
+    const options = await loadRefOptions(q, sec);
+    const [row] = isNew ? [null] : await q<Record<string, unknown>>(`select * from "${sec.table}" where "${pk}" = $1`, [id]);
+    const history = isNew || pk !== "id" || u.role === "bookkeeper" ? [] : await q<{ ts: Date; action: string; user_name: string | null; before: Record<string, unknown> | null; after: Record<string, unknown> | null }>(
+      `select a.ts, a.action, us.name user_name, a.before, a.after from audit_log a left join users us on us.id = a.user_id
+        where a.table_name = $1 and a.row_id = $2 order by a.ts desc limit 50`, [sec.table, id]);
+    return { options, row, history, canEdit: (sec.editRoles ?? ["admin"]).includes(u.role), isAdmin: u.role === "admin" };
+  }, "admin", "owner", ...(sec.editRoles?.includes("bookkeeper") ? (["bookkeeper"] as const) : []));
+  if (!isNew && !d.row) notFound();
+  if (isNew && (!d.canEdit || sec.canCreate === false)) notFound();
+
+  const save = saveRecord.bind(null, sec.key, isNew ? null : id);
+  const title = isNew ? `Add ${sec.singular}` : `${sec.singular[0].toUpperCase()}${sec.singular.slice(1)}: ${String(d.row![sec.fields[0].name] ?? id)}`;
+  const archived = d.row && ((sec.archive === "active" && d.row.active === false) || (sec.archive === "end_date" && d.row.end_date));
+
+  return (
+    <>
+      <PageHeader title={title} showFilters={false}>
+        {!isNew && sec.detailLink && <Link className="btn" href={sec.detailLink(id)}>Open full page →</Link>}
+      </PageHeader>
+      <p className="muted" style={{ marginTop: -8 }}><Link href="/admin">Admin</Link> / <Link href={`/admin/${sec.key}`}>{sec.title}</Link></p>
+      {sp.error && <div className="error" style={{ marginBottom: 12 }}>{String(sp.error)}</div>}
+      {sp.saved && <div className="success" style={{ marginBottom: 12 }}>{sp.saved === "replaced" ? "Amount changed: the old record was ended and this new one started." : "Saved."}</div>}
+      {sp.ended && <div className="notice" style={{ marginBottom: 12 }}>Assignment ended. <b>Is there a replacement?</b> Fill this in, or <Link href="/admin/assignments">skip</Link>.</div>}
+
+      <div className="grid g-wide">
+        <div className="panel">
+          <form action={save} className="form">
+            {sec.fields
+              .filter((f) => !(isNew && f.editOnly) && !(isNew && f.createOnly && f.virtual))
+              .map((f) => f.name === "last_sign_in" ? (
+                <div key={f.name} className="field"><label>Last sign-in</label><span>{dateTime(d.row?.last_sign_in as Date | null)}</span></div>
+              ) : (
+                <FieldInput key={f.name} f={f} row={d.row} prefill={prefill} options={d.options[f.name]} disabled={!d.canEdit} />
+              ))}
+            {d.canEdit && (
+              <div className="full row">
+                <button className="primary">{isNew ? `Add ${sec.singular}` : "Save changes"}</button>
+                <Link href={`/admin/${sec.key}`} className="btn">Cancel</Link>
+              </div>
+            )}
+          </form>
+          {!isNew && d.canEdit && (
+            <div className="row mt" style={{ borderTop: "1px solid var(--line)", paddingTop: 14 }}>
+              {sec.archive && (
+                <form action={archiveRecord.bind(null, sec.key, id)}>
+                  <button>{sec.archive === "active" ? (archived ? "Reactivate" : "Archive") : archived ? "Already ended" : "End today"}</button>
+                </form>
+              )}
+              {sec.key === "users" && <form action={forceSignOut.bind(null, id)}><button>Force sign-out</button></form>}
+              <span className="spacer" />
+              {d.isAdmin && (
+                <form action={deleteRecord.bind(null, sec.key, id)}>
+                  <button className="danger small" title="Only works when nothing references this record">Delete permanently</button>
+                </form>
+              )}
+            </div>
+          )}
+        </div>
+        {!isNew && (
+          <div className="panel">
+            <h2>History</h2>
+            {d.history.length === 0 ? <p className="muted">No changes recorded.</p> : (
+              <div className="stack mt" style={{ gap: 10 }}>
+                {d.history.map((h, i) => {
+                  const changed = h.after && h.before
+                    ? Object.keys(h.after).filter((k) => !["updated_at", "updated_by"].includes(k) && JSON.stringify(h.after![k]) !== JSON.stringify(h.before![k]))
+                    : [];
+                  return (
+                    <div key={i} className="small">
+                      <div><b>{h.action}</b> by {h.user_name ?? "system"} <span className="faint">{dateTime(h.ts)}</span></div>
+                      {changed.map((k) => (
+                        <div key={k} className="muted mono">{k}: {JSON.stringify(h.before![k])} → {JSON.stringify(h.after![k])}</div>
+                      ))}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
