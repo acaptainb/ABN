@@ -13,8 +13,8 @@ export default async function Statement(props: PageProps<"/statement/[id]">) {
       `select s.*, p.full_name, t.unit_no, e.name, e.usdot, e.mc, e.address, e.phone from settlements s join people p on p.id = s.person_id
          join trucks t on t.id = s.truck_id join entities e on e.id = s.entity_id where s.id = $1`, [id]);
     if (!s) return null;
-    const lines = await q<{ type: string; label: string; amount_cents: number; confirm_state: string | null; pu_date: string | null }>(
-      `select sl.type, sl.label, sl.amount_cents, sl.confirm_state, l.pu_date from settlement_lines sl left join loads l on l.id = sl.load_id
+    const lines = await q<{ type: string; label: string; amount_cents: number; confirm_state: string | null; pu_date: string | null; pay_cents: number | null; tier_percent: number | null; note: string | null }>(
+      `select sl.type, sl.label, sl.amount_cents, sl.confirm_state, l.pu_date, sl.pay_cents, sl.tier_percent, sl.note from settlement_lines sl left join loads l on l.id = sl.load_id
         where sl.settlement_id = $1 and coalesce(sl.confirm_state,'confirmed') <> 'waived' order by sl.type <> 'load', l.pu_date, sl.id`, [id]);
     return { s, lines };
   }, "settlements.view");
@@ -38,14 +38,14 @@ export default async function Statement(props: PageProps<"/statement/[id]">) {
       </div>
       <table style={{ marginTop: 24 }}><tbody>
         <tr><td className="muted">Pay to</td><td><b>{s.full_name}</b></td><td className="muted">Truck</td><td>{s.unit_no}</td></tr>
-        <tr><td className="muted">Period</td><td>{date(s.period_start)} – {date(s.period_end)}</td><td className="muted">Rate</td><td>{Number(s.tier_percent)}% of gross{s.team_split ? " (team, split 50/50)" : ""}</td></tr>
+        <tr><td className="muted">Period</td><td>{date(s.period_start)} – {date(s.period_end)}</td><td className="muted">Pay</td><td>{Number(s.tier_percent) ? `${Number(s.tier_percent)}% of gross` : "per load / per mile"}{s.team_split ? " (team, split 50/50)" : ""}</td></tr>
       </tbody></table>
       <h3 style={{ marginTop: 24, color: "#111" }}>Loads</h3>
-      <table><thead><tr><th>Date</th><th>Route</th><th className="r">Total Gross</th></tr></thead>
-        <tbody>{d.lines.filter((l) => l.type === "load").map((l, i) => <tr key={i}><td>{date(l.pu_date)}</td><td>{l.label}</td><td className="r">{moneyExact(l.amount_cents)}</td></tr>)}</tbody></table>
+      <table><thead><tr><th>Date</th><th>Route</th><th className="r">Total Gross</th><th className="r">Pay</th></tr></thead>
+        <tbody>{d.lines.filter((l) => l.type === "load").map((l, i) => <tr key={i}><td>{date(l.pu_date)}</td><td>{l.label}{l.tier_percent == null && l.note ? <span className="muted"> ({l.note})</span> : null}</td><td className="r">{moneyExact(l.amount_cents)}</td><td className="r">{l.pay_cents != null ? moneyExact(l.pay_cents) : ""}</td></tr>)}</tbody></table>
       <table style={{ marginTop: 16 }}><tbody>
         <tr><td>Total Gross</td><td className="r">{moneyExact(s.gross_cents)}</td></tr>
-        <tr><td>Pay ({Number(s.tier_percent)}%)</td><td className="r">{moneyExact(s.pay_cents)}</td></tr>
+        <tr><td>Pay{d.lines.every((l) => l.type !== "load" || l.tier_percent != null) ? ` (${Number(s.tier_percent)}%)` : ""}</td><td className="r">{moneyExact(s.pay_cents)}</td></tr>
         {d.lines.filter((l) => l.type === "addition").map((l, i) => <tr key={"a" + i}><td>+ {l.label}</td><td className="r">{moneyExact(l.amount_cents)}</td></tr>)}
         {d.lines.filter((l) => l.type === "deduction").map((l, i) => <tr key={"d" + i}><td>− {l.label}</td><td className="r">({moneyExact(l.amount_cents)})</td></tr>)}
         {s.team_split && <tr><td>Your share (50%)</td><td className="r">÷ 2</td></tr>}

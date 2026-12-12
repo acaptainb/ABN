@@ -21,8 +21,38 @@ export async function GET(req: NextRequest) {
   const co = p.get("co") ? Number(p.get("co")) : null;
   let rows: Record<string, unknown>[] = [], name = "report";
   await withUser(u.id, async (q) => {
-    if (p.get("type") === "cpa") {
-      const from = p.get("from") ?? "1900-01-01", to = p.get("to") ?? "2999-12-31";
+    const type = p.get("type");
+    const from = p.get("from") ?? "1900-01-01", to = p.get("to") ?? "2999-12-31";
+    if (type === "ifta") {
+      const qd = p.get("q") ?? new Date().toISOString().slice(0, 10);
+      name = `abn-ifta-${qd.slice(0, 7)}`;
+      rows = await q("select state, round(miles::numeric, 1) miles, round(gallons::numeric, 3) gallons from ifta_by_state where quarter = date_trunc('quarter', $1::date)::date order by state", [qd]);
+      return;
+    }
+    if (type === "qb_bank") {
+      name = `abn-quickbooks-bank-${from}-to-${to}`;
+      rows = await q(`select to_char(t.posted_date, 'MM/DD/YYYY') as "Date", t.description || coalesce(' [' || c.name || ']', '') || coalesce(' truck ' || tr.unit_no, '') as "Description",
+                             round(t.amount_cents / 100.0, 2) as "Amount", a.nickname || ' ' || a.last4 as "Account"
+                        from bank_tx t join bank_accounts a on a.id = t.account_id left join categories c on c.id = t.category_id left join trucks tr on tr.id = t.truck_id
+                       where t.posted_date between $1 and $2 and ($3::bigint is null or t.entity_id = $3) and not t.is_personal order by a.id, t.posted_date`, [from, to, co]);
+      return;
+    }
+    if (type === "qb_invoices") {
+      name = `abn-quickbooks-invoices-${from}-to-${to}`;
+      rows = await q(`select b.invoice_number as "InvoiceNo", c.name as "Customer", to_char(b.issue_date, 'MM/DD/YYYY') as "InvoiceDate", to_char(b.due_date, 'MM/DD/YYYY') as "DueDate",
+                             il.description as "ItemDescription", round(il.amount_cents / 100.0, 2) as "ItemAmount", e.short_name as "Company"
+                        from invoice_balances b join invoice_lines il on il.invoice_id = b.invoice_id join customers c on c.id = b.customer_id join entities e on e.id = b.entity_id
+                       where b.status <> 'void' and b.issue_date between $1 and $2 and ($3::bigint is null or b.entity_id = $3) order by b.issue_date, b.invoice_number, il.id`, [from, to, co]);
+      return;
+    }
+    if (type === "qb_payments") {
+      name = `abn-quickbooks-payments-${from}-to-${to}`;
+      rows = await q(`select to_char(p.received_on, 'MM/DD/YYYY') as "Date", c.name as "Customer", round(p.amount_cents / 100.0, 2) as "Amount", p.method as "Method", p.reference as "Reference",
+                             (select string_agg(i.invoice_number, ' ') from payment_allocations a join invoices i on i.id = a.invoice_id where a.payment_id = p.id) as "Invoices"
+                        from customer_payments p join customers c on c.id = p.customer_id where p.received_on between $1 and $2 order by p.received_on`, [from, to]);
+      return;
+    }
+    if (type === "cpa") {
       name = `abn-cpa-${from}-to-${to}`;
       rows = await q(`select t.posted_date as date, a.institution || ' ' || a.last4 as account, t.description, t.payee,
                        round(t.amount_cents / 100.0, 2) as amount, c.name as category, c.kind, c.deductible_pct,

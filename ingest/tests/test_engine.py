@@ -115,3 +115,25 @@ def test_person_not_on_truck_that_day_gets_nothing():
     d = build(role="driver", period_start=P0, period_end=P1, tonu_enabled=False,
               assignments=[solo(30, start=date(2026, 11, 5))], loads=[L(1, 100_000, date(2026, 11, 3))])
     assert d.gross_cents == 0
+
+
+def test_per_load_pay():
+    a = Assignment(1, "solo", None, "none", date(2026, 1, 1), None, "per_load", Decimal(40000))
+    d = build(role="driver", period_start=P0, period_end=P1, tonu_enabled=False, assignments=[a], loads=[L(1, 300_000), L(2, 100_000)])
+    assert d.pay_cents == 80_000 and d.gross_cents == 400_000
+
+
+def test_per_mile_pay_and_missing_miles_flag():
+    a = Assignment(1, "solo", None, "none", date(2026, 1, 1), None, "per_mile", Decimal("65"))
+    d = build(role="driver", period_start=P0, period_end=P1, tonu_enabled=False, assignments=[a],
+              loads=[L(1, 300_000, miles=Decimal(1000)), L(2, 100_000)])
+    assert d.pay_cents == 65_000
+    assert any("no loaded miles" in f for f in d.flags)
+
+
+def test_override_can_switch_basis():
+    a = Assignment(1, "solo", Decimal(30), "none", date(2026, 1, 1), None)
+    o = Override(None, date(2026, 11, 1), None, "per_mile", Decimal("70"))
+    d = build(role="driver", period_start=P0, period_end=P1, tonu_enabled=False, assignments=[a], overrides=[o],
+              loads=[L(1, 300_000, miles=Decimal(500))])
+    assert d.pay_cents == 35_000

@@ -19,6 +19,7 @@ db/seed/local.sql
 # Node / Next.js
 node_modules/
 web/.next/
+web/.next-demo/
 web/next-env.d.ts
 *.tsbuildinfo
 

@@ -4,7 +4,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   IconLayoutDashboard, IconTruck, IconUsers, IconGasStation, IconReceipt, IconAlertTriangle, IconMap2,
-  IconFileImport, IconCash, IconChartBar, IconSettings, IconClipboardList, IconRoute, IconFiles, IconLogout,
+  IconFileImport, IconCash, IconChartBar, IconFileInvoice, IconSettings, IconClipboardList, IconRoute, IconFiles, IconLogout,
 } from "@tabler/icons-react";
 
 type Item = { href: string; label: string; icon: React.ComponentType<{ size?: number; stroke?: number }>; perms?: string[] };
@@ -21,6 +21,7 @@ const SECTIONS: { label: string; items: Item[] }[] = [
   ]},
   { label: "Money", items: [
     { href: "/fuel", label: "Fuel", icon: IconGasStation, perms: ["fleet.view", "finance.view"] },
+    { href: "/finance/invoices", label: "Invoices", icon: IconFileInvoice, perms: ["finance.view"] },
     { href: "/expenses", label: "Expenses", icon: IconReceipt, perms: ["finance.view"] },
     { href: "/settlements", label: "Settlements", icon: IconCash, perms: ["settlements.view"] },
     { href: "/reports", label: "Reports", icon: IconChartBar, perms: ["reports.view"] },

@@ -141,7 +141,7 @@ a.panel { color: var(--text); transition: border-color 0.15s, transform 0.15s; }
 a.panel:hover { border-color: var(--line-2); transform: translateY(-1px); text-decoration: none; }
 .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
 .grid { display: grid; gap: 14px; }
-.kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.kpis { grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); }
 .g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }

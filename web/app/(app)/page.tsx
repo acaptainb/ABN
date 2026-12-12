@@ -113,7 +113,9 @@ export default async function Overview(props: PageProps<"/">) {
     const activity = canOps ? await q<{ ts: Date; load_id: number; load_number: string | null; kind: string; to_status: string | null; body: string | null; name: string | null }>(
       `select e.ts, e.load_id, coalesce(l.load_number, l.trip_id) load_number, e.kind, e.to_status, e.body, us.name
          from load_events e join loads l on l.id = e.load_id left join users us on us.id = e.user_id order by e.ts desc limit 8`) : [];
-    return { entities, p, unowned: unowned.c, target, prev: prev?.net ?? null, alerts, alertSum, trucks, recovery, byCompany, money: has(u, "finance.view"),
+    const [ar] = has(u, "finance.view") ? await q<{ owed: number; overdue: number }>(
+      "select coalesce(sum(balance_cents) filter (where status = 'sent'),0)::bigint owed, coalesce(sum(balance_cents) filter (where status = 'sent' and days_overdue > 0),0)::bigint overdue from invoice_balances") : [{ owed: 0, overdue: 0 }];
+    return { ar, entities, p, unowned: unowned.c, target, prev: prev?.net ?? null, alerts, alertSum, trucks, recovery, byCompany, money: has(u, "finance.view"),
              canOps, ops, open, mapTrucks, expiring, activity };
   }, "dashboard.view");
 
@@ -216,6 +218,11 @@ export default async function Overview(props: PageProps<"/">) {
           <div className={`value ${signClass(perMile)}`}>{perMile == null ? "—" : money(perMile)}</div>
           <div className="sub">net ÷ ELD miles</div>
         </div>
+        <Link href="/finance/invoices" className="kpi" style={{ color: "var(--text)" }}>
+          <div className="label">Owed to you</div>
+          <div className="value">{money(Number(d.ar.owed))}</div>
+          <div className="sub">{Number(d.ar.overdue) ? <span className="neg">{money(Number(d.ar.overdue))} overdue</span> : "nothing overdue"}</div>
+        </Link>
         <div className="kpi">
           <div className="label">Open alerts</div>
           <div className="value">{d.alertSum.n}</div>

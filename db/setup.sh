@@ -29,5 +29,5 @@ for f in migrations/*.sql; do
 done
 
 psql -v ON_ERROR_STOP=1 -q -o /dev/null -d "$DB" -1 -f seed/base.sql
-[[ -f seed/local.sql ]] && psql -v ON_ERROR_STOP=1 -q -d "$DB" -1 -f seed/local.sql && echo "applied local seed"
+[[ -z "${ABN_SKIP_LOCAL:-}" && -f seed/local.sql ]] && psql -v ON_ERROR_STOP=1 -q -d "$DB" -1 -f seed/local.sql && echo "applied local seed"
 echo "database $DB is ready"

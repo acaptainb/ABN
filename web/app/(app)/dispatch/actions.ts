@@ -137,6 +137,30 @@ export async function stopTime(loadId: number, stopId: number, which: "arrived" 
   redirect(`/dispatch/loads/${loadId}`);
 }
 
+export async function addLoadExpense(loadId: number, fd: FormData) {
+  try {
+    const amount = cents(fd.get("amount"));
+    if (!amount) throw new Error("Enter the amount.");
+    await db(async (q) => {
+      await q(`insert into load_expenses (load_id, kind, amount_cents, paid_by, billable, reimburse, note) values ($1,$2,$3,$4,$5,$6,$7)`,
+        [loadId, s(fd.get("kind")) || "other", amount, s(fd.get("paid_by")) === "driver" ? "driver" : "company",
+         fd.get("billable") === "on", fd.get("reimburse") === "on", s(fd.get("note")) || null]);
+      await q("insert into load_events (load_id, kind, body) values ($1, 'note', $2)", [loadId, `Expense added: ${s(fd.get("kind"))} $${(amount / 100).toFixed(2)}`]);
+    }, "dispatch.edit", "finance.edit");
+  } catch (e) {
+    back(`/dispatch/loads/${loadId}`, (e as Error).message, true);
+  }
+  revalidatePath(`/dispatch/loads/${loadId}`);
+  redirect(`/dispatch/loads/${loadId}`);
+}
+
+/** Takes an expense off a load (it was entered by mistake). */
+export async function dropLoadExpense(loadId: number, expenseId: number) {
+  await db(async (q) => { await q("delete from load_expenses where id = $1 and load_id = $2", [expenseId, loadId]); }, "dispatch.edit", "finance.edit");
+  revalidatePath(`/dispatch/loads/${loadId}`);
+  redirect(`/dispatch/loads/${loadId}`);
+}
+
 export async function addLoadNote(loadId: number, fd: FormData) {
   const body = s(fd.get("body"));
   if (body) await db(async (q) => { await q("insert into load_events (load_id, kind, body) values ($1, 'note', $2)", [loadId, body]); }, "dispatch.view");

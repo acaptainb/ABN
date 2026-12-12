@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { DocsPanel } from "@/components/DocsPanel";
 import { LoadForm } from "../../LoadForm";
 import { loadFormOptions } from "../../options";
-import { addLoadNote, saveLoad, setLoadStatus, stopTime } from "../../actions";
+import { addLoadExpense, addLoadNote, dropLoadExpense, saveLoad, setLoadStatus, stopTime } from "../../actions";
 
 type Load = {
   id: number; load_number: string | null; trip_id: string | null; source: string; batch_id: number | null; dispatch_status: LoadStatus;
@@ -36,7 +36,10 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
       events: await q<{ ts: Date; kind: string; from_status: string | null; to_status: string | null; body: string | null; source: string; name: string | null }>(
         "select e.ts, e.kind, e.from_status, e.to_status, e.body, e.source, us.name from load_events e left join users us on us.id = e.user_id where e.load_id = $1 order by e.ts desc limit 200", [id]),
       opts: sp.edit && has(u, "dispatch.edit") ? await loadFormOptions(q) : null,
-      pay: await q<{ driver_pct: number; owner_pct: number }>("select driver_pct, owner_pct from load_pay where load_id = $1", [id]),
+      pay: await q<{ pay_cents: number; fuel_share_cents: number; expense_cents: number; revenue_status: string }>(
+        "select pay_cents, fuel_share_cents, expense_cents, revenue_status from load_profit where load_id = $1", [id]),
+      expenses: await q<{ id: number; kind: string; amount_cents: number; paid_by: string; billable: boolean; reimburse: boolean; note: string | null }>(
+        "select id, kind, amount_cents, paid_by, billable, reimburse, note from load_expenses where load_id = $1 order by id", [id]),
     };
   }, "dispatch.view", "finance.view");
   if (!d) notFound();
@@ -44,7 +47,8 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
   const canEdit = has(d.u, "dispatch.edit") && l.batch_id == null;
   const next = NEXT[l.dispatch_status];
   const late = (st: Stop) => st.late;
-  const payPct = d.pay[0] ? Number(d.pay[0].driver_pct) + Number(d.pay[0].owner_pct) : 0;
+  const lp = d.pay[0];
+  const profit = lp ? l.revenue_cents - lp.pay_cents - lp.expense_cents - lp.fuel_share_cents : null;
 
   if (d.opts && canEdit) {
     return (
@@ -150,10 +154,42 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
             <table className="mt"><tbody>
               <tr><td className="muted">Rate</td><td className="num"><b>{moneyExact(l.revenue_cents)}</b></td></tr>
               {l.loaded_miles ? <tr><td className="muted">Rate per loaded mile</td><td className="num">{money(l.revenue_cents / Number(l.loaded_miles))}</td></tr> : null}
-              {payPct > 0 && <tr><td className="muted">Driver/owner pay (est. {payPct}%)</td><td className="num">−{moneyExact(Math.round(l.revenue_cents * payPct / 100))}</td></tr>}
-              <tr><td className="muted">Status</td><td className="num small">{l.status === "completed" ? (l.dispatch_status === "completed" ? "final" : "estimated") : l.status.replace("_", " ")}</td></tr>
+              {lp && <>
+                <tr><td className="muted">Driver/owner pay (by pay terms)</td><td className="num">−{moneyExact(lp.pay_cents)}</td></tr>
+                <tr><td className="muted">Load expenses</td><td className="num">−{moneyExact(lp.expense_cents)}</td></tr>
+                <tr><td className="muted">Fuel share (truck&apos;s month, by miles)</td><td className="num">−{moneyExact(lp.fuel_share_cents)}</td></tr>
+                <tr><td><b>Load profit</b></td><td className={`num ${profit != null && profit < 0 ? "neg" : "pos"}`}><b>{moneyExact(profit)}</b></td></tr>
+              </>}
+              <tr><td className="muted">Revenue</td><td className="num"><span className={`badge ${lp?.revenue_status === "final" ? "ok" : lp?.revenue_status === "pending" ? "med" : "info"}`}>{lp?.revenue_status ?? "—"}</span></td></tr>
             </tbody></table>
-            <p className="small faint mt">Fuel, tolls and other costs for this load show once they&apos;re linked to it.</p>
+            <p className="small faint mt">Estimated until delivered · pending until the customer pays · final when paid.</p>
+          </div>
+          <div className="panel">
+            <h2>Load expenses</h2>
+            {d.expenses.length === 0 ? <p className="muted small mt">None recorded.</p> : (
+              <table className="mt"><tbody>{d.expenses.map((e) => (
+                <tr key={e.id}>
+                  <td style={{ textTransform: "capitalize" }}>{e.kind}{e.note ? <span className="faint small"> · {e.note}</span> : null}
+                    <div className="small muted">{e.paid_by === "driver" ? "driver paid" : "company paid"}{e.billable ? " · bill customer" : ""}{e.reimburse ? " · reimburse driver" : ""}</div></td>
+                  <td className="num">{moneyExact(e.amount_cents)}</td>
+                  <td>{canEdit && <form action={dropLoadExpense.bind(null, id, e.id)}><button className="small danger" aria-label="Remove expense">✕</button></form>}</td>
+                </tr>))}</tbody></table>
+            )}
+            {canEdit && (
+              <form action={addLoadExpense.bind(null, id)} className="stack mt">
+                <div className="row">
+                  <select name="kind" aria-label="Expense type">{["lumper", "tolls", "scale", "detention", "layover", "parking", "repair", "permit", "other"].map((k) => <option key={k} value={k}>{k}</option>)}</select>
+                  <input name="amount" inputMode="decimal" placeholder="0.00" aria-label="Amount" style={{ width: 90 }} />
+                  <select name="paid_by" aria-label="Paid by"><option value="company">company paid</option><option value="driver">driver paid</option></select>
+                </div>
+                <div className="row small">
+                  <label className="check"><input type="checkbox" name="billable" /> bill customer</label>
+                  <label className="check"><input type="checkbox" name="reimburse" /> reimburse driver</label>
+                  <input name="note" placeholder="note" aria-label="Note" style={{ flex: 1 }} />
+                  <button className="small">Add</button>
+                </div>
+              </form>
+            )}
           </div>
           <div className="panel">
             <h2>History</h2>

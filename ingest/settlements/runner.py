@@ -27,15 +27,16 @@ def draft_run(conn, entity_id: int, start: date, end: date) -> dict:
             skipped.append({"person": p["full_name"], "reason": "already has a settlement for this period", "id": exists["id"]})
             continue
         arows = conn.execute(
-            """select a.truck_id, a.seat, t.percent, t.team_model, a.start_date, a.end_date
+            """select a.truck_id, a.seat, t.percent, t.team_model, a.start_date, a.end_date, t.basis, t.rate_cents
                  from truck_assignments a join pay_tiers t on t.id = a.pay_tier_id
                 where a.person_id = %s and a.start_date <= %s and coalesce(a.end_date, 'infinity') >= %s""",
             (p["id"], end, start)).fetchall()
-        assignments = [Assignment(r["truck_id"], r["seat"], Decimal(r["percent"]), r["team_model"], r["start_date"], r["end_date"]) for r in arows]
+        assignments = [Assignment(r["truck_id"], r["seat"], Decimal(r["percent"]) if r["percent"] is not None else None, r["team_model"],
+                                  r["start_date"], r["end_date"], r["basis"], Decimal(r["rate_cents"]) if r["rate_cents"] is not None else None) for r in arows]
         trucks = sorted({a.truck_id for a in assignments})
         lrows = conn.execute(
             """select l.id, l.truck_id, l.pu_date, l.revenue_cents, l.status, l.trip_id, l.origin_city, l.origin_state,
-                      l.dest_city, l.dest_state, l.load_count_in_trip, l.rate_verified,
+                      l.dest_city, l.dest_state, l.load_count_in_trip, l.rate_verified, l.loaded_miles,
                       exists (select 1 from settlement_lines sl join settlements s on s.id = sl.settlement_id
                                where sl.load_id = l.id and s.person_id = %s and s.status <> 'void') settled_before
                  from loads l left join import_batches b on b.id = l.batch_id
@@ -44,9 +45,10 @@ def draft_run(conn, entity_id: int, start: date, end: date) -> dict:
             (p["id"], trucks, start, end)).fetchall()
         loads = [Load(r["id"], r["truck_id"], r["pu_date"], r["revenue_cents"], r["status"], r["trip_id"],
                       ", ".join(x for x in (r["origin_city"], r["origin_state"]) if x), ", ".join(x for x in (r["dest_city"], r["dest_state"]) if x),
-                      r["load_count_in_trip"], r["rate_verified"], r["settled_before"]) for r in lrows]
-        overrides = [Override(Decimal(r["percent"]), r["start_date"], r["end_date"]) for r in conn.execute(
-            "select percent, start_date, end_date from person_pay_overrides where person_id = %s", (p["id"],)).fetchall()]
+                      r["load_count_in_trip"], r["rate_verified"], r["settled_before"], r["loaded_miles"]) for r in lrows]
+        overrides = [Override(Decimal(r["percent"]) if r["percent"] is not None else None, r["start_date"], r["end_date"], r["basis"],
+                              Decimal(r["rate_cents"]) if r["rate_cents"] is not None else None) for r in conn.execute(
+            "select percent, start_date, end_date, basis, rate_cents from person_pay_overrides where person_id = %s", (p["id"],)).fetchall()]
         recurring = [RecurringCost(r["id"], r["type"], r["amount_cents"], r["frequency"], r["start_date"], r["end_date"],
                                    r["type"].replace("_", " ").replace("ifta eld", "IFTA/ELD").title()) for r in conn.execute(
             """select * from recurring_costs where charge_to = 'owner' and truck_id = any(%s)
@@ -74,6 +76,12 @@ def draft_run(conn, entity_id: int, start: date, end: date) -> dict:
         d = build(role=p["role"], period_start=start, period_end=end, tonu_enabled=ent["tonu_enabled"], assignments=assignments,
                   loads=loads, overrides=overrides, recurring=recurring, fuel_total_cents=fuel_total, fuel_source=fuel_src,
                   previous_recurring_ids=set(prev["ids"] or []))
+        # Driver paid for something on a load (lumper, tolls…) and it's marked to reimburse → addition
+        for r in conn.execute(
+            """select e.id, e.kind, e.amount_cents, coalesce(l.load_number, l.trip_id) ref from load_expenses e join loads l on l.id = e.load_id
+                where e.reimburse and l.id = any(%s)""", ([x.load_id for x in d.lines if x.load_id],)).fetchall():
+            from .engine import Line
+            d.lines.append(Line("addition", f"Reimburse {r['kind']} (load {r['ref']})", int(r["amount_cents"])))
         if not any(l.type == "load" for l in d.lines) and not d.deductions_cents:
             skipped.append({"person": p["full_name"], "reason": "no loads or deductions in this period"})
             continue
@@ -86,9 +94,9 @@ def draft_run(conn, entity_id: int, start: date, end: date) -> dict:
              d.additions_cents, d.deductions_cents, d.net_cents)).fetchone()
         for l in d.lines:
             conn.execute(
-                """insert into settlement_lines (settlement_id, type, load_id, recurring_cost_id, label, amount_cents, tier_percent, confirm_state, note)
-                   values (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                (s["id"], l.type, l.load_id, l.recurring_cost_id, l.label, l.amount_cents, l.tier_percent, l.confirm_state, l.note))
+                """insert into settlement_lines (settlement_id, type, load_id, recurring_cost_id, label, amount_cents, tier_percent, confirm_state, note, pay_cents)
+                   values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (s["id"], l.type, l.load_id, l.recurring_cost_id, l.label, l.amount_cents, l.tier_percent, l.confirm_state, l.note, l.pay_cents))
         if d.net_override is not None:
             conn.execute("update settlements set team_split = true where id = %s", (s["id"],))
         if d.flags:

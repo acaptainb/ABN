@@ -6,7 +6,7 @@ const PUBLIC = ["/login", "/setup", "/link"];
 
 export function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname;
-  const hasSession = Boolean(req.cookies.get("abn_session")?.value);
+  const hasSession = Boolean(req.cookies.get(process.env.ABN_DEMO === "1" ? "abn_demo_session" : "abn_session")?.value);
   if (!hasSession && !PUBLIC.some((p) => path.startsWith(p))) {
     return NextResponse.redirect(new URL("/login", req.nextUrl));
   }

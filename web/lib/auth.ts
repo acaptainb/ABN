@@ -13,7 +13,8 @@ export type SessionUser = {
   perms: string[]; personId: number | null;
 };
 
-const COOKIE = "abn_session";
+// The DEMO server uses its own cookie so it never shares a sign-in with the real app on the same host.
+const COOKIE = process.env.ABN_DEMO === "1" ? "abn_demo_session" : "abn_session";
 const MAX_AGE_S = 60 * 60 * 24 * 14;
 
 function secret() {

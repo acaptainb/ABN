@@ -166,13 +166,15 @@ export const SECTIONS: Section[] = [
   },
   {
     key: "pay-tiers", table: "pay_tiers", area: "settlements", editPerm: "settlements.manage", title: "Pay tiers", singular: "pay tier", group: "Money",
-    description: "Standard pay percentages. Changing one never rewrites past settlements.",
+    description: "Standard pay: percent of revenue, a fixed amount per load, or per loaded mile. Changing one never rewrites past settlements.",
     orderBy: "role, percent desc", archive: "active",
     fields: [
       { name: "code", label: "Code", type: "text", required: true, list: true, createOnly: true },
       { name: "label", label: "Label", type: "text", required: true, list: true },
       { name: "role", label: "Role", type: "select", required: true, list: true, options: opt(["driver", "Company driver"], ["owner", "Owner-operator"]) },
-      { name: "percent", label: "Percent of gross", type: "percent", required: true, list: true },
+      { name: "basis", label: "Pay type", type: "select", required: true, default: "percent", list: true, options: opt(["percent", "Percent of load revenue"], ["per_load", "Fixed amount per load"], ["per_mile", "Per loaded mile"]) },
+      { name: "percent", label: "Percent of gross", type: "percent", list: true, hint: "For percent pay" },
+      { name: "rate_cents", label: "Rate in cents", type: "number", list: true, hint: "Per load: e.g. 40000 = $400 · Per mile: e.g. 65 = 65¢/mi" },
       { name: "team_model", label: "Team model", type: "select", required: true, list: true, options: opt(["none", "None (solo)"], ["owner_split_50", "Owner team: one net split 50/50"], ["driver_independent", "Driver team: each gets own % of combined gross"]) },
       { name: "effective_date", label: "Effective date", type: "date", required: true, list: true },
       { name: "confirm", label: "Type the tier code to confirm a change", type: "text", virtual: true, editOnly: true },
@@ -185,7 +187,9 @@ export const SECTIONS: Section[] = [
     orderBy: "start_date desc", archive: "end_date",
     fields: [
       { name: "person_id", label: "Person", type: "ref", ref: PERSON, required: true, list: true },
-      { name: "percent", label: "Percent of gross", type: "percent", required: true, list: true },
+      { name: "basis", label: "Pay type", type: "select", required: true, default: "percent", list: true, options: opt(["percent", "Percent of load revenue"], ["per_load", "Fixed amount per load"], ["per_mile", "Per loaded mile"]) },
+      { name: "percent", label: "Percent of gross", type: "percent", list: true, hint: "For percent pay" },
+      { name: "rate_cents", label: "Rate in cents", type: "number", list: true, hint: "Per load: 40000 = $400 · Per mile: 65 = 65¢/mi" },
       { name: "start_date", label: "Start date", type: "date", required: true, list: true },
       { name: "end_date", label: "End date", type: "date", list: true },
       { name: "reason", label: "Reason", type: "text", required: true, list: true, full: true },

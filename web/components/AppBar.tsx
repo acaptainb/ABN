@@ -20,7 +20,7 @@ function Clock() {
   );
 }
 
-export function AppBar({ name, roleName, alerts, canAlerts }: { name: string; roleName: string; alerts: number; canAlerts: boolean }) {
+export function AppBar({ name, roleName, alerts, canAlerts, demo }: { name: string; roleName: string; alerts: number; canAlerts: boolean; demo?: boolean }) {
   const initials = name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
   return (
     <header className="appbar">
@@ -30,6 +30,7 @@ export function AppBar({ name, roleName, alerts, canAlerts }: { name: string; ro
         <input name="q" placeholder="Search trucks, drivers, loads, card last 4, payees…" aria-label="Search" />
       </form>
       <span className="spacer" />
+      {demo && <span className="badge warn" title="Fake data for demos and testing — not real records or positions">DEMO DATA</span>}
       <Clock />
       {canAlerts && (
         <Link href="/alerts" className="icon-btn" aria-label={`${alerts} open alerts`} title="Alerts">

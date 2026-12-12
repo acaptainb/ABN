@@ -18,7 +18,7 @@ export default async function SettlementReview(props: PageProps<"/settlements/[i
     if (!s) return null;
     return {
       u, s,
-      lines: await q<{ id: number; type: string; label: string; amount_cents: number; tier_percent: number | null; confirm_state: string | null; note: string | null; recurring_cost_id: number | null;
+      lines: await q<{ id: number; type: string; label: string; amount_cents: number; tier_percent: number | null; pay_cents: number | null; confirm_state: string | null; note: string | null; recurring_cost_id: number | null;
         trip_id: string | null; pu_date: string | null; rate_verified: boolean | null; load_count_in_trip: number | null; status: string | null }>(
         `select sl.*, l.trip_id, l.pu_date, l.rate_verified, l.load_count_in_trip, l.status from settlement_lines sl left join loads l on l.id = sl.load_id
           where sl.settlement_id = $1 order by sl.type <> 'load', l.pu_date, sl.id`, [id]),
@@ -52,15 +52,17 @@ export default async function SettlementReview(props: PageProps<"/settlements/[i
           <div className="panel">
             <h2>Loads</h2>
             <div className="table-wrap mt"><table>
-              <thead><tr><th>Pickup</th><th>Trip</th><th>Route</th><th className="num">Rate</th><th className="num">Tier</th><th>Flags</th></tr></thead>
+              <thead><tr><th>Pickup</th><th>Trip</th><th>Route</th><th className="num">Rate</th><th className="num">Pay terms</th><th className="num">Pay</th><th>Flags</th></tr></thead>
               <tbody>{loads.map((l) => (
-                <tr key={l.id}><td className="small">{date(l.pu_date)}</td><td className="mono">{l.trip_id}</td><td>{l.label}</td><td className="num">{moneyExact(l.amount_cents)}</td><td className="num">{Number(l.tier_percent)}%</td>
+                <tr key={l.id}><td className="small">{date(l.pu_date)}</td><td className="mono">{l.trip_id}</td><td>{l.label}</td><td className="num">{moneyExact(l.amount_cents)}</td><td className="num small">{l.tier_percent != null ? `${Number(l.tier_percent)}%` : l.note}</td><td className="num">{l.pay_cents != null ? moneyExact(l.pay_cents) : "—"}</td>
                   <td>{(l.load_count_in_trip ?? 1) > 1 && !l.rate_verified && <span className="badge high">rate unverified</span>}{l.status === "tonu" && <span className="badge med">TONU</span>}</td></tr>))}
-                {loads.length === 0 && <tr><td colSpan={6} className="muted">No loads this period.</td></tr>}
+                {loads.length === 0 && <tr><td colSpan={7} className="muted">No loads this period.</td></tr>}
               </tbody>
             </table></div>
             <p className="mt" style={{ fontSize: 15 }}>
-              Gross {moneyExact(s.gross_cents)} × {tiers.length === 1 ? `${tiers[0]}%` : "tier by date"} = <b>{moneyExact(s.pay_cents)}</b>
+              {loads.every((l) => l.tier_percent != null) && tiers.length === 1
+                ? <>Gross {moneyExact(s.gross_cents)} × {tiers[0]}% = <b>{moneyExact(s.pay_cents)}</b></>
+                : <>Pay = sum of each load&apos;s pay above = <b>{moneyExact(s.pay_cents)}</b></>}
             </p>
           </div>
 

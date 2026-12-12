@@ -1,6 +1,22 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "abn-web", "runtimeExecutable": "npm", "runtimeArgs": ["--prefix", "web", "run", "dev"], "port": 3000 }
+    {
+      "name": "abn-web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "web",
+        "run",
+        "dev"
+      ],
+      "port": 3000
+    },
+    {
+      "name": "abn-demo",
+      "runtimeExecutable": "./scripts/demo-server.sh",
+      "runtimeArgs": [],
+      "port": 3001
+    }
   ]
 }

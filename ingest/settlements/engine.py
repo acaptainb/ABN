@@ -17,10 +17,12 @@ def rcents(x: Decimal | float | int) -> int:
 class Assignment:
     truck_id: int
     seat: str               # solo | team_a | team_b
-    percent: Decimal        # tier percent (overrides applied separately)
+    percent: Decimal | None # tier percent (overrides applied separately)
     team_model: str         # none | owner_split_50 | driver_independent
     start: date
     end: date | None
+    basis: str = "percent"  # percent | per_load | per_mile
+    rate_cents: Decimal | None = None   # per_load: cents per load · per_mile: cents per loaded mile
 
 
 @dataclass
@@ -36,13 +38,16 @@ class Load:
     load_count_in_trip: int | None = None
     rate_verified: bool = True
     settled_before: bool = False   # already in a non-void settlement for this person
+    miles: Decimal | None = None   # loaded miles (per-mile pay)
 
 
 @dataclass
 class Override:
-    percent: Decimal
+    percent: Decimal | None
     start: date
     end: date | None
+    basis: str = "percent"
+    rate_cents: Decimal | None = None
 
 
 @dataclass
@@ -64,6 +69,7 @@ class Line:
     load_id: int | None = None
     recurring_cost_id: int | None = None
     tier_percent: Decimal | None = None
+    pay_cents: int | None = None      # load lines: what this load pays the person
     confirm_state: str | None = None   # deductions from recurring costs need a human tick
     note: str | None = None
 
@@ -98,11 +104,25 @@ def _active(start: date, end: date | None, d: date) -> bool:
     return start <= d and (end is None or d <= end)
 
 
-def percent_on(d: date, a: Assignment, overrides: list[Override]) -> Decimal:
+def terms_on(d: date, a: Assignment, overrides: list[Override]) -> tuple[str, Decimal]:
+    """(basis, value) in force on a date: percent, or cents per load / per mile."""
     for o in sorted(overrides, key=lambda o: o.start, reverse=True):
         if _active(o.start, o.end, d):
-            return Decimal(o.percent)
-    return Decimal(a.percent)
+            return (o.basis, Decimal(o.percent if o.basis == "percent" else o.rate_cents))
+    return (a.basis, Decimal(a.percent if a.basis == "percent" else a.rate_cents))
+
+
+def percent_on(d: date, a: Assignment, overrides: list[Override]) -> Decimal:
+    basis, v = terms_on(d, a, overrides)
+    return v if basis == "percent" else Decimal(0)
+
+
+def pay_for(basis: str, value: Decimal, l: Load) -> int:
+    if basis == "percent":
+        return rcents(Decimal(l.revenue_cents) * value / 100)
+    if basis == "per_load":
+        return rcents(value)
+    return rcents(Decimal(l.miles or 0) * value)
 
 
 def load_counts(l: Load, tonu_enabled: bool) -> tuple[bool, str | None]:
@@ -153,21 +173,26 @@ def build(*, role: str, period_start: date, period_end: date, tonu_enabled: bool
             d.flags.append(flag)
         if not ok:
             continue
-        pct = percent_on(l.pu_date, a, list(overrides))
+        basis, value = terms_on(l.pu_date, a, list(overrides))
+        pct = value if basis == "percent" else None
         team_model = a.team_model if a.seat != "solo" else team_model
-        pcts.append(pct)
+        pcts.append((basis, value))
+        if basis == "per_mile" and not l.miles:
+            d.flags.append(f"Trip {l.trip_id} has no loaded miles, so per-mile pay is $0 — add miles to the load")
         label = f"{l.origin} → {l.dest}".strip(" →") or f"Trip {l.trip_id}"
         if l.status == "tonu":
             label += " (canceled — paid, TONU)"
         elif l.status == "canceled_paid":
             label += " (canceled — paid)"
-        d.lines.append(Line("load", label, l.revenue_cents, load_id=l.id, tier_percent=pct))
+        d.lines.append(Line("load", label, l.revenue_cents, load_id=l.id, tier_percent=pct, pay_cents=pay_for(basis, value, l),
+                            note=None if basis == "percent" else (f"${value / 100:,.2f} per load" if basis == "per_load" else f"{value:g}¢ per mile × {l.miles or 0} mi")))
         d.gross_cents += l.revenue_cents
         d.pay_cents += 0  # computed below per line so mid-period tier changes split cleanly
 
     # Pay: each load at its own tier (mid-period tier change splits by date)
-    d.pay_cents = sum(rcents(Decimal(l.amount_cents) * l.tier_percent / 100) for l in d.lines if l.type == "load")
-    d.tier_percent = max(pcts) if pcts else (Decimal(assignments[0].percent) if assignments else Decimal(0))
+    d.pay_cents = sum(l.pay_cents or 0 for l in d.lines if l.type == "load")
+    pct_values = [v for b, v in pcts if b == "percent"]
+    d.tier_percent = max(pct_values) if pct_values else (Decimal(assignments[0].percent or 0) if assignments else Decimal(0))
     if len(set(pcts)) > 1:
         d.flags.append("Pay tier changed during this period; loads are paid at the tier in effect on their pickup date")
 
