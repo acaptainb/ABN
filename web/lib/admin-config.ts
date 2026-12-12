@@ -3,7 +3,7 @@
 
 export type FieldType =
   | "text" | "textarea" | "number" | "money" | "percent" | "date" | "bool"
-  | "select" | "ref" | "tags" | "json" | "password";
+  | "select" | "ref" | "tags" | "json" | "password" | "perms";
 
 export type Field = {
   name: string;
@@ -33,7 +33,8 @@ export type Section = {
   search?: string[];          // text columns searched by the list's search box
   archive?: "active" | "end_date" | null;
   canCreate?: boolean;
-  editRoles?: string[];       // default: admin
+  area: string;               // permission area: view = `${area}.view`, add = .create, change = .edit, delete = .manage
+  editPerm?: string;          // overrides the permission needed to add/change
   detailLink?: (id: number | string) => string;
   group: "Fleet" | "Money" | "System";
 };
@@ -45,7 +46,7 @@ const PERSON = { table: "people", label: "full_name" };
 
 export const SECTIONS: Section[] = [
   {
-    key: "companies", table: "entities", title: "Companies", singular: "company", group: "Fleet",
+    key: "companies", table: "entities", area: "settings", title: "Companies", singular: "company", group: "Fleet",
     description: "The LLCs. Every truck, person, load and transaction belongs to one.",
     orderBy: "id", search: ["name", "short_name"], archive: "active",
     fields: [
@@ -60,7 +61,7 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
-    key: "trucks", table: "trucks", title: "Trucks", singular: "truck", group: "Fleet",
+    key: "trucks", table: "trucks", area: "fleet", title: "Trucks", singular: "truck", group: "Fleet",
     description: "Power units. The truck is the unit every dollar attaches to.",
     orderBy: "unit_no", search: ["unit_no", "vin", "plate"], archive: "active",
     detailLink: (id) => `/trucks/${id}`,
@@ -84,7 +85,7 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
-    key: "people", table: "people", title: "People", singular: "person", group: "Fleet",
+    key: "people", table: "people", area: "drivers", title: "People", singular: "person", group: "Fleet",
     description: "Company drivers and owner-operators. Each person belongs to one company.",
     orderBy: "full_name", search: ["full_name", "phone", "email"], archive: "active",
     detailLink: (id) => `/people/${id}`,
@@ -102,7 +103,7 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
-    key: "assignments", table: "truck_assignments", title: "Assignments", singular: "assignment", group: "Fleet",
+    key: "assignments", table: "truck_assignments", area: "fleet", title: "Assignments", singular: "assignment", group: "Fleet",
     description: "Who is on which truck, when. Dated — never overwrite, end and start a new one.",
     orderBy: "coalesce(end_date, 'infinity') desc, start_date desc", archive: "end_date",
     fields: [
@@ -116,7 +117,7 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
-    key: "fuel-cards", table: "fuel_cards", title: "Fuel cards", singular: "fuel card", group: "Fleet",
+    key: "fuel-cards", table: "fuel_cards", area: "fleet", title: "Fuel cards", singular: "fuel card", group: "Fleet",
     description: "Which card is on which truck, when. Fuel transactions are matched to trucks through this list.",
     orderBy: "status, provider, last4", search: ["last4", "label"], archive: "end_date",
     fields: [
@@ -131,7 +132,7 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
-    key: "recurring-costs", table: "recurring_costs", title: "Recurring costs", singular: "recurring cost", group: "Money",
+    key: "recurring-costs", table: "recurring_costs", area: "fleet", title: "Recurring costs", singular: "recurring cost", group: "Money",
     description: "Truck payment, insurance, IFTA/ELD, trailer rent. Owner-charged costs show up on that owner's settlement review.",
     orderBy: "coalesce(end_date, 'infinity') desc, truck_id", archive: "end_date",
     fields: [
@@ -148,7 +149,7 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
-    key: "pay-tiers", table: "pay_tiers", title: "Pay tiers", singular: "pay tier", group: "Money",
+    key: "pay-tiers", table: "pay_tiers", area: "settlements", editPerm: "settlements.manage", title: "Pay tiers", singular: "pay tier", group: "Money",
     description: "Standard pay percentages. Changing one never rewrites past settlements.",
     orderBy: "role, percent desc", archive: "active",
     fields: [
@@ -163,7 +164,7 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
-    key: "pay-overrides", table: "person_pay_overrides", title: "Pay overrides", singular: "pay override", group: "Money",
+    key: "pay-overrides", table: "person_pay_overrides", area: "settlements", title: "Pay overrides", singular: "pay override", group: "Money",
     description: "Per-person exceptions to the standard tier, with dates and a reason.",
     orderBy: "start_date desc", archive: "end_date",
     fields: [
@@ -175,7 +176,7 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
-    key: "trailers", table: "trailers", title: "Trailers", singular: "trailer", group: "Fleet",
+    key: "trailers", table: "trailers", area: "fleet", title: "Trailers", singular: "trailer", group: "Fleet",
     description: "Trailers and who owns them.",
     orderBy: "number", search: ["number"], archive: "active",
     fields: [
@@ -188,7 +189,7 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
-    key: "bank-accounts", table: "bank_accounts", title: "Bank accounts & cards", singular: "account", group: "Money",
+    key: "bank-accounts", table: "bank_accounts", area: "finance", title: "Bank accounts & cards", singular: "account", group: "Money",
     description: "Every account or card that touches the business. Each import is tied to one.",
     orderBy: "institution, last4", search: ["institution", "nickname", "last4"], archive: "active",
     fields: [
@@ -203,7 +204,7 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
-    key: "categories", table: "categories", title: "Categories", singular: "category", group: "Money",
+    key: "categories", table: "categories", area: "finance", title: "Categories", singular: "category", group: "Money",
     description: "Expense and revenue categories, each mapped to a P&L bucket.",
     orderBy: "kind, name", search: ["name"], archive: "active",
     fields: [
@@ -216,9 +217,9 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
-    key: "rules", table: "category_rules", title: "Categorization rules", singular: "rule", group: "Money",
+    key: "rules", table: "category_rules", area: "finance", title: "Categorization rules", singular: "rule", group: "Money",
     description: "Bank rows are categorized by the first matching rule (lowest priority number first). Rules never overwrite a human's choice.",
-    orderBy: "priority, pattern", search: ["pattern"], archive: "active", editRoles: ["admin", "bookkeeper"],
+    orderBy: "priority, pattern", search: ["pattern"], archive: "active",
     fields: [
       { name: "pattern", label: "Text contains", type: "text", required: true, list: true, hint: "Case-insensitive" },
       { name: "match_field", label: "Match on", type: "select", required: true, default: "description", list: true, options: opt(["description", "Description"], ["payee", "Payee"]) },
@@ -231,7 +232,7 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
-    key: "vendors", table: "vendors", title: "Vendors", singular: "vendor", group: "Money",
+    key: "vendors", table: "vendors", area: "finance", title: "Vendors", singular: "vendor", group: "Money",
     description: "Known payees. Outgoing payments to anyone not here or on the roster raise alert B1.",
     orderBy: "name", search: ["name"], archive: "active",
     fields: [
@@ -242,9 +243,9 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
-    key: "targets", table: "profit_targets", title: "Profit targets", singular: "target", group: "Money",
+    key: "targets", table: "profit_targets", area: "finance", title: "Profit targets", singular: "target", group: "Money",
     description: "Expected monthly net profit. Feeds the “Gap vs. expected” card.",
-    orderBy: "month desc", editRoles: ["admin", "owner"],
+    orderBy: "month desc",
     fields: [
       { name: "month", label: "Month (first day)", type: "date", required: true, list: true, hint: "Use the 1st of the month" },
       { name: "entity_id", label: "Company", type: "ref", ref: ENTITY, list: true, hint: "Empty = all companies" },
@@ -253,7 +254,7 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
-    key: "alert-settings", table: "alert_rule_settings", pk: "rule_code", title: "Alert rules", singular: "alert rule", group: "System",
+    key: "alert-settings", table: "alert_rule_settings", area: "settings", pk: "rule_code", title: "Alert rules", singular: "alert rule", group: "System",
     description: "Turn rules on and off and tune thresholds. Changes apply the next time rules run.",
     orderBy: "rule_code", canCreate: false,
     fields: [
@@ -266,7 +267,7 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
-    key: "settings", table: "settings", pk: "key", title: "Settings", singular: "setting", group: "System",
+    key: "settings", table: "settings", area: "settings", pk: "key", title: "Settings", singular: "setting", group: "System",
     description: "Pay period length and start day, overhead allocation (\"miles\" or \"equal\"), time zone.",
     orderBy: "key",
     fields: [
@@ -275,13 +276,14 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
-    key: "users", table: "users", title: "Users", singular: "user", group: "System",
+    key: "users", table: "users", area: "employees", title: "Users", singular: "user", group: "System",
     description: "Everyone who can sign in. No shared logins. Deactivate instead of deleting.",
     orderBy: "active desc, name", search: ["name", "email"], archive: "active",
     fields: [
       { name: "name", label: "Name", type: "text", required: true, list: true },
       { name: "email", label: "Email", type: "text", required: true, list: true },
-      { name: "role", label: "Role", type: "select", required: true, list: true, options: opt(["admin", "Admin — everything"], ["owner", "Owner — sees all, approves, sets targets"], ["bookkeeper", "Bookkeeper — imports and categorizing"], ["viewer", "Viewer — read-only (CPA)"]) },
+      { name: "role_id", label: "Role", type: "ref", ref: { table: "roles", label: "name" }, required: true, list: true, hint: "Edit what each role can do in Admin → Roles" },
+      { name: "person_id", label: "Linked driver record", type: "ref", ref: PERSON, hint: "For drivers: links their login to their own loads, pay and documents" },
       { name: "password", label: "Password", type: "password", virtual: true, hint: "10+ characters. Leave empty on edit to keep the current one" },
       { name: "viewer_from", label: "Viewer access from", type: "date" },
       { name: "viewer_to", label: "Viewer access to", type: "date" },
@@ -289,6 +291,25 @@ export const SECTIONS: Section[] = [
       { name: "last_sign_in", label: "Last sign-in", type: "text", list: true, createOnly: true, virtual: true },
     ],
   },
+  {
+    key: "roles", table: "roles", area: "employees", editPerm: "employees.manage", title: "Roles and permissions", singular: "role", group: "System",
+    description: "What each role can see and do. Changes apply on the next page load. The owner role always has full access.",
+    orderBy: "is_owner desc, name",
+    fields: [
+      { name: "name", label: "Role name", type: "text", required: true, list: true },
+      { name: "key", label: "Short key", type: "text", required: true, createOnly: true, list: true, hint: "Lowercase, no spaces (e.g. safety_manager)" },
+      { name: "description", label: "Description", type: "text", list: true, full: true },
+      { name: "perms", label: "Permissions", type: "perms", full: true },
+    ],
+  },
 ];
 
 export const sectionByKey = (k: string) => SECTIONS.find((s) => s.key === k);
+
+/** Permission names for a section (strings, so this file stays usable in client components). */
+export const secPerms = (s: Section) => ({
+  view: `${s.area}.view`,
+  create: s.editPerm ?? `${s.area}.create`,
+  edit: s.editPerm ?? `${s.area}.edit`,
+  remove: `${s.area}.manage`,
+});

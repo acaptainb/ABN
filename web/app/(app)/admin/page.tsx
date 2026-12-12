@@ -1,23 +1,24 @@
 import Link from "next/link";
-import { requireUser } from "@/lib/auth";
-import { SECTIONS } from "@/lib/admin-config";
+import { requireUser, has, type Perm } from "@/lib/auth";
+import { SECTIONS, secPerms } from "@/lib/admin-config";
 import { PageHeader } from "@/components/PageHeader";
 
 export const metadata = { title: "Admin" };
 
 export default async function AdminHome() {
-  const u = await requireUser("admin", "owner");
+  const u = await requireUser(...([...new Set(SECTIONS.map((s) => secPerms(s).view))] as Perm[]));
+  const visible = SECTIONS.filter((s) => has(u, secPerms(s).view as Perm, secPerms(s).edit as Perm));
   const groups = ["Fleet", "Money", "System"] as const;
   return (
     <>
       <PageHeader title="Admin panel" showFilters={false} />
-      {u.role !== "admin" && <div className="notice" style={{ marginBottom: 14 }}>You can view everything here. Only profit targets are editable for your role.</div>}
+      <p className="muted" style={{ marginTop: -8 }}>{u.orgName} · signed in as {u.roleName}. You see the sections your role allows.</p>
       <div className="stack">
         {groups.map((g) => (
           <section key={g}>
             <h3 style={{ margin: "6px 0 10px" }}>{g}</h3>
             <div className="grid g3">
-              {SECTIONS.filter((s) => s.group === g).map((s) => (
+              {visible.filter((s) => s.group === g).map((s) => (
                 <Link key={s.key} href={`/admin/${s.key}`} className="panel" style={{ color: "var(--text)", textDecoration: "none" }}>
                   <h2>{s.title}</h2>
                   <p className="muted small" style={{ marginBottom: 0 }}>{s.description}</p>

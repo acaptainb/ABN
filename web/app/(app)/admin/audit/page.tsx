@@ -10,7 +10,7 @@ export default async function Audit(props: PageProps<"/admin/audit">) {
   const table = typeof sp.t === "string" ? sp.t : "";
   const rows = await db((q) => q<{ id: number; ts: Date; name: string | null; table_name: string; row_id: number; action: string; before: Record<string, unknown> | null; after: Record<string, unknown> | null }>(
     `select a.id, a.ts, us.name, a.table_name, a.row_id, a.action, a.before, a.after from audit_log a left join users us on us.id = a.user_id
-      where ($1 = '' or a.table_name = $1) order by a.ts desc limit 300`, [table]), "admin", "owner");
+      where ($1 = '' or a.table_name = $1) order by a.ts desc limit 300`, [table]), "settings.view", "employees.manage");
   return (
     <>
       <PageHeader title="Audit log" showFilters={false} />

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { db, can } from "@/lib/auth";
+import { db, has } from "@/lib/auth";
 import { entitiesQ, entityCond } from "@/lib/queries";
 import { readFilters, href } from "@/lib/filters";
 import { money, moneyExact, date, monthLabel } from "@/lib/format";
@@ -45,9 +45,9 @@ export default async function Expenses(props: PageProps<"/expenses">) {
     personal: (await q<{ c: number }>(`select coalesce(sum(-amount_cents),0)::bigint c from bank_tx where is_personal and posted_date between $1 and $2 and ${entityCond("entity_id", 3)}`, [f.month, f.monthEnd, f.entityId]))[0].c,
     categories: await q<{ id: number; name: string }>("select id, name from categories where active order by kind, name"),
     trucks: await q<{ id: number; unit_no: string }>("select id, unit_no from trucks where active order by unit_no"),
-  }));
+  }), "finance.view");
   const back = href("/expenses", sp);
-  const canCat = can.categorize(d.u.role);
+  const canCat = has(d.u, "finance.edit");
   return (
     <>
       <PageHeader title={`Expenses · ${monthLabel(f.month)}`} entities={d.entities} />

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { db, can } from "@/lib/auth";
+import { db, has } from "@/lib/auth";
 import { entitiesQ, entityCond } from "@/lib/queries";
 import { readFilters, href } from "@/lib/filters";
 import { moneyExact, date } from "@/lib/format";
@@ -21,7 +21,7 @@ export default async function Settlements(props: PageProps<"/settlements">) {
          from settlements s join people p on p.id = s.person_id join trucks t on t.id = s.truck_id join entities e on e.id = s.entity_id
         where ${entityCond("s.entity_id", 1)} and ($2 = '' or s.status = $2)
         order by s.period_end desc, s.status = 'void', p.full_name limit 300`, [f.entityId, status]),
-  }), "admin", "owner");
+  }), "settlements.view");
   const today = new Date();
   const mon = new Date(today); mon.setDate(today.getDate() - ((today.getDay() + 6) % 7) - 7);
   const sun = new Date(mon); sun.setDate(mon.getDate() + 6);
@@ -51,7 +51,7 @@ export default async function Settlements(props: PageProps<"/settlements">) {
             </table></div>
           )}
         </div>
-        {can.prepareSettlements(d.u.role) && (
+        {has(d.u, "settlements.create", "settlements.edit") && (
           <div className="panel">
             <h2>New run</h2>
             <p className="muted small">Builds a draft per person from loads, assignments, tiers, recurring costs and fuel. Nothing is final until reviewed and approved.</p>

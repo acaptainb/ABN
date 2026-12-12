@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { db } from "@/lib/auth";
+import { db, has } from "@/lib/auth";
 import { entitiesQ, entityCond } from "@/lib/queries";
 import { readFilters, href } from "@/lib/filters";
 import { money, num, pct, monthLabel, signClass } from "@/lib/format";
@@ -51,13 +51,13 @@ export default async function Overview(props: PageProps<"/">) {
       `select sum(net_cents) net from entity_month_pnl where month = ($1::date - interval '1 month')::date and ${entityCond("entity_id", 2)}`,
       [f.month, f.entityId],
     );
-    const alerts = u.role === "viewer" ? [] : await q<{ id: number; rule_code: string; severity: string; title: string; amount_cents: number | null; unit_no: string | null }>(
+    const alerts = !has(u, "alerts.view") ? [] : await q<{ id: number; rule_code: string; severity: string; title: string; amount_cents: number | null; unit_no: string | null }>(
       `select a.id, a.rule_code, a.severity, a.title, a.amount_cents, t.unit_no from alerts a left join trucks t on t.id = a.truck_id
         where a.status = 'open' and ${entityCond("a.entity_id", 1)}
         order by case a.severity when 'high' then 0 when 'med' then 1 else 2 end, abs(coalesce(a.amount_cents,0)) desc limit 6`,
       [f.entityId],
     );
-    const [alertSum] = u.role === "viewer" ? [{ n: 0, c: 0 }] : await q<{ n: number; c: number }>(
+    const [alertSum] = !has(u, "alerts.view") ? [{ n: 0, c: 0 }] : await q<{ n: number; c: number }>(
       `select count(*)::int n, coalesce(sum(abs(amount_cents)),0) c from alerts where status = 'open' and ${entityCond("entity_id", 1)}`,
       [f.entityId],
     );
@@ -85,8 +85,8 @@ export default async function Overview(props: PageProps<"/">) {
          from entities e left join entity_month_pnl p on p.entity_id = e.id and p.month = $1 where e.active order by e.id`,
       [f.month],
     );
-    return { entities, p, unowned: unowned.c, target, prev: prev?.net ?? null, alerts, alertSum, trucks, recovery, byCompany };
-  });
+    return { entities, p, unowned: unowned.c, target, prev: prev?.net ?? null, alerts, alertSum, trucks, recovery, byCompany, money: has(u, "finance.view") };
+  }, "dashboard.view");
 
   const p = d.p;
   const net = p.net_cents - d.unowned;
@@ -122,6 +122,7 @@ export default async function Overview(props: PageProps<"/">) {
       <PageHeader title={`Overview · ${monthLabel(f.month)}`} entities={d.entities} />
 
       {sp.denied && <div className="error" style={{ marginBottom: 14 }}>Your role can&apos;t open that page.</div>}
+      {!d.money && <div className="notice" style={{ marginBottom: 14 }}>Money figures are hidden or partial for your role. Ask the owner for finance access if you need them.</div>}
 
       <section className="grid kpis">
         <div className="kpi">

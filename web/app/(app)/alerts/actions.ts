@@ -6,7 +6,7 @@ import { runPython } from "@/lib/python";
 
 export async function addNote(alertId: number, fd: FormData) {
   const body = String(fd.get("body") ?? "").trim();
-  if (body) await db(async (q) => { await q("insert into alert_notes (alert_id, body) values ($1, $2)", [alertId, body]); }, "admin", "owner", "bookkeeper");
+  if (body) await db(async (q) => { await q("insert into alert_notes (alert_id, body) values ($1, $2)", [alertId, body]); }, "alerts.edit", "alerts.approve");
   revalidatePath(`/alerts/${alertId}`);
   redirect(`/alerts/${alertId}`);
 }
@@ -30,7 +30,7 @@ export async function closeAlert(alertId: number, fd: FormData) {
         await q("insert into person_ledger (person_id, ts, type, amount_cents, alert_id, note) values ($1, current_date, 'adjustment', $2, $3, $4)",
           [a.person_id, cents, alertId, `Alert #${alertId}: ${note}`]);
       }
-    }, "admin", "owner");
+    }, "alerts.approve");
   } catch (e) {
     redirect(`/alerts/${alertId}?error=${encodeURIComponent((e as Error).message)}`);
   }
@@ -40,7 +40,7 @@ export async function closeAlert(alertId: number, fd: FormData) {
 
 export async function runRules(fd: FormData) {
   const month = String(fd.get("month") ?? "");
-  const res = await db(async (_q, u) => runPython(["rules", "--month", month], u.id), "admin", "bookkeeper");
+  const res = await db(async (_q, u) => runPython(["rules", "--month", month], u.id), "alerts.create");
   revalidatePath("/", "layout");
   const msg = res.ok ? `Rules ran: ${res.json?.created ?? 0} new alerts` : `Rules failed: ${res.error}`;
   redirect(`/alerts?m=${month.slice(0, 7)}&${res.ok ? "ran" : "error"}=${encodeURIComponent(msg)}`);

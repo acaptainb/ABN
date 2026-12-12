@@ -1,7 +1,7 @@
 "use server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { db } from "@/lib/auth";
+import { db, type Perm } from "@/lib/auth";
 import { runPython } from "@/lib/python";
 
 const toCents = (v: FormDataEntryValue | null) => {
@@ -12,9 +12,9 @@ const toCents = (v: FormDataEntryValue | null) => {
 };
 const back = (id: number, msg?: string, err = false) => redirect(`/settlements/${id}${msg ? `?${err ? "error" : "saved"}=${encodeURIComponent(msg)}` : ""}`);
 
-async function change(id: number, fn: Parameters<typeof db>[0], ...roles: ("admin" | "owner")[]) {
+async function change(id: number, fn: Parameters<typeof db>[0], ...perms: Perm[]) {
   try {
-    await db(fn, ...(roles.length ? roles : (["admin"] as const)));
+    await db(fn, ...(perms.length ? perms : (["settlements.edit"] as Perm[])));
   } catch (e) {
     back(id, (e as Error).message, true);
   }
@@ -24,7 +24,7 @@ async function change(id: number, fn: Parameters<typeof db>[0], ...roles: ("admi
 export async function newRun(fd: FormData) {
   const entity = String(fd.get("entity_id") ?? ""), start = String(fd.get("start") ?? ""), end = String(fd.get("end") ?? "");
   if (!entity || !start || !end || end < start) redirect("/settlements?error=" + encodeURIComponent("Pick a company and a valid pay period."));
-  const r = await db(async (_q, u) => runPython(["settlements", "--entity-id", entity, "--start", start, "--end", end], u.id), "admin");
+  const r = await db(async (_q, u) => runPython(["settlements", "--entity-id", entity, "--start", start, "--end", end], u.id), "settlements.create", "settlements.edit");
   revalidatePath("/settlements");
   if (!r.ok) redirect("/settlements?error=" + encodeURIComponent(r.error ?? "failed"));
   const j = r.json as { created: number; skipped: { person: string; reason: string }[] };
@@ -95,7 +95,7 @@ export async function setStatus(id: number, status: "reviewed" | "approved" | "p
       await q("update settlements set status = 'void', void_reason = $2 where id = $1", [id, reason]);
       await q("delete from person_ledger where settlement_id = $1 and type = 'repayment'", [id]);
     }
-  }, ...(status === "approved" ? (["admin", "owner"] as const) : (["admin"] as const)));
+  }, ...((status === "approved" ? ["settlements.approve"] : ["settlements.edit"]) as Perm[]));
   revalidatePath("/settlements");
   back(id, status === "void" ? "Voided. Run the period again to issue a corrected settlement." : `Marked ${status}.`);
 }

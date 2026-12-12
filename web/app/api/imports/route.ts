@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { getUser } from "@/lib/auth";
+import { getUser, has } from "@/lib/auth";
 import { runPython } from "@/lib/python";
 
 const SOURCES = new Set(["relay", "relay_invoice", "tcs", "mudflap", "bank", "eld", "loads_manual"]);
@@ -11,7 +11,7 @@ const UPLOADS = path.resolve(process.cwd(), "..", "data", "uploads");
 
 export async function POST(req: NextRequest) {
   const u = await getUser();
-  if (!u || !["admin", "bookkeeper"].includes(u.role)) return NextResponse.json({ error: "Not allowed" }, { status: 403 });
+  if (!u || !has(u, "imports.create")) return NextResponse.json({ error: "Not allowed" }, { status: 403 });
   const fd = await req.formData();
   const source = String(fd.get("source") ?? "");
   const mode = fd.get("mode") === "commit" ? "commit" : "preview";

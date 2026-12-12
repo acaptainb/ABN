@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { db } from "@/lib/auth";
+import { db, has } from "@/lib/auth";
 import { entitiesQ, entityCond } from "@/lib/queries";
 import { readFilters, href } from "@/lib/filters";
 import { money, moneyExact, date, monthLabel, signClass } from "@/lib/format";
@@ -21,13 +21,13 @@ export default async function Reports(props: PageProps<"/reports">) {
     cash: await q<{ short_name: string; booked_cents: number; cash_cents: number; uncollected_cents: number }>(
       `select e.short_name, c.booked_cents, c.cash_cents, c.uncollected_cents from cash_vs_booked c join entities e on e.id = c.entity_id
         where c.month = $1 and ${entityCond("c.entity_id", 2)}`, [f.month, f.entityId]),
-    ytd: ["admin", "owner"].includes(u.role) ? await q<{ full_name: string; role: string; net_cents: number; n: number }>(
+    ytd: has(u, "settlements.view") ? await q<{ full_name: string; role: string; net_cents: number; n: number }>(
       `select p.full_name, p.role, sum(s.net_cents)::bigint net_cents, count(*)::int n from settlements s join people p on p.id = s.person_id
         where s.status in ('approved','paid') and extract(year from s.period_end) = $1 and ${entityCond("s.entity_id", 2)}
         group by 1, 2 order by 1`, [Number(year), f.entityId]) : [],
     unmatched: await q<{ id: number; trip_id: string; pu_date: string; dispatched_name: string | null; revenue_cents: number; unit_no: string | null }>(
       `select l.id, l.trip_id, l.pu_date, l.dispatched_name, l.revenue_cents, t.unit_no from q_unmatched_loads l left join trucks t on t.id = l.truck_id order by l.pu_date desc limit 200`),
-  }));
+  }), "reports.view");
   const tabs: [string, string][] = [["pnl", "Monthly P&L"], ["cash", "Cash vs. booked"], ["ytd", "YTD pay (1099)"], ["cpa", "CPA export"], ["unmatched", `Unmatched loads (${d.unmatched.length})`]];
   return (
     <>

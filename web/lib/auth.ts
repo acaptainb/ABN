@@ -4,8 +4,14 @@ import { redirect } from "next/navigation";
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { anon, withUser, type Q } from "./db";
 
-export type Role = "admin" | "owner" | "bookkeeper" | "viewer";
-export type SessionUser = { id: number; name: string; email: string; role: Role };
+/** Permission strings like "fleet.view" or "settlements.approve" (see permission_catalog). */
+export type Perm = `${string}.${"view" | "create" | "edit" | "approve" | "manage"}`;
+export type SessionUser = {
+  id: number; name: string; email: string;
+  orgId: number; orgName: string;
+  roleKey: string; roleName: string; isOwner: boolean;
+  perms: string[]; personId: number | null;
+};
 
 const COOKIE = "abn_session";
 const MAX_AGE_S = 60 * 60 * 24 * 14;
@@ -65,37 +71,43 @@ export async function endSession() {
 export async function getUser(): Promise<SessionUser | null> {
   const p = unsign((await cookies()).get(COOKIE)?.value);
   if (!p) return null;
-  const [u] = await anon<{ id: number; name: string; email: string; role: Role; active: boolean; sessions_revoked_at: Date | null }>(
-    "select * from app.session_user_info($1)",
-    [p.uid],
-  );
-  if (!u || !u.active) return null;
+  const [u] = await anon<{
+    id: number; name: string; email: string; active: boolean; sessions_revoked_at: Date | null;
+    org_id: number; org_name: string; org_active: boolean; role_key: string; role_name: string; is_owner: boolean; perms: string[]; person_id: number | null;
+  }>("select * from app.session_user_info($1)", [p.uid]);
+  if (!u || !u.active || !u.org_active) return null;
   if (u.sessions_revoked_at && u.sessions_revoked_at.getTime() / 1000 > p.iat) return null;
-  return { id: u.id, name: u.name, email: u.email, role: u.role };
+  return {
+    id: u.id, name: u.name, email: u.email, orgId: u.org_id, orgName: u.org_name,
+    roleKey: u.role_key, roleName: u.role_name, isOwner: u.is_owner, perms: u.perms ?? [], personId: u.person_id,
+  };
 }
 
-/** Use at the top of every page/action. Redirects to /login when signed out. */
-export async function requireUser(...roles: Role[]): Promise<SessionUser> {
+/** True when the user holds any of the given permissions. */
+export function has(u: SessionUser, ...perms: Perm[]): boolean {
+  return u.isOwner || perms.some((p) => u.perms.includes(p));
+}
+
+/** Where a user lands after sign-in: drivers get their portal, everyone else the dashboard. */
+export function homeFor(u: SessionUser): string {
+  if (has(u, "dashboard.view")) return "/";
+  if (has(u, "portal.view")) return "/portal";
+  if (has(u, "dispatch.view")) return "/trucks";
+  if (has(u, "finance.view")) return "/expenses";
+  return "/account";
+}
+
+/** Use at the top of every page/action. Redirects to /login when signed out, home when not allowed. */
+export async function requireUser(...perms: Perm[]): Promise<SessionUser> {
   const u = await getUser();
   if (!u) redirect("/login");
-  if (roles.length && !roles.includes(u.role)) redirect("/?denied=1");
+  if (perms.length && !has(u, ...perms)) redirect(`${homeFor(u)}?denied=1`);
   return u;
 }
 
-/** Signed-in DB access in one call. */
-export async function db<T>(fn: (q: Q, u: SessionUser) => Promise<T>, ...roles: Role[]): Promise<T> {
-  const u = await requireUser(...roles);
+/** Signed-in DB access in one call. Any one of `perms` is enough; the database checks again. */
+export async function db<T>(fn: (q: Q, u: SessionUser) => Promise<T>, ...perms: Perm[]): Promise<T> {
+  const u = await requireUser(...perms);
   return withUser(u.id, (q) => fn(q, u));
 }
 
-export const can = {
-  editMaster: (r: Role) => r === "admin",
-  importData: (r: Role) => r === "admin" || r === "bookkeeper",
-  categorize: (r: Role) => r === "admin" || r === "bookkeeper",
-  seeSettlements: (r: Role) => r === "admin" || r === "owner",
-  prepareSettlements: (r: Role) => r === "admin",
-  approveSettlements: (r: Role) => r === "admin" || r === "owner",
-  closeAlerts: (r: Role) => r === "admin" || r === "owner",
-  seeAlerts: (r: Role) => r !== "viewer",
-  setTargets: (r: Role) => r === "admin" || r === "owner",
-};

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { db } from "@/lib/auth";
-import { sectionByKey } from "@/lib/admin-config";
+import { db, has, type Perm } from "@/lib/auth";
+import { sectionByKey, secPerms } from "@/lib/admin-config";
 import { PageHeader } from "@/components/PageHeader";
 import { listSql } from "../lib";
 import { fieldDisplay } from "../Field";
@@ -15,8 +15,8 @@ export default async function SectionList(props: PageProps<"/admin/[section]">) 
   const activeOnly = sp.all !== "1";
   const { rows, canEdit } = await db(async (q, u) => ({
     rows: await q<Record<string, unknown>>(listSql(sec, Boolean(search), activeOnly), search ? [`%${search}%`] : []),
-    canEdit: (sec.editRoles ?? ["admin"]).includes(u.role),
-  }), "admin", "owner", ...(sec.editRoles?.includes("bookkeeper") ? (["bookkeeper"] as const) : []));
+    canEdit: has(u, secPerms(sec).create as Perm, secPerms(sec).edit as Perm),
+  }), secPerms(sec).view as Perm, secPerms(sec).edit as Perm);
   const cols = sec.fields.filter((f) => f.list);
   const pk = sec.pk ?? "id";
   return (

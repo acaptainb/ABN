@@ -2,11 +2,16 @@ import "server-only";
 import type { Q } from "@/lib/db";
 import type { Section } from "@/lib/admin-config";
 
-export type RefOptions = Record<string, { id: number; label: string }[]>;
+export type RefOptions = Record<string, { id: number | string; label: string; group?: string }[]>;
 
 export async function loadRefOptions(q: Q, sec: Section): Promise<RefOptions> {
   const out: RefOptions = {};
   for (const f of sec.fields) {
+    if (f.type === "perms") {
+      out[f.name] = (await q<{ area: string; action: string; label: string }>(
+        "select area, action, label from permission_catalog order by sort")).map((r) => ({ id: `${r.area}.${r.action}`, label: r.action, group: r.label.split(" — ")[0] }));
+      continue;
+    }
     if (f.type !== "ref" || !f.ref) continue;
     const activeCol = ["entities", "trucks", "people", "categories", "pay_tiers"].includes(f.ref.table) ? "active desc," : "";
     out[f.name] = await q<{ id: number; label: string }>(

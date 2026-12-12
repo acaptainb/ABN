@@ -11,12 +11,13 @@ export default async function SetupPage() {
   return (
     <div className="auth-page">
       <div className="panel auth-card stack">
-        <div className="brand"><div className="brand-mark">A</div><div><b>Set up ABN</b><span>Create the first admin account</span></div></div>
-        <p className="muted small">This page only works while there are no users. After this, add people from Admin → Users.</p>
+        <div className="brand"><div className="brand-mark">A</div><div><b>Set up ABN</b><span>Create your company and owner account</span></div></div>
+        <p className="muted small">This page only works while there are no users. After this, add employees from Admin → Users and set what each role can do in Admin → Roles.</p>
         <AuthForm
           action={setupAdmin}
           submit="Create admin"
           fields={[
+            { name: "company", label: "Company name", autoComplete: "organization" },
             { name: "name", label: "Your name", autoComplete: "name" },
             { name: "email", label: "Email", type: "email", autoComplete: "username" },
             { name: "password", label: "Password (10+ characters)", type: "password", autoComplete: "new-password" },

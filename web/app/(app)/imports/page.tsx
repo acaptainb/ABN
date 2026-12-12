@@ -1,4 +1,4 @@
-import { db } from "@/lib/auth";
+import { db, has } from "@/lib/auth";
 import { dateTime } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
 import { ImportForm } from "./ImportForm";
@@ -17,7 +17,7 @@ export default async function Imports(props: PageProps<"/imports">) {
          from import_batches b left join users us on us.id = b.imported_by order by b.imported_at desc limit 100`),
     queues: (await q<{ fuel: number; bank: number; loads: number }>(
       "select (select count(*) from q_unassigned_fuel)::int fuel, (select count(*) from q_uncategorized_bank)::int bank, (select count(*) from q_unmatched_loads)::int loads"))[0],
-  }), "admin", "bookkeeper");
+  }), "imports.view", "imports.create");
   return (
     <>
       <PageHeader title="Imports" showFilters={false} />
@@ -54,7 +54,7 @@ export default async function Imports(props: PageProps<"/imports">) {
                 <td className="small muted">{b.period_start ?? ""}{b.period_end ? ` → ${b.period_end}` : ""}</td>
                 <td className="num">{b.row_count}</td><td className="num pos">{b.inserted}</td><td className="num">{b.duplicates}</td>
                 <td className={`num ${b.errors ? "neg" : ""}`}>{b.errors}</td><td className="muted small">{b.who}</td>
-                <td>{b.voided_at ? <span className="badge" title={b.void_reason ?? ""}>voided</span> : d.u.role === "admin" && (
+                <td>{b.voided_at ? <span className="badge" title={b.void_reason ?? ""}>voided</span> : has(d.u, "imports.manage") && (
                   <form action={voidBatch.bind(null, b.id)} className="row"><input name="reason" placeholder="reason" style={{ width: 110 }} /><button className="small danger">Void</button></form>
                 )}</td>
               </tr>))}</tbody>

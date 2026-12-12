@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { db, can } from "@/lib/auth";
+import { db, has } from "@/lib/auth";
 import { entitiesQ, entityCond } from "@/lib/queries";
 import { readFilters, href } from "@/lib/filters";
 import { money, monthLabel } from "@/lib/format";
@@ -17,23 +17,23 @@ export default async function People(props: PageProps<"/people">) {
       pay_cents: number | null; deductions_cents: number | null; owed_cents: number | null; balance_cents: number | null }>(
       `select p.id, p.full_name, p.role, e.short_name, p.active, t.unit_no, t.id truck_id, a.seat,
               app.pay_percent(p.id, $2, a.pay_tier_id) pct,
-              ${can.seeSettlements(u.role) ? `pm.pay_cents, pm.deductions_cents,
+              ${has(u, "settlements.view") ? `pm.pay_cents, pm.deductions_cents,
               (select coalesce(sum(o.expected_recurring_cents + 0),0) from owner_recovery o where o.truck_id = t.id and o.month = $1 and p.role = 'owner') owed_cents,
               (select coalesce(sum(amount_cents),0) from person_ledger l where l.person_id = p.id) balance_cents` : "null pay_cents, null deductions_cents, null owed_cents, null balance_cents"}
          from people p join entities e on e.id = p.entity_id
          left join truck_assignments a on a.person_id = p.id and $2::date between a.start_date and coalesce(a.end_date, 'infinity')
          left join trucks t on t.id = a.truck_id
-         ${can.seeSettlements(u.role) ? "left join person_month_cost pm on pm.person_id = p.id and pm.month = $1" : ""}
+         ${has(u, "settlements.view") ? "left join person_month_cost pm on pm.person_id = p.id and pm.month = $1" : ""}
         where ${entityCond("p.entity_id", 3)} and (p.active or $4)
         order by p.active desc, p.full_name`,
       [f.month, f.monthEnd, f.entityId, sp.all === "1"],
     ),
-  }));
-  const pay = can.seeSettlements(d.u.role);
+  }), "drivers.view");
+  const pay = has(d.u, "settlements.view");
   return (
     <>
       <PageHeader title={`People · ${monthLabel(f.month)}`} entities={d.entities}>
-        {can.editMaster(d.u.role) && <Link className="btn primary" href="/admin/people/new">+ Add person</Link>}
+        {has(d.u, "drivers.create", "drivers.edit") && <Link className="btn primary" href="/admin/people/new">+ Add person</Link>}
       </PageHeader>
       <div className="panel">
         {d.rows.length === 0 ? <div className="empty"><b>No drivers or owners yet</b><Link href="/admin/people/new">Add a person</Link> with every name they appear under on load sheets.</div> : (

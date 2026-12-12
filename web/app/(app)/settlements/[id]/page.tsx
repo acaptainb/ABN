@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { db, can } from "@/lib/auth";
+import { db, has } from "@/lib/auth";
 import { moneyExact, date } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
 import { addLine, applyRepayment, removeLine, setLine, setStatus } from "../actions";
@@ -24,10 +24,10 @@ export default async function SettlementReview(props: PageProps<"/settlements/[i
           where sl.settlement_id = $1 order by sl.type <> 'load', l.pu_date, sl.id`, [id]),
       balance: (await q<{ b: number }>("select coalesce(sum(amount_cents),0)::bigint b from person_ledger where person_id = $1", [s.person_id]))[0].b,
     };
-  }, "admin", "owner");
+  }, "settlements.view");
   if (!d) notFound();
   const { s } = d;
-  const editable = can.prepareSettlements(d.u.role) && ["draft", "reviewed"].includes(s.status);
+  const editable = has(d.u, "settlements.edit") && ["draft", "reviewed"].includes(s.status);
   const loads = d.lines.filter((l) => l.type === "load");
   const deds = d.lines.filter((l) => l.type === "deduction");
   const adds = d.lines.filter((l) => l.type === "addition");
@@ -119,19 +119,19 @@ export default async function SettlementReview(props: PageProps<"/settlements/[i
           <div className="panel">
             <h2>Status</h2>
             <div className="stack mt">
-              {s.status === "draft" && can.prepareSettlements(d.u.role) && (
+              {s.status === "draft" && has(d.u, "settlements.edit") && (
                 <form action={setStatus.bind(null, id, "reviewed")}><button className="primary" disabled={pending > 0}>Mark reviewed</button>{pending > 0 && <span className="small muted"> — confirm or waive deductions first</span>}</form>
               )}
-              {s.status === "reviewed" && can.approveSettlements(d.u.role) && (
+              {s.status === "reviewed" && has(d.u, "settlements.approve") && (
                 <form action={setStatus.bind(null, id, "approved")}><button className="primary">Approve</button></form>
               )}
-              {s.status === "approved" && can.prepareSettlements(d.u.role) && (
+              {s.status === "approved" && has(d.u, "settlements.edit") && (
                 <form action={setStatus.bind(null, id, "paid")} className="stack">
                   <div className="row"><input type="date" name="paid_at" required /><input name="paid_method" placeholder="Zelle, check #, ACH" required /></div>
                   <button>Mark paid</button><span className="small faint">Payment happens outside ABN.</span>
                 </form>
               )}
-              {s.status !== "void" && can.prepareSettlements(d.u.role) && (
+              {s.status !== "void" && has(d.u, "settlements.edit") && (
                 <form action={setStatus.bind(null, id, "void")} className="row"><input name="void_reason" placeholder="reason" /><button className="danger small">Void</button></form>
               )}
             </div>

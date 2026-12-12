@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { db, can } from "@/lib/auth";
+import { db, has } from "@/lib/auth";
 import { entitiesQ, entityCond } from "@/lib/queries";
 import { readFilters, href } from "@/lib/filters";
 import { money, moneyExact, num, dateTime, monthLabel } from "@/lib/format";
@@ -32,7 +32,7 @@ export default async function Fuel(props: PageProps<"/fuel">) {
       `select c.id, c.provider, c.last4, c.label, t.unit_no, p.full_name, c.status from fuel_cards c
          left join trucks t on t.id = c.truck_id left join people p on p.id = c.person_id
         where c.status = 'active' or c.end_date >= $1 order by c.status, t.unit_no`, [f.month]),
-  }));
+  }), "fleet.view", "finance.view");
   const withMpg = d.mpg.filter((m) => m.mpg);
   const fleet = withMpg.length ? withMpg.reduce((s, m) => s + Number(m.eld_miles), 0) / withMpg.reduce((s, m) => s + Number(m.diesel_gallons), 0) : null;
   const fills = flaggedOnly ? d.fills.filter((x) => x.flags?.length || (x.tank && Number(x.gallons) > x.tank * 1.05) || !x.truck_id) : d.fills;
@@ -45,14 +45,14 @@ export default async function Fuel(props: PageProps<"/fuel">) {
         <div className="panel" style={{ borderColor: "var(--loss)", marginBottom: 14 }}>
           <div className="panel-head">
             <h2>Unassigned fuel <span className="badge high">{d.unassigned.reduce((s, u) => s + u.n, 0)} fills</span></h2>
-            {can.importData(d.u.role) && <form action={resolveNow}><button className="small">Match again</button></form>}
+            {has(d.u, "imports.create", "fleet.edit") && <form action={resolveNow}><button className="small">Match again</button></form>}
           </div>
           <p className="muted small" style={{ marginTop: -6 }}>These cards aren&apos;t linked to a truck for the dates used. Add the card, then “Match again”.</p>
           <table><tbody>{d.unassigned.map((u) => (
             <tr key={u.provider + u.card_last4}>
               <td>{u.provider} ····<b>{u.card_last4}</b></td><td className="muted small">{dateTime(u.first)} → {dateTime(u.last)}</td>
               <td className="num">{u.n} fills</td><td className="num neg">{money(Number(u.total))}</td>
-              <td>{can.editMaster(d.u.role) && <Link className="small" href={`/admin/fuel-cards/new?provider=${u.provider}&last4=${u.card_last4}&start_date=${new Date(u.first).toISOString().slice(0, 10)}`}>Link card →</Link>}</td>
+              <td>{has(d.u, "fleet.create", "fleet.edit") && <Link className="small" href={`/admin/fuel-cards/new?provider=${u.provider}&last4=${u.card_last4}&start_date=${new Date(u.first).toISOString().slice(0, 10)}`}>Link card →</Link>}</td>
             </tr>))}</tbody></table>
         </div>
       )}
@@ -73,7 +73,7 @@ export default async function Fuel(props: PageProps<"/fuel">) {
           )}
         </div>
         <div className="panel">
-          <div className="panel-head"><h2>Cards</h2>{can.editMaster(d.u.role) && <Link className="small" href="/admin/fuel-cards/new">+ Add card</Link>}</div>
+          <div className="panel-head"><h2>Cards</h2>{has(d.u, "fleet.create", "fleet.edit") && <Link className="small" href="/admin/fuel-cards/new">+ Add card</Link>}</div>
           {d.cards.length === 0 ? <p className="muted">No fuel cards yet. Add each card&apos;s last 4 and the truck it belongs to.</p> : (
             <table><tbody>{d.cards.map((c) => (
               <tr key={c.id}><td><Link href={`/admin/fuel-cards/${c.id}`}>{c.provider} ····{c.last4}</Link></td><td>{c.unit_no ?? <span className="neg">no truck</span>}</td>

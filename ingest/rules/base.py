@@ -43,7 +43,7 @@ def save(conn, a: Alert, default_severity: str) -> bool:
         """insert into alerts (rule_code, severity, dedupe_key, title, entity_id, truck_id, person_id, amount_cents,
                                period_start, period_end, evidence)
            values (%s,%s,%s,%s,coalesce(%s,(select entity_id from trucks where id = %s)),%s,%s,%s,%s,%s,%s::jsonb)
-           on conflict (dedupe_key) do nothing returning id""",
+           on conflict (org_id, dedupe_key) do nothing returning id""",
         (a.rule_code, a.severity or default_severity, f"{a.rule_code}:{a.key}", a.title, a.entity_id, a.truck_id, a.truck_id,
          a.person_id, a.amount_cents, a.period_start, a.period_end, json.dumps(a.evidence, default=str)),
     )

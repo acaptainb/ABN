@@ -25,7 +25,7 @@ export default async function MapPage(props: PageProps<"/map">) {
          from fuel_tx f left join trucks t on t.id = f.truck_id
         where f.lat is not null and f.ts >= $1::date and f.ts < ($2::date + 1) and ($3::bigint is null or t.entity_id = $3)
         limit 5000`, [f.month, f.monthEnd, f.entityId]),
-  }));
+  }), "fleet.view", "dispatch.view");
   const gpsConnected = d.trucks.some((t) => t.lat != null);
   return (
     <>

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { db, can } from "@/lib/auth";
+import { db, has } from "@/lib/auth";
 import { href } from "@/lib/filters";
 import { money, moneyExact, date, signClass } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
@@ -14,7 +14,7 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
     const [p] = await q<{ id: number; full_name: string; aliases: string[]; role: string; short_name: string; phone: string | null; email: string | null; hire_date: string; end_date: string | null; active: boolean; notes: string | null }>(
       "select p.*, e.short_name from people p join entities e on e.id = p.entity_id where p.id = $1", [id]);
     if (!p) return null;
-    const money_ok = can.seeSettlements(u.role);
+    const money_ok = has(u, "settlements.view");
     return {
       u, p, money_ok,
       assignments: await q<{ id: number; truck_id: number; unit_no: string; seat: string; tier: string; start_date: string; end_date: string | null }>(
@@ -27,10 +27,10 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
       ledger: money_ok ? await q<{ id: number; ts: string; type: string; amount_cents: number; note: string | null; balance_cents: number; settlement_id: number | null }>(
         "select id, ts, type, amount_cents, note, balance_cents, settlement_id from person_ledger_running where person_id = $1 order by ts desc, id desc", [id]) : [],
       cards: await q<{ id: number; provider: string; last4: string; status: string }>("select id, provider, last4, status from fuel_cards where person_id = $1", [id]),
-      alerts: can.seeAlerts(u.role) ? await q<{ id: number; rule_code: string; severity: string; title: string; status: string }>(
+      alerts: has(u, "alerts.view") ? await q<{ id: number; rule_code: string; severity: string; title: string; status: string }>(
         "select id, rule_code, severity, title, status from alerts where person_id = $1 order by created_at desc limit 30", [id]) : [],
     };
-  });
+  }, "drivers.view");
   if (!d) notFound();
   const { p } = d;
   const balance = d.ledger[0]?.balance_cents ?? 0;
@@ -39,7 +39,7 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
   return (
     <>
       <PageHeader title={p.full_name} showFilters={false}>
-        {can.editMaster(d.u.role) && <>
+        {has(d.u, "drivers.edit") && <>
           <Link className="btn" href={`/admin/assignments/new?person_id=${p.id}`}>Assign to truck</Link>
           <Link className="btn" href={`/admin/pay-overrides/new?person_id=${p.id}`}>Pay override</Link>
           <Link className="btn" href={`/admin/people/${p.id}`}>Edit</Link>
@@ -96,7 +96,7 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
                     <td className={`num ${signClass(-l.amount_cents)}`}>{l.amount_cents > 0 ? "+" : ""}{moneyExact(l.amount_cents)}</td><td className="num"><b>{moneyExact(l.balance_cents)}</b></td></tr>))}</tbody></table>
             )}
           </div>
-          {can.editMaster(d.u.role) && (
+          {has(d.u, "settlements.edit") && (
             <div className="panel">
               <h2>Add ledger entry</h2>
               {sp.error && <div className="error mt">{String(sp.error)}</div>}

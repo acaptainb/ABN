@@ -11,7 +11,7 @@ async function lockMonth(fd: FormData) {
   "use server";
   const m = String(fd.get("month") ?? "");
   if (!/^\d{4}-\d{2}$/.test(m)) redirect("/admin/close-month?error=Pick+a+month");
-  await db(async (q, u) => { await q("insert into month_locks (month, locked_by) values ($1, $2) on conflict do nothing", [`${m}-01`, u.id]); }, "admin");
+  await db(async (q, u) => { await q("insert into month_locks (month, locked_by) values ($1, $2) on conflict do nothing", [`${m}-01`, u.id]); }, "finance.manage");
   revalidatePath("/admin/close-month");
   redirect("/admin/close-month?saved=1");
 }
@@ -35,7 +35,7 @@ export default async function CloseMonth(props: PageProps<"/admin/close-month">)
               (select count(*)::int from profit_targets where month = ($1::date + interval '1 month')::date) target`, [start]);
     const locks = await q<{ month: string; locked_at: Date; name: string | null }>("select l.month::text, l.locked_at, us.name from month_locks l left join users us on us.id = l.locked_by order by l.month desc");
     return { c, locks };
-  }, "admin", "owner");
+  }, "finance.view");
   const checks: [string, boolean, string][] = [
     ["Every business account has a statement imported", d.c.banks > 0 && d.c.banks_imported >= d.c.banks, `${d.c.banks_imported} of ${d.c.banks} accounts`],
     ["Uncategorized queue is empty", d.c.uncategorized === 0, `${d.c.uncategorized} left`],

@@ -16,7 +16,7 @@ export async function addLedgerEntry(personId: number, fd: FormData) {
   if (type === "adjustment" && fd.get("direction") === "company_owes") cents = -cents;
   await db(async (q) => {
     await q("insert into person_ledger (person_id, ts, type, amount_cents, note) values ($1,$2,$3,$4,$5)", [personId, ts, type, cents, note || null]);
-  }, "admin");
+  }, "settlements.edit");
   revalidatePath(`/people/${personId}`);
   redirect(`/people/${personId}?tab=ledger&saved=1`);
 }

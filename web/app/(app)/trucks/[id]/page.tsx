@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { db, can } from "@/lib/auth";
+import { db, has } from "@/lib/auth";
 import { readFilters, href } from "@/lib/filters";
 import { money, moneyExact, num, date, dateTime, monthLabel, signClass } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
@@ -36,12 +36,12 @@ export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
         "select id, type, amount_cents, frequency, charge_to, start_date, end_date from recurring_costs where truck_id = $1 order by coalesce(end_date,'infinity') desc", [id]),
       cards: await q<{ id: number; provider: string; last4: string; status: string; start_date: string; end_date: string | null }>(
         "select id, provider, last4, status, start_date, end_date from fuel_cards where truck_id = $1 order by status, start_date desc", [id]),
-      alerts: can.seeAlerts(u.role) ? await q<{ id: number; rule_code: string; severity: string; title: string; status: string; amount_cents: number | null; created_at: Date }>(
+      alerts: has(u, "alerts.view") ? await q<{ id: number; rule_code: string; severity: string; title: string; status: string; amount_cents: number | null; created_at: Date }>(
         "select id, rule_code, severity, title, status, amount_cents, created_at from alerts where truck_id = $1 order by created_at desc limit 50", [id]) : [],
       eld: await q<{ state: string; miles: number }>(
         "select state, sum(miles) miles from eld_miles where truck_id = $1 and period_start between $2 and $3 group by state order by 2 desc", [id, f.month, f.monthEnd]),
     };
-  });
+  }, "fleet.view", "dispatch.view");
   if (!d) notFound();
   const { t } = d;
   const cur = d.months[0];
@@ -53,7 +53,7 @@ export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
   return (
     <>
       <PageHeader title={`Truck ${t.unit_no}`} entities={d.entities} showFilters>
-        {can.editMaster(d.u.role) && <Link className="btn" href={`/admin/trucks/${t.id}`}>Edit</Link>}
+        {has(d.u, "fleet.edit") && <Link className="btn" href={`/admin/trucks/${t.id}`}>Edit</Link>}
       </PageHeader>
       <p className="muted" style={{ marginTop: -8 }}>
         {t.short_name} · {t.ownership === "owner_op" ? "Owner-operator" : "Company truck"} · {[t.year, t.make, t.model].filter(Boolean).join(" ") || "no make/model"} · tank {t.tank_capacity_gal} gal
@@ -141,16 +141,16 @@ export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
       {tab === "setup" && (
         <div className="grid g2">
           <div className="panel">
-            <div className="panel-head"><h2>Assignments</h2>{can.editMaster(d.u.role) && <Link className="small" href={`/admin/assignments/new?truck_id=${t.id}`}>+ Assign person</Link>}</div>
+            <div className="panel-head"><h2>Assignments</h2>{has(d.u, "fleet.edit") && <Link className="small" href={`/admin/assignments/new?truck_id=${t.id}`}>+ Assign person</Link>}</div>
             {d.assignments.length === 0 ? <p className="muted">Nobody assigned yet.</p> : (
               <table><tbody>{d.assignments.map((a) => (
                 <tr key={a.id}><td><Link href={`/people/${a.person_id}`}>{a.full_name}</Link></td><td className="muted">{a.seat}</td><td className="muted small">{a.tier}</td>
                   <td className="small">{date(a.start_date)} → {a.end_date ? date(a.end_date) : <span className="pos">now</span>}</td>
-                  <td>{can.editMaster(d.u.role) && <Link className="small" href={`/admin/assignments/${a.id}`}>edit</Link>}</td></tr>))}</tbody></table>
+                  <td>{has(d.u, "fleet.edit") && <Link className="small" href={`/admin/assignments/${a.id}`}>edit</Link>}</td></tr>))}</tbody></table>
             )}
           </div>
           <div className="panel">
-            <div className="panel-head"><h2>Recurring costs</h2>{can.editMaster(d.u.role) && <Link className="small" href={`/admin/recurring-costs/new?truck_id=${t.id}`}>+ Add cost</Link>}</div>
+            <div className="panel-head"><h2>Recurring costs</h2>{has(d.u, "fleet.edit") && <Link className="small" href={`/admin/recurring-costs/new?truck_id=${t.id}`}>+ Add cost</Link>}</div>
             {d.costs.length === 0 ? <p className="muted">None yet: truck payment, insurance, IFTA/ELD, trailer rent.</p> : (
               <table><tbody>{d.costs.map((c) => (
                 <tr key={c.id} style={c.end_date ? { opacity: 0.55 } : undefined}><td>{c.type.replace("_", " ")}</td><td className="num">{moneyExact(c.amount_cents)}</td><td className="muted small">{c.frequency.replace("_", " ")} · {c.charge_to === "owner" ? "deduct from owner" : "company pays"}</td>
@@ -158,7 +158,7 @@ export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
             )}
           </div>
           <div className="panel">
-            <div className="panel-head"><h2>Fuel cards</h2>{can.editMaster(d.u.role) && <Link className="small" href={`/admin/fuel-cards/new?truck_id=${t.id}`}>+ Add card</Link>}</div>
+            <div className="panel-head"><h2>Fuel cards</h2>{has(d.u, "fleet.edit") && <Link className="small" href={`/admin/fuel-cards/new?truck_id=${t.id}`}>+ Add card</Link>}</div>
             {d.cards.length === 0 ? <p className="muted">No cards linked.</p> : (
               <table><tbody>{d.cards.map((c) => <tr key={c.id}><td>{c.provider} ····{c.last4}</td><td><span className={`badge ${c.status === "active" ? "ok" : c.status === "lost" ? "high" : ""}`}>{c.status}</span></td><td className="small">{date(c.start_date)}{c.end_date ? ` → ${date(c.end_date)}` : ""}</td></tr>)}</tbody></table>
             )}

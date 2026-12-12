@@ -37,7 +37,7 @@ export default async function Trucks(props: PageProps<"/trucks">) {
         order by t.unit_no`,
       [f.month, f.monthEnd, f.entityId],
     ),
-  }));
+  }), "fleet.view", "dispatch.view");
   return (
     <>
       <PageHeader title={`Trucks · ${monthLabel(f.month)}`} entities={d.entities} />

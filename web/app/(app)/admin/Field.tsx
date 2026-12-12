@@ -11,6 +11,7 @@ export function fieldDisplay(f: Field, row: Record<string, unknown>): React.Reac
     case "percent": return `${Number(v)}%`;
     case "tags": return (v as string[]).join(", ") || <span className="faint">—</span>;
     case "json": return <span className="mono">{JSON.stringify(v)}</span>;
+    case "perms": return `${(v as string[]).length} permissions`;
     case "select": return f.options?.find((o) => o.value === v)?.label ?? String(v);
     case "date": return String(v).slice(0, 10);
     default: return v instanceof Date ? v.toLocaleString() : String(v);
@@ -34,7 +35,7 @@ export function FieldInput({
   f, row, prefill, options, disabled,
 }: {
   f: Field; row: Record<string, unknown> | null; prefill: Record<string, string>;
-  options?: { id: number; label: string }[]; disabled?: boolean;
+  options?: { id: number | string; label: string; group?: string }[]; disabled?: boolean;
 }) {
   const val = initial(f, row, prefill);
   const isEdit = row != null;
@@ -42,6 +43,22 @@ export function FieldInput({
   const common = { id: f.name, name: f.name, disabled: locked, required: f.required && f.type !== "bool" && !locked };
   let input: React.ReactNode;
   switch (f.type) {
+    case "perms": {
+      const held = new Set((row?.[f.name] as string[] | undefined) ?? []);
+      const isOwner = Boolean(row?.is_owner);
+      const groups = new Map<string, { id: string; label: string }[]>();
+      for (const o of options ?? []) groups.set(o.group ?? "", [...(groups.get(o.group ?? "") ?? []), { id: String(o.id), label: o.label }]);
+      input = isOwner ? <p className="muted">The owner role always has every permission.</p> : (
+        <div className="table-wrap"><table>
+          <thead><tr><th>Area</th>{["view", "create", "edit", "approve", "manage"].map((a) => <th key={a} className="num">{a}</th>)}</tr></thead>
+          <tbody>{[...groups].map(([g, items]) => (
+            <tr key={g}><td>{g}</td>{items.map((it) => (
+              <td key={it.id} className="num"><input type="checkbox" name={f.name} value={it.id} defaultChecked={held.has(it.id)} disabled={locked} aria-label={`${g} ${it.label}`} /></td>
+            ))}</tr>))}</tbody>
+        </table></div>
+      );
+      break;
+    }
     case "bool":
       input = (
         <label className="check"><input type="checkbox" {...common} defaultChecked={row ? Boolean(row[f.name]) : f.default === "true"} /> {f.label}</label>

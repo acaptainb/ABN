@@ -38,7 +38,7 @@ class EldImporter(Importer):
     def insert(self, ctx, rec, batch_id):
         cur = ctx.conn.execute(
             """insert into eld_miles (batch_id, truck_id, period_start, period_end, state, miles) values (%s,%s,%s,%s,%s,%s)
-               on conflict (truck_id, period_start, period_end, state) do nothing returning id""",
+               on conflict (org_id, truck_id, period_start, period_end, state) do nothing returning id""",
             (batch_id, rec["truck_id"], rec["period_start"], rec["period_end"], rec["state"], rec["miles"]))
         return cur.fetchone() is not None
 

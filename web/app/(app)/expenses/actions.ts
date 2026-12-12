@@ -22,13 +22,13 @@ export async function categorize(txId: number, back: string, fd: FormData) {
       );
       await q("select app.apply_rules()");
     }
-  }, "admin", "bookkeeper");
+  }, "finance.edit");
   revalidatePath("/", "layout");
   redirect(back);
 }
 
 export async function rerunRules(back: string) {
-  const r = await db(async (q) => (await q<{ n: number }>("select app.apply_rules() n"))[0].n, "admin", "bookkeeper");
+  const r = await db(async (q) => (await q<{ n: number }>("select app.apply_rules() n"))[0].n, "finance.edit");
   revalidatePath("/", "layout");
   redirect(`${back}${back.includes("?") ? "&" : "?"}ran=${r}`);
 }

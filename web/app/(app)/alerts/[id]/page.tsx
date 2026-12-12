@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Fragment } from "react";
 import { notFound } from "next/navigation";
-import { db, can } from "@/lib/auth";
+import { db, has } from "@/lib/auth";
 import { money, date, dateTime } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
 import { addNote, closeAlert } from "../actions";
@@ -36,7 +36,7 @@ export default async function AlertPage(props: PageProps<"/alerts/[id]">) {
     if (!a) return null;
     return { u, a, notes: await q<{ body: string; created_at: Date; name: string | null }>(
       "select n.body, n.created_at, us.name from alert_notes n left join users us on us.id = n.user_id where n.alert_id = $1 order by n.created_at", [id]) };
-  }, "admin", "owner", "bookkeeper");
+  }, "alerts.view");
   if (!d) notFound();
   const { a } = d;
   return (
@@ -62,7 +62,7 @@ export default async function AlertPage(props: PageProps<"/alerts/[id]">) {
           <div className="panel"><h2>Evidence</h2><div className="mt"><Evidence ev={a.evidence} /></div></div>
         </div>
         <div className="stack">
-          {can.closeAlerts(d.u.role) && (
+          {has(d.u, "alerts.approve") && (
             <div className="panel">
               <h2>{a.status === "open" ? "Close this alert" : "Change status"}</h2>
               <form action={closeAlert.bind(null, a.id)} className="stack mt">

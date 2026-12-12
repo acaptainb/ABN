@@ -3,31 +3,32 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useState, useEffect } from "react";
 
-type Item = { href: string; label: string; count?: number; roles?: string[] };
+type Item = { href: string; label: string; count?: number; perms?: string[] };
 const SECTIONS: { label: string; items: Item[] }[] = [
   { label: "Money", items: [
-    { href: "/", label: "Overview" },
-    { href: "/trucks", label: "Trucks" },
-    { href: "/people", label: "People" },
-    { href: "/fuel", label: "Fuel" },
-    { href: "/expenses", label: "Expenses" },
-    { href: "/alerts", label: "Alerts", roles: ["admin", "owner", "bookkeeper"] },
-    { href: "/map", label: "Map" },
+    { href: "/", label: "Overview", perms: ["dashboard.view"] },
+    { href: "/portal", label: "My work", perms: ["portal.view"] },
+    { href: "/trucks", label: "Trucks", perms: ["fleet.view", "dispatch.view"] },
+    { href: "/people", label: "People", perms: ["drivers.view"] },
+    { href: "/fuel", label: "Fuel", perms: ["fleet.view", "finance.view"] },
+    { href: "/expenses", label: "Expenses", perms: ["finance.view"] },
+    { href: "/alerts", label: "Alerts", perms: ["alerts.view"] },
+    { href: "/map", label: "Map", perms: ["fleet.view", "dispatch.view"] },
   ]},
   { label: "Operations", items: [
-    { href: "/imports", label: "Imports", roles: ["admin", "bookkeeper"] },
-    { href: "/settlements", label: "Settlements", roles: ["admin", "owner"] },
-    { href: "/reports", label: "Reports" },
+    { href: "/imports", label: "Imports", perms: ["imports.view", "imports.create"] },
+    { href: "/settlements", label: "Settlements", perms: ["settlements.view"] },
+    { href: "/reports", label: "Reports", perms: ["reports.view"] },
   ]},
   { label: "Admin", items: [
-    { href: "/admin", label: "Admin panel", roles: ["admin", "owner"] },
+    { href: "/admin", label: "Admin panel", perms: ["settings.view", "settings.edit", "fleet.edit", "drivers.edit", "finance.edit", "settlements.manage", "employees.view", "employees.manage"] },
   ]},
 ];
 
 export function Sidebar({
-  role, name, counts, freshness, logout,
+  perms, roleName, orgName, name, counts, freshness, logout,
 }: {
-  role: string; name: string;
+  perms: string[]; roleName: string; orgName: string; name: string;
   counts: Record<string, number>;
   freshness: { source: string; latest: string | null; stale: boolean }[];
   logout: () => Promise<void>;
@@ -48,10 +49,11 @@ export function Sidebar({
 
   return (
     <aside className={`sidebar${open ? " open" : ""}`}>
-      <div className="brand"><div className="brand-mark">A</div><div><b>ABN</b><span>Fleet Ledger</span></div></div>
+      <div className="brand"><div className="brand-mark">A</div><div><b>ABN</b><span>{orgName}</span></div></div>
       <nav className="nav">
         {SECTIONS.map((s) => {
-          const items = s.items.filter((i) => !i.roles || i.roles.includes(role));
+          const items = s.items.filter((i) =>
+            perms.includes("*") ? i.href !== "/portal" : !i.perms || i.perms.some((p) => perms.includes(p)));
           if (!items.length) return null;
           return (
             <div key={s.label} className="nav">
@@ -80,7 +82,7 @@ export function Sidebar({
         ))}
       </div>
       <div className="user-box">
-        <span>{name} · {role}</span>
+        <span>{name} · {roleName}</span>
         <form action={logout}><button className="small">Sign out</button></form>
       </div>
     </aside>

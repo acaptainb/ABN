@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { db, can } from "@/lib/auth";
+import { db, has } from "@/lib/auth";
 import { entitiesQ, entityCond } from "@/lib/queries";
 import { readFilters, href } from "@/lib/filters";
 import { money, date } from "@/lib/format";
@@ -26,11 +26,11 @@ export default async function Alerts(props: PageProps<"/alerts">) {
     rules: await q<{ rule_code: string; name: string; enabled: boolean; open: number }>(
       `select r.rule_code, r.name, r.enabled, (select count(*)::int from alerts a where a.rule_code = r.rule_code and a.status = 'open') open
          from alert_rule_settings r order by r.rule_code`),
-  }), "admin", "owner", "bookkeeper");
+  }), "alerts.view");
   return (
     <>
       <PageHeader title="Alerts" entities={d.entities} showMonth={false}>
-        {can.importData(d.u.role) && (
+        {has(d.u, "alerts.create") && (
           <form action={runRules} className="row">
             <input type="month" name="month" defaultValue={f.m} aria-label="Month to check" />
             <button className="primary">Run rules</button>

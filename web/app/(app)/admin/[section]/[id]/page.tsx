@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { db } from "@/lib/auth";
-import { sectionByKey } from "@/lib/admin-config";
+import { db, has, type Perm } from "@/lib/auth";
+import { sectionByKey, secPerms } from "@/lib/admin-config";
 import { PageHeader } from "@/components/PageHeader";
 import { dateTime } from "@/lib/format";
 import { loadRefOptions } from "../../lib";
@@ -22,11 +22,12 @@ export default async function SectionRecord(props: PageProps<"/admin/[section]/[
   const d = await db(async (q, u) => {
     const options = await loadRefOptions(q, sec);
     const [row] = isNew ? [null] : await q<Record<string, unknown>>(`select * from "${sec.table}" where "${pk}" = $1`, [id]);
-    const history = isNew || pk !== "id" || u.role === "bookkeeper" ? [] : await q<{ ts: Date; action: string; user_name: string | null; before: Record<string, unknown> | null; after: Record<string, unknown> | null }>(
+    const history = isNew || pk !== "id" || !has(u, "settings.view", "employees.manage") ? [] : await q<{ ts: Date; action: string; user_name: string | null; before: Record<string, unknown> | null; after: Record<string, unknown> | null }>(
       `select a.ts, a.action, us.name user_name, a.before, a.after from audit_log a left join users us on us.id = a.user_id
         where a.table_name = $1 and a.row_id = $2 order by a.ts desc limit 50`, [sec.table, id]);
-    return { options, row, history, canEdit: (sec.editRoles ?? ["admin"]).includes(u.role), isAdmin: u.role === "admin" };
-  }, "admin", "owner", ...(sec.editRoles?.includes("bookkeeper") ? (["bookkeeper"] as const) : []));
+    const sp_ = secPerms(sec);
+    return { options, row, history, canEdit: has(u, (isNew ? sp_.create : sp_.edit) as Perm, sp_.edit as Perm), isAdmin: has(u, sp_.remove as Perm) };
+  }, secPerms(sec).view as Perm, secPerms(sec).edit as Perm);
   if (!isNew && !d.row) notFound();
   if (isNew && (!d.canEdit || sec.canCreate === false)) notFound();
 

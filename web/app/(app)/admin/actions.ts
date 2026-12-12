@@ -1,8 +1,8 @@
 "use server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { db, hashPassword } from "@/lib/auth";
-import { sectionByKey, type Field, type Section } from "@/lib/admin-config";
+import { db, has, hashPassword, type Perm, type SessionUser } from "@/lib/auth";
+import { sectionByKey, secPerms, type Field, type Section } from "@/lib/admin-config";
 import type { Q } from "@/lib/db";
 
 const ident = (s: string) => {
@@ -12,6 +12,7 @@ const ident = (s: string) => {
 
 function parseValue(f: Field, raw: FormDataEntryValue | null, all: FormData): unknown {
   if (f.type === "bool") return all.get(f.name) === "on";
+  if (f.type === "perms") return all.getAll(f.name).map(String).filter((x) => /^[a-z_]+\.(view|create|edit|approve|manage)$/.test(x));
   const v = raw == null ? "" : String(raw).trim();
   if (v === "") return null;
   switch (f.type) {
@@ -58,8 +59,9 @@ function friendly(e: unknown): string {
   return "Something went wrong saving this. Nothing was changed.";
 }
 
-function assertEditor(sec: Section, role: string) {
-  if (!(sec.editRoles ?? ["admin"]).includes(role)) throw new UserError("Your role can't edit this section.");
+function assertEditor(sec: Section, u: SessionUser, creating: boolean) {
+  const p = secPerms(sec);
+  if (!has(u, (creating ? p.create : p.edit) as Perm, p.edit as Perm)) throw new UserError("Your role can't change this section.");
 }
 
 export async function saveRecord(key: string, id: string | null, fd: FormData) {
@@ -69,7 +71,7 @@ export async function saveRecord(key: string, id: string | null, fd: FormData) {
   let dest = `/admin/${key}`;
   try {
     dest = await db(async (q, u) => {
-      assertEditor(sec, u.role);
+      assertEditor(sec, u, !id);
       const cols: string[] = [];
       const vals: unknown[] = [];
       for (const f of sec.fields) {
@@ -92,8 +94,14 @@ export async function saveRecord(key: string, id: string | null, fd: FormData) {
           cols.push("password_hash"); vals.push(hashPassword(pw));
         }
         const i = cols.indexOf("email"); vals[i] = String(vals[i]).toLowerCase();
-        if (id && Number(id) === u.id && (row.role !== "admin" || row.active === false)) {
-          throw new UserError("You can't remove your own admin access.");
+        if (id && Number(id) === u.id && row.active === false) throw new UserError("You can't deactivate yourself.");
+      }
+      if (sec.key === "roles") {
+        const k = cols.indexOf("key");
+        if (k >= 0 && !/^[a-z][a-z0-9_]{1,30}$/.test(String(vals[k]))) throw new UserError("Short key: lowercase letters, numbers and _ only.");
+        if (id) {
+          const [r] = await q<{ is_owner: boolean }>("select is_owner from roles where id = $1", [id]);
+          if (r?.is_owner) { const i = cols.indexOf("perms"); if (i >= 0) { cols.splice(i, 1); vals.splice(i, 1); } }
         }
       }
       if (sec.key === "fuel-cards" && row.status !== "active" && !row.end_date) {
@@ -167,7 +175,7 @@ export async function archiveRecord(key: string, id: string) {
   let msg = "archived";
   try {
     await db(async (q, u) => {
-      assertEditor(sec, u.role);
+      assertEditor(sec, u, false);
       if (sec.key === "users" && Number(id) === u.id) throw new UserError("You can't deactivate yourself.");
       if (sec.archive === "active") await q(`update ${ident(sec.table)} set active = not active where id = $1`, [id]);
       else await q(`update ${ident(sec.table)} set end_date = coalesce(end_date, current_date) ${sec.key === "fuel-cards" ? ", status = case when status = 'active' then 'closed' else status end" : ""} where id = $1`, [id]);
@@ -186,7 +194,7 @@ export async function deleteRecord(key: string, id: string) {
   try {
     await db(async (q: Q) => {
       await q(`delete from ${ident(sec.table)} where ${ident(sec.pk ?? "id")} = $1`, [id]);
-    }, "admin");
+    }, secPerms(sec).remove as Perm);
   } catch (e) {
     redirect(`/admin/${key}/${encodeURIComponent(id)}?error=${encodeURIComponent(friendly(e))}`);
   }
@@ -195,6 +203,6 @@ export async function deleteRecord(key: string, id: string) {
 }
 
 export async function forceSignOut(id: string) {
-  await db(async (q) => { await q("update users set sessions_revoked_at = now() where id = $1", [id]); }, "admin");
+  await db(async (q) => { await q("update users set sessions_revoked_at = now() where id = $1", [id]); }, "employees.manage");
   redirect(`/admin/users/${id}?saved=signed+out`);
 }

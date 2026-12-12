@@ -9,7 +9,7 @@ export async function voidBatch(id: number, fd: FormData) {
   if (!reason) redirect(`/imports?error=${encodeURIComponent("Give a reason for voiding the batch.")}`);
   await db(async (q, u) => {
     await q("update import_batches set voided_at = now(), voided_by = $2, void_reason = $3 where id = $1 and voided_at is null", [id, u.id, reason]);
-  }, "admin");
+  }, "imports.manage");
   revalidatePath("/", "layout");
   redirect("/imports?voided=1");
 }
