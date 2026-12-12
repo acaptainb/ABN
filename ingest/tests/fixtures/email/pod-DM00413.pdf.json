@@ -1,0 +1,27 @@
+{
+ "doc_kind": "pod",
+ "summary": "Signed proof of delivery for load DM00413",
+ "broker": {
+  "name": null,
+  "mc": null,
+  "email": null,
+  "phone": null
+ },
+ "load_number": "DM00413",
+ "reference_numbers": null,
+ "rate_total": null,
+ "line_items": [],
+ "equipment": null,
+ "commodity": null,
+ "weight_lbs": null,
+ "loaded_miles": null,
+ "stops": [],
+ "payments": [],
+ "evidence": [
+  {
+   "field": "load_number",
+   "quote": "Load DM00413"
+  }
+ ],
+ "uncertain": []
+}

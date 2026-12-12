@@ -1,0 +1,71 @@
+{
+ "doc_kind": "rate_confirmation",
+ "summary": "Reefer load Joliet IL to Memphis TN for DEMO Summit Logistics",
+ "broker": {
+  "name": "DEMO Summit Logistics",
+  "mc": "MC 900000",
+  "email": "ops@summit.demo.test",
+  "phone": null
+ },
+ "load_number": "SUM-77810",
+ "reference_numbers": null,
+ "rate_total": 2150.0,
+ "line_items": [
+  {
+   "description": "Linehaul",
+   "amount": 1900.0
+  },
+  {
+   "description": "Fuel surcharge",
+   "amount": 250.0
+  }
+ ],
+ "equipment": "Reefer 53 ft",
+ "commodity": "Produce",
+ "weight_lbs": 41000,
+ "loaded_miles": null,
+ "stops": [
+  {
+   "kind": "pickup",
+   "facility": "DEMO Cold Storage",
+   "address": null,
+   "city": "Joliet",
+   "state": "IL",
+   "zip": "60431",
+   "appt_start": "2026-12-16T07:00",
+   "appt_end": null,
+   "notes": null
+  },
+  {
+   "kind": "delivery",
+   "facility": "DEMO Grocery DC",
+   "address": null,
+   "city": "Memphis",
+   "state": "TN",
+   "zip": "38118",
+   "appt_start": "2026-12-17T13:00",
+   "appt_end": null,
+   "notes": null
+  }
+ ],
+ "payments": [],
+ "evidence": [
+  {
+   "field": "load_number",
+   "quote": "Load # SUM-77810"
+  },
+  {
+   "field": "rate_total",
+   "quote": "Total: $2,150.00"
+  },
+  {
+   "field": "stops[0].city",
+   "quote": "Joliet, IL 60431"
+  },
+  {
+   "field": "stops[1].city",
+   "quote": "Memphis, TN 38118"
+  }
+ ],
+ "uncertain": []
+}

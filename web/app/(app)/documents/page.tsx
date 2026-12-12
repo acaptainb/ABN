@@ -3,6 +3,7 @@ import { db, has } from "@/lib/auth";
 import { CATEGORY_LABEL, DOC_TYPES, typeLabel } from "@/lib/documents";
 import { date } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
+import { readWithAI } from "../inbox/actions";
 
 export const metadata = { title: "Documents" };
 
@@ -57,7 +58,8 @@ export default async function Documents(props: PageProps<"/documents">) {
                 <thead><tr><th>Document</th><th>Type</th><th>Linked to</th><th>Expires</th><th>Added</th></tr></thead>
                 <tbody>{d.docs.map((x) => (
                   <tr key={x.id}>
-                    <td><a href={`/api/documents/${x.id}`} target="_blank" rel="noreferrer">{x.title}</a> <a className="faint small" href={`/api/documents/${x.id}?download=1`}>download</a></td>
+                    <td><a href={`/api/documents/${x.id}`} target="_blank" rel="noreferrer">{x.title}</a> <a className="faint small" href={`/api/documents/${x.id}?download=1`}>download</a>
+                      {x.category === "load" || x.category === "financial" ? <form action={readWithAI.bind(null, x.id)} style={{ display: "inline" }}><button className="small" style={{ marginLeft: 6, padding: "1px 7px" }} title="Read this with AI into the AI inbox">Read with AI</button></form> : null}</td>
                     <td className="small">{CATEGORY_LABEL[x.category]} · {typeLabel(x.category, x.doc_type)}</td>
                     <td className="small">
                       {x.truck_id && <Link href={`/trucks/${x.truck_id}?tab=docs`}>Truck {x.unit_no} </Link>}

@@ -33,6 +33,11 @@ def main(argv=None) -> int:
     s.add_argument("--start", required=True)
     s.add_argument("--end", required=True)
     sub.add_parser("resolve")
+    em = sub.add_parser("email")
+    em.add_argument("--from-dir")
+    em.add_argument("--days", type=int, default=3)
+    rd = sub.add_parser("read-doc")
+    rd.add_argument("--id", type=int, required=True)
     dt = sub.add_parser("doctext")
     dt.add_argument("--id", type=int)
     a = p.parse_args(argv)
@@ -53,6 +58,12 @@ def main(argv=None) -> int:
             elif a.cmd == "settlements":
                 from .settlements.runner import draft_run
                 out = draft_run(conn, a.entity_id, date.fromisoformat(a.start), date.fromisoformat(a.end))
+            elif a.cmd == "email":
+                from .mail import run as mail_run
+                out = mail_run(conn, a.from_dir, a.days)
+            elif a.cmd == "read-doc":
+                from .mail import read_document
+                out = read_document(conn, a.id)
             elif a.cmd == "doctext":
                 from .doctext import run as doctext
                 out = doctext(conn, a.id)

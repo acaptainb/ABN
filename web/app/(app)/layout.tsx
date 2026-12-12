@@ -11,6 +11,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
     const counts: Record<string, number> = {};
     if (has(u, "alerts.view")) counts["/alerts"] = (await q<{ n: number }>("select count(*)::int n from alerts where status = 'open'"))[0].n;
     if (has(u, "finance.view")) counts["/expenses"] = (await q<{ n: number }>("select count(*)::int n from q_uncategorized_bank"))[0].n;
+    if (has(u, "dispatch.view", "finance.view")) counts["/inbox"] = (await q<{ n: number }>("select n from ai_inbox_open"))[0].n;
     if (has(u, "fleet.view")) counts["/fuel"] = (await q<{ n: number }>("select count(*)::int n from q_unassigned_fuel"))[0].n;
     return { u, fresh, counts };
   });

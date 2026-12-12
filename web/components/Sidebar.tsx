@@ -4,7 +4,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   IconLayoutDashboard, IconTruck, IconUsers, IconGasStation, IconReceipt, IconAlertTriangle, IconMap2,
-  IconFileImport, IconCash, IconChartBar, IconFileInvoice, IconSparkles, IconSettings, IconClipboardList, IconRoute, IconFiles, IconLogout,
+  IconFileImport, IconCash, IconChartBar, IconFileInvoice, IconSparkles, IconInbox, IconSettings, IconClipboardList, IconRoute, IconFiles, IconLogout,
 } from "@tabler/icons-react";
 
 type Item = { href: string; label: string; icon: React.ComponentType<{ size?: number; stroke?: number }>; perms?: string[] };
@@ -13,6 +13,7 @@ const SECTIONS: { label: string; items: Item[] }[] = [
     { href: "/", label: "Dashboard", icon: IconLayoutDashboard, perms: ["dashboard.view"] },
     { href: "/portal", label: "My work", icon: IconClipboardList, perms: ["portal.view"] },
     { href: "/dispatch", label: "Dispatch", icon: IconRoute, perms: ["dispatch.view"] },
+    { href: "/inbox", label: "AI inbox", icon: IconInbox, perms: ["dispatch.view", "finance.view"] },
     { href: "/trucks", label: "Fleet", icon: IconTruck, perms: ["fleet.view", "dispatch.view"] },
     { href: "/people", label: "Drivers", icon: IconUsers, perms: ["drivers.view"] },
     { href: "/map", label: "Live map", icon: IconMap2, perms: ["fleet.view", "dispatch.view"] },
@@ -71,7 +72,7 @@ export function Sidebar({
                 const c = counts[i.href];
                 const Icon = i.icon;
                 return (
-                  <Link key={i.href} href={i.href + (["/admin", "/documents", "/dispatch", "/ai"].includes(i.href) ? "" : qs)} className={active ? "active" : ""} title={i.label}>
+                  <Link key={i.href} href={i.href + (["/admin", "/documents", "/dispatch", "/ai", "/inbox"].includes(i.href) ? "" : qs)} className={active ? "active" : ""} title={i.label}>
                     <Icon size={19} stroke={1.6} />
                     <span className="label">{i.label}</span>
                     {c ? <span className="count">{c}</span> : null}

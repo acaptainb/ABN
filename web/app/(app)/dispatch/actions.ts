@@ -91,11 +91,19 @@ export async function saveLoad(id: number | null, fd: FormData) {
         if ((truck || person)) await q("update loads set dispatch_status = 'assigned' where id = $1 and dispatch_status in ('new','available')", [lid]);
       }
       await saveStops(q, lid!, stops);
+      // Approved from the AI inbox: link the rate con and close the inbox item
+      const inboxId = n(fd.get("inbox_id")), docId = n(fd.get("document_id"));
+      if (inboxId && !id) {
+        if (docId) await q("update documents set load_id = $2, category = 'load', doc_type = 'rate_con' where id = $1", [docId, lid]);
+        await q("update ai_inbox set status = 'approved', result_load_id = $2, reviewed_by = app.uid(), reviewed_at = now(), updated_at = now() where id = $1 and status = 'new'", [inboxId, lid]);
+        await q("insert into load_events (load_id, kind, body, source) values ($1, 'note', 'Created from the AI inbox (rate confirmation read by AI, approved by a person)', 'email')", [lid]);
+      }
       return lid!;
     }, "dispatch.create", "dispatch.edit");
   } catch (e) {
     const msg = (e as { code?: string; message?: string }).code === "23505" ? "That load number already exists." : (e as Error).message;
-    back(id ? `/dispatch/loads/${id}?edit=1` : "/dispatch/loads/new", msg, true);
+    const inboxId = n(fd.get("inbox_id"));
+    back(id ? `/dispatch/loads/${id}?edit=1` : inboxId ? `/inbox/${inboxId}` : "/dispatch/loads/new", msg, true);
   }
   revalidatePath("/dispatch");
   redirect(`/dispatch/loads/${loadId}?saved=${encodeURIComponent(id ? "Load updated." : "Load created.")}`);

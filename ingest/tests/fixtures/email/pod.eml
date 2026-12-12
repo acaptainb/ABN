@@ -1,0 +1,35 @@
+From: Driver Desk <pods@blueline.demo.test>
+To: dispatch@demo.abn.test
+Subject: POD for DM00413
+Message-ID: <pod@demo.abn.test>
+Date: Sat, 12 Dec 2026 09:15:00 -0600
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="===============0910504210284636150=="
+
+--===============0910504210284636150==
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Signed POD attached.
+
+--===============0910504210284636150==
+Content-Type: application/pdf
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="pod-DM00413.pdf"
+MIME-Version: 1.0
+
+JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2Jq
+CjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2Jq
+CjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIg
+NzkyXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4g
+Pj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCAxNjcgPj4Kc3RyZWFtCkJUIC9GMSAxMSBU
+ZiA2MCA3NDAgVGQgMTQgVEwgKFBST09GIE9GIERFTElWRVJZKSAnIChMb2FkIERNMDA0MTMpICcg
+KERlbGl2ZXJlZCBTdC4gTG91aXMgbG9hZCB0byBBdGxhbnRhLCBHQSAtIHJlY2VpdmVkIGluIGdv
+b2QgY29uZGl0aW9uKSAnIChTaWduZWQ6IEouIFJlY2VpdmVyKSAnIEVUCmVuZHN0cmVhbQplbmRv
+YmoKNSAwIG9iago8PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2
+ZXRpY2EgPj4KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAw
+MDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0
+MSAwMDAwMCBuIAowMDAwMDAwNDU5IDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNiAvUm9vdCAx
+IDAgUiA+PgpzdGFydHhyZWYKNTI5CiUlRU9GCg==
+
+--===============0910504210284636150==--

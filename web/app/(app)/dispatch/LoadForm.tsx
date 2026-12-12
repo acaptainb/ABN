@@ -14,9 +14,10 @@ export type LoadIn = {
 const blank = (kind: string): StopIn => ({ kind, facility: "", address: "", city: "", state: "", zip: "", appt_start: "", appt_end: "", notes: "" });
 
 export function LoadForm({
-  action, initial, entities, customers, trucks, people, submit,
+  action, initial, entities, customers, trucks, people, submit, hidden,
 }: {
   action: (fd: FormData) => void; initial?: LoadIn; entities: Opt[]; customers: Opt[]; trucks: Truck[]; people: Opt[]; submit: string;
+  hidden?: Record<string, string>;
 }) {
   const [stops, setStops] = useState<StopIn[]>(initial?.stops?.length ? initial.stops : [blank("pickup"), blank("delivery")]);
   const [truck, setTruck] = useState<string>(initial?.truck_id ? String(initial.truck_id) : "");
@@ -26,6 +27,7 @@ export function LoadForm({
 
   return (
     <form action={action} className="stack">
+      {Object.entries(hidden ?? {}).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
       <div className="panel">
         <h2>Load</h2>
         <div className="form mt">

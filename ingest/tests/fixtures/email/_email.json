@@ -1,0 +1,34 @@
+{
+ "doc_kind": "remittance",
+ "summary": "ACH payment for invoice INV-01253",
+ "broker": {
+  "name": "DEMO Prairie Freight Brokers",
+  "mc": null,
+  "email": "ap@prairie.demo.test",
+  "phone": null
+ },
+ "load_number": null,
+ "reference_numbers": null,
+ "rate_total": null,
+ "line_items": [],
+ "equipment": null,
+ "commodity": null,
+ "weight_lbs": null,
+ "loaded_miles": null,
+ "stops": [],
+ "payments": [
+  {
+   "invoice_number": "INV-01253",
+   "load_number": null,
+   "amount": 1302.31,
+   "paid_on": "2026-12-12"
+  }
+ ],
+ "evidence": [
+  {
+   "field": "payments[0]",
+   "quote": "Invoice INV-01253 paid $1,302.31"
+  }
+ ],
+ "uncertain": []
+}
