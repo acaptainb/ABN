@@ -17,7 +17,7 @@ export default async function Statement(props: PageProps<"/statement/[id]">) {
       `select sl.type, sl.label, sl.amount_cents, sl.confirm_state, l.pu_date, sl.pay_cents, sl.tier_percent, sl.note from settlement_lines sl left join loads l on l.id = sl.load_id
         where sl.settlement_id = $1 and coalesce(sl.confirm_state,'confirmed') <> 'waived' order by sl.type <> 'load', l.pu_date, sl.id`, [id]);
     return { s, lines };
-  }, "settlements.view");
+  }, "settlements.view", "portal.view");
   if (!d) notFound();
   const { s } = d;
   return (

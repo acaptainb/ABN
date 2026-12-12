@@ -312,3 +312,11 @@ dl.kv dd { margin: 0; }
 .notif .notif-text { flex: 1; min-width: 0; }
 .notif.read { opacity: .6; }
 .notif.read b { font-weight: 500; }
+
+/* driver portal (phone first) */
+.portal { max-width: 760px; }
+.portal .panel { margin-bottom: 14px; }
+.portal-stop { border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.portal-stop.next { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.portal-stop.done { opacity: .6; }
+button.big, .btn.big { min-height: 52px; font-size: 17px; padding: 12px 20px; flex: 1; border-radius: 12px; }
