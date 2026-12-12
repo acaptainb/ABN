@@ -1,0 +1,91 @@
+"use client";
+import { useState } from "react";
+import { IconPlus, IconTrash, IconArrowUp } from "@tabler/icons-react";
+
+type Opt = { id: number; label: string };
+type Truck = Opt & { driver_id: number | null };
+export type StopIn = { kind: string; facility: string; address: string; city: string; state: string; zip: string; appt_start: string; appt_end: string; notes: string };
+export type LoadIn = {
+  load_number: string; customer_id: number | null; entity_id: number | null; truck_id: number | null; person_id: number | null;
+  rate: string; equipment: string; weight_lbs: string; commodity: string; instructions: string; reference_numbers: string; loaded_miles: string;
+  stops: StopIn[];
+};
+
+const blank = (kind: string): StopIn => ({ kind, facility: "", address: "", city: "", state: "", zip: "", appt_start: "", appt_end: "", notes: "" });
+
+export function LoadForm({
+  action, initial, entities, customers, trucks, people, submit,
+}: {
+  action: (fd: FormData) => void; initial?: LoadIn; entities: Opt[]; customers: Opt[]; trucks: Truck[]; people: Opt[]; submit: string;
+}) {
+  const [stops, setStops] = useState<StopIn[]>(initial?.stops?.length ? initial.stops : [blank("pickup"), blank("delivery")]);
+  const [truck, setTruck] = useState<string>(initial?.truck_id ? String(initial.truck_id) : "");
+  const [person, setPerson] = useState<string>(initial?.person_id ? String(initial.person_id) : "");
+  const set = (i: number, k: keyof StopIn, v: string) => setStops((xs) => xs.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
+  const move = (i: number) => setStops((xs) => { const c = [...xs]; [c[i - 1], c[i]] = [c[i], c[i - 1]]; return c; });
+
+  return (
+    <form action={action} className="stack">
+      <div className="panel">
+        <h2>Load</h2>
+        <div className="form mt">
+          <div className="field"><label htmlFor="load_number">Load number *</label><input id="load_number" name="load_number" defaultValue={initial?.load_number} placeholder="Broker reference or your own" required /></div>
+          <div className="field"><label htmlFor="customer_id">Customer / broker</label>
+            <select id="customer_id" name="customer_id" defaultValue={initial?.customer_id ?? ""}><option value="">—</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select>
+            <span className="hint"><a href="/admin/customers/new" target="_blank">+ Add a customer</a></span></div>
+          <div className="field"><label htmlFor="entity_id">Runs under *</label>
+            <select id="entity_id" name="entity_id" defaultValue={initial?.entity_id ?? (entities.length === 1 ? entities[0].id : "")} required><option value="" disabled>Choose company…</option>{entities.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select></div>
+          <div className="field"><label htmlFor="rate">Rate ($) *</label><input id="rate" name="rate" inputMode="decimal" placeholder="2450.00" defaultValue={initial?.rate} required /></div>
+          <div className="field"><label htmlFor="truck_id">Truck</label>
+            <select id="truck_id" name="truck_id" value={truck} onChange={(e) => {
+              setTruck(e.target.value);
+              const d = trucks.find((t) => String(t.id) === e.target.value)?.driver_id;
+              if (d && !person) setPerson(String(d));
+            }}><option value="">Not assigned yet</option>{trucks.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select></div>
+          <div className="field"><label htmlFor="person_id">Driver</label>
+            <select id="person_id" name="person_id" value={person} onChange={(e) => setPerson(e.target.value)}><option value="">Not assigned yet</option>{people.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select>
+            <span className="hint">Picking a truck fills in its current driver</span></div>
+          <div className="field"><label htmlFor="equipment">Equipment</label><input id="equipment" name="equipment" placeholder="Reefer 53', Dry van…" defaultValue={initial?.equipment} /></div>
+          <div className="field"><label htmlFor="loaded_miles">Loaded miles</label><input id="loaded_miles" name="loaded_miles" inputMode="numeric" defaultValue={initial?.loaded_miles} /></div>
+          <div className="field"><label htmlFor="commodity">Commodity</label><input id="commodity" name="commodity" defaultValue={initial?.commodity} /></div>
+          <div className="field"><label htmlFor="weight_lbs">Weight (lbs)</label><input id="weight_lbs" name="weight_lbs" inputMode="numeric" defaultValue={initial?.weight_lbs} /></div>
+          <div className="field full"><label htmlFor="reference_numbers">Reference numbers</label><input id="reference_numbers" name="reference_numbers" placeholder="PO, BOL, pickup #…" defaultValue={initial?.reference_numbers} /></div>
+          <div className="field full"><label htmlFor="instructions">Instructions for the driver</label><textarea id="instructions" name="instructions" defaultValue={initial?.instructions} /></div>
+        </div>
+      </div>
+
+      <div className="panel">
+        <div className="panel-head"><h2>Stops</h2><span className="muted small">Times are company time (Central)</span></div>
+        <div className="stack">
+          {stops.map((x, i) => (
+            <div key={i} style={{ border: "1px solid var(--line)", borderRadius: 12, padding: 12 }}>
+              <div className="row" style={{ marginBottom: 10 }}>
+                <span className="badge info">#{i + 1}</span>
+                <select name="stop_kind" value={x.kind} onChange={(e) => set(i, "kind", e.target.value)} aria-label="Stop type">
+                  <option value="pickup">Pickup</option><option value="delivery">Delivery</option><option value="stop">Other stop</option>
+                </select>
+                <span className="spacer" />
+                {i > 0 && <button type="button" className="small" onClick={() => move(i)} aria-label="Move up"><IconArrowUp size={14} /></button>}
+                {stops.length > 2 && <button type="button" className="small danger" onClick={() => setStops((xs) => xs.filter((_, j) => j !== i))} aria-label="Remove stop"><IconTrash size={14} /></button>}
+              </div>
+              <div className="form" style={{ maxWidth: "none", gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}>
+                <div className="field" style={{ gridColumn: "span 2" }}><label>Facility</label><input name="stop_facility" aria-label={`Stop ${i + 1} facility`} value={x.facility} onChange={(e) => set(i, "facility", e.target.value)} /></div>
+                <div className="field" style={{ gridColumn: "span 2" }}><label>Address</label><input name="stop_address" aria-label={`Stop ${i + 1} address`} value={x.address} onChange={(e) => set(i, "address", e.target.value)} /></div>
+                <div className="field"><label>City *</label><input name="stop_city" aria-label={`Stop ${i + 1} city`} value={x.city} onChange={(e) => set(i, "city", e.target.value)} /></div>
+                <div className="field"><label>State *</label><input name="stop_state" aria-label={`Stop ${i + 1} state`} maxLength={2} value={x.state} onChange={(e) => set(i, "state", e.target.value.toUpperCase())} /></div>
+                <div className="field"><label>ZIP</label><input name="stop_zip" aria-label={`Stop ${i + 1} ZIP`} value={x.zip} onChange={(e) => set(i, "zip", e.target.value)} /></div>
+                <div className="field"><label>Notes</label><input name="stop_notes" aria-label={`Stop ${i + 1} notes`} value={x.notes} onChange={(e) => set(i, "notes", e.target.value)} /></div>
+                <div className="field" style={{ gridColumn: "span 2" }}><label>Appointment from</label><input type="datetime-local" name="stop_start" aria-label={`Stop ${i + 1} appointment from`} value={x.appt_start} onChange={(e) => set(i, "appt_start", e.target.value)} /></div>
+                <div className="field" style={{ gridColumn: "span 2" }}><label>Appointment to</label><input type="datetime-local" name="stop_end" aria-label={`Stop ${i + 1} appointment to`} value={x.appt_end} onChange={(e) => set(i, "appt_end", e.target.value)} /></div>
+              </div>
+            </div>
+          ))}
+          <div className="row">
+            <button type="button" onClick={() => setStops((xs) => [...xs, blank("delivery")])}><IconPlus size={15} /> Add stop</button>
+          </div>
+        </div>
+      </div>
+      <div className="row"><button className="primary">{submit}</button></div>
+    </form>
+  );
+}

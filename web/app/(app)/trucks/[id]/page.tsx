@@ -5,15 +5,20 @@ import { readFilters, href } from "@/lib/filters";
 import { money, moneyExact, num, date, dateTime, monthLabel, signClass } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
 import { entitiesQ } from "@/lib/queries";
+import { DocsPanel } from "@/components/DocsPanel";
+import { TruckStatus } from "@/components/TruckStatus";
 
 export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
   const { id } = await props.params;
   const sp = await props.searchParams;
   const f = readFilters(sp);
-  const tab = typeof sp.tab === "string" ? sp.tab : "pnl";
+  const tab = typeof sp.tab === "string" ? sp.tab : "profile";
   const d = await db(async (q, u) => {
-    const [t] = await q<Record<string, unknown> & { id: number; unit_no: string; short_name: string; ownership: string; tank_capacity_gal: number; eld_device_id: string | null; gps_device_id: string | null; make: string | null; model: string | null; year: number | null }>(
-      "select t.*, e.short_name from trucks t join entities e on e.id = t.entity_id where t.id = $1", [id]);
+    const [t] = await q<Record<string, unknown> & { id: number; unit_no: string; short_name: string; ownership: string; tank_capacity_gal: number; eld_device_id: string | null; gps_device_id: string | null; make: string | null; model: string | null; year: number | null;
+      vin: string | null; plate: string | null; plate_state: string | null; registration_expires: string | null; insurance_expires: string | null; inspection_expires: string | null; insurance_policy: string | null;
+      odometer: number | null; odometer_at: string | null; live_status: string | null; active_load_id: number | null; load_number: string | null; drivers: string | null }>(
+      `select t.*, e.short_name, s.status live_status, s.active_load_id, s.load_number, s.drivers
+         from trucks t join entities e on e.id = t.entity_id left join truck_status_now s on s.truck_id = t.id where t.id = $1`, [id]);
     if (!t) return null;
     return {
       u, t,
@@ -45,7 +50,7 @@ export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
   if (!d) notFound();
   const { t } = d;
   const cur = d.months[0];
-  const tabs = [["pnl", "Monthly P&L"], ["loads", `Loads (${d.loads.length})`], ["fuel", `Fuel (${d.fuel.length})`], ["miles", "Miles"], ["setup", "Setup"], ["alerts", `Alerts (${d.alerts.filter((a) => a.status === "open").length})`]];
+  const tabs = [["profile", "Profile"], ["pnl", "Monthly P&L"], ["loads", `Loads (${d.loads.length})`], ["fuel", `Fuel (${d.fuel.length})`], ["miles", "Miles"], ["setup", "Setup"], ["docs", "Documents"], ["alerts", `Alerts (${d.alerts.filter((a) => a.status === "open").length})`]];
   const loadedMiles = d.loads.reduce((s, l) => s + Number(l.loaded_miles ?? 0), 0);
   const eldMiles = d.eld.reduce((s, e) => s + Number(e.miles), 0);
   const rows: [string, string][] = [["gross_cents", "Gross revenue"], ["owner_pay_cents", "Owner pay"], ["driver_pay_cents", "Driver pay"], ["fuel_cents", "Fuel"], ["truck_payment_cents", "Truck payment"], ["insurance_cents", "Insurance"], ["repairs_cents", "Repairs"], ["trailer_cents", "Trailer"], ["other_cents", "Tolls, ELD, other"], ["recovered_cents", "Owner deductions recovered"], ["truck_net_cents", "Truck net"], ["overhead_share_cents", "Overhead share"]];
@@ -60,6 +65,35 @@ export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
         {" · "}{monthLabel(f.month)}: <span className={signClass(cur?.truck_net_cents)}>{money((cur?.truck_net_cents ?? 0) - (cur?.overhead_share_cents ?? 0), { sign: true })} net</span>
       </p>
       <nav className="tabs">{tabs.map(([k, l]) => <Link key={k} href={href(`/trucks/${t.id}`, sp, { tab: k })} className={tab === k ? "on" : ""}>{l}</Link>)}</nav>
+
+      {tab === "profile" && (
+        <div className="grid g2">
+          <div className="panel">
+            <div className="panel-head"><h2>Truck</h2><TruckStatus s={t.live_status} load={t.load_number} loadId={t.active_load_id} /></div>
+            <dl className="kv">
+              <dt>Unit</dt><dd>{t.unit_no}</dd><dt>Company</dt><dd>{t.short_name}</dd>
+              <dt>Type</dt><dd>{t.ownership === "owner_op" ? "Owner-operator" : "Company truck"}</dd>
+              <dt>Make / model</dt><dd>{[t.year, t.make, t.model].filter(Boolean).join(" ") || "—"}</dd>
+              <dt>VIN</dt><dd className="mono">{t.vin ?? "—"}</dd><dt>Plate</dt><dd>{t.plate ? `${t.plate} ${t.plate_state ?? ""}` : "—"}</dd>
+              <dt>Driver(s) now</dt><dd>{t.drivers ?? <span className="neg">nobody assigned</span>}</dd>
+              <dt>Odometer</dt><dd>{t.odometer ? `${num(t.odometer)} mi` : "—"}{t.odometer_at ? <span className="faint"> on {date(t.odometer_at)}</span> : null}</dd>
+              <dt>Tank</dt><dd>{t.tank_capacity_gal} gal</dd>
+            </dl>
+          </div>
+          <div className="panel">
+            <h2>Compliance</h2>
+            <table className="mt"><tbody>
+              {([["Registration", t.registration_expires], ["Insurance", t.insurance_expires], ["Annual inspection", t.inspection_expires]] as [string, string | null][]).map(([k, v]) => (
+                <tr key={k}><td className="muted">{k}</td><td className="num">{v ? <Expiry d={v} /> : <span className="faint">not set</span>}</td></tr>
+              ))}
+              <tr><td className="muted">Insurance policy</td><td className="num">{t.insurance_policy ?? "—"}</td></tr>
+            </tbody></table>
+            {has(d.u, "fleet.edit") && <p className="small mt"><Link href={`/admin/trucks/${t.id}`}>Update dates →</Link></p>}
+          </div>
+        </div>
+      )}
+
+      {tab === "docs" && <DocsPanel link={{ truck_id: t.id }} category="truck" title="Truck documents" hint="Registration, insurance, inspections, repairs, permits" />}
 
       {tab === "pnl" && (
         <div className="panel table-wrap">
@@ -181,4 +215,8 @@ export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
       )}
     </>
   );
+}
+
+function Expiry({ d }: { d: string }) {
+  return <span>{date(d)}</span>;
 }

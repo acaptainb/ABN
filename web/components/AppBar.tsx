@@ -15,7 +15,7 @@ function Clock() {
   if (!now) return null;
   return (
     <span className="clock">
-      {now.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · {now.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
+      {now.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "America/Chicago" })} · {now.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/Chicago", timeZoneName: "short" })}
     </span>
   );
 }

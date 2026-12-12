@@ -5,6 +5,7 @@ import { readFilters, href } from "@/lib/filters";
 import { money, num, monthLabel, signClass } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
 import { Sparkline } from "@/components/charts";
+import { TruckStatus } from "@/components/TruckStatus";
 
 export const metadata = { title: "Trucks" };
 
@@ -14,11 +15,12 @@ export default async function Trucks(props: PageProps<"/trucks">) {
   const d = await db(async (q) => ({
     entities: await entitiesQ(q),
     rows: await q<{
-      id: number; unit_no: string; short_name: string; ownership: string; active: boolean; people: string | null;
+      id: number; unit_no: string; short_name: string; ownership: string; active: boolean; people: string | null; status: string | null; active_load_id: number | null; load_number: string | null; expiring: number;
       gross_cents: number | null; truck_net_cents: number | null; overhead_share_cents: number | null; miles: number | null;
       mpg: number | null; loaded_pct: number | null; trend: number[] | null; missing: string[];
     }>(
-      `select t.id, t.unit_no, e.short_name, t.ownership, t.active,
+      `select t.id, t.unit_no, e.short_name, t.ownership, t.active, s.status, s.active_load_id, s.load_number,
+              (select count(*)::int from expirations x where x.kind = 'truck' and x.ref_id = t.id and x.expires_on <= current_date + 30) expiring,
               (select string_agg(p.full_name, ' & ' order by a.seat) from truck_assignments a join people p on p.id = a.person_id
                 where a.truck_id = t.id and $2::date between a.start_date and coalesce(a.end_date,'infinity')) people,
               m.gross_cents, m.truck_net_cents, m.overhead_share_cents, m.miles, m.mpg, m.loaded_pct,
@@ -32,6 +34,7 @@ export default async function Trucks(props: PageProps<"/trucks">) {
                 case when not exists (select 1 from recurring_costs r where r.truck_id = t.id) then 'no recurring costs' end
               ], null) missing
          from trucks t join entities e on e.id = t.entity_id
+         left join truck_status_now s on s.truck_id = t.id
          left join truck_month_pnl_alloc m on m.truck_id = t.id and m.month = $1
         where ${entityCond("t.entity_id", 3)} and (t.active or m.truck_id is not null)
         order by t.unit_no`,
@@ -47,7 +50,7 @@ export default async function Trucks(props: PageProps<"/trucks">) {
         ) : (
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Unit</th><th>Co.</th><th>Type</th><th>On the truck</th><th className="num">Miles</th><th className="num">Revenue</th>
+              <thead><tr><th>Unit</th><th>Status</th><th>Co.</th><th>Type</th><th>On the truck</th><th className="num">Miles</th><th className="num">Revenue</th>
                 <th className="num">Net (after overhead)</th><th className="num">MPG</th><th className="num">Loaded %</th><th>6-month net</th><th>Setup</th></tr></thead>
               <tbody>
                 {d.rows.map((t) => {
@@ -55,6 +58,7 @@ export default async function Trucks(props: PageProps<"/trucks">) {
                   return (
                     <tr key={t.id}>
                       <td><Link href={href(`/trucks/${t.id}`, sp)}><b>{t.unit_no}</b></Link></td>
+                      <td><TruckStatus s={t.status} load={t.load_number} loadId={t.active_load_id} /></td>
                       <td className="muted">{t.short_name}</td>
                       <td className="muted small">{t.ownership === "owner_op" ? "Owner-op" : "Company"}</td>
                       <td>{t.people ?? <span className="neg small">nobody assigned</span>}</td>
@@ -64,7 +68,7 @@ export default async function Trucks(props: PageProps<"/trucks">) {
                       <td className="num">{t.mpg ?? "—"}</td>
                       <td className="num">{t.loaded_pct != null ? `${t.loaded_pct}%` : "—"}</td>
                       <td><Sparkline values={t.trend ?? []} /></td>
-                      <td>{t.missing.length ? t.missing.map((m) => <span key={m} className="badge warn" style={{ marginRight: 4 }}>{m}</span>) : <span className="badge ok">complete</span>}</td>
+                      <td>{t.expiring > 0 && <span className="badge warn" style={{ marginRight: 4 }}>{t.expiring} expiring</span>}{t.missing.length ? t.missing.map((m) => <span key={m} className="badge warn" style={{ marginRight: 4 }}>{m}</span>) : <span className="badge ok">complete</span>}</td>
                     </tr>
                   );
                 })}

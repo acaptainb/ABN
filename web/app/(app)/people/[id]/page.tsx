@@ -5,14 +5,17 @@ import { href } from "@/lib/filters";
 import { money, moneyExact, date, signClass } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
 import { addLedgerEntry } from "../actions";
+import { DocsPanel } from "@/components/DocsPanel";
 
 export default async function PersonPage(props: PageProps<"/people/[id]">) {
   const { id } = await props.params;
   const sp = await props.searchParams;
   const tab = typeof sp.tab === "string" ? sp.tab : "overview";
   const d = await db(async (q, u) => {
-    const [p] = await q<{ id: number; full_name: string; aliases: string[]; role: string; short_name: string; phone: string | null; email: string | null; hire_date: string; end_date: string | null; active: boolean; notes: string | null }>(
-      "select p.*, e.short_name from people p join entities e on e.id = p.entity_id where p.id = $1", [id]);
+    const [p] = await q<{ id: number; full_name: string; aliases: string[]; role: string; short_name: string; phone: string | null; email: string | null; hire_date: string; end_date: string | null; active: boolean; notes: string | null;
+      status: string; license_number: string | null; license_state: string | null; license_class: string | null; license_expires: string | null; medical_card_expires: string | null; address: string | null; emergency_contact: string | null; lic_soon: boolean; med_soon: boolean }>(
+      `select p.*, e.short_name, p.license_expires < current_date + 30 lic_soon, p.medical_card_expires < current_date + 30 med_soon
+         from people p join entities e on e.id = p.entity_id where p.id = $1`, [id]);
     if (!p) return null;
     const money_ok = has(u, "settlements.view");
     return {
@@ -34,7 +37,7 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
   if (!d) notFound();
   const { p } = d;
   const balance = d.ledger[0]?.balance_cents ?? 0;
-  const tabs: [string, string][] = [["overview", "Overview"], ...(d.money_ok ? [["settlements", `Settlements (${d.settlements.length})`], ["ledger", "Ledger"]] as [string, string][] : []), ["alerts", `Alerts (${d.alerts.length})`]];
+  const tabs: [string, string][] = [["overview", "Overview"], ...(d.money_ok ? [["settlements", `Settlements (${d.settlements.length})`], ["ledger", "Ledger"]] as [string, string][] : []), ["docs", "Documents"], ["alerts", `Alerts (${d.alerts.length})`]];
   const today = new Date().toISOString().slice(0, 10);
   return (
     <>
@@ -54,6 +57,17 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
 
       {tab === "overview" && (
         <div className="grid g2">
+          <div className="panel">
+            <h2>Profile</h2>
+            <dl className="kv mt">
+              <dt>Status</dt><dd><span className={`badge ${p.status === "active" ? "ok" : "warn"}`}>{p.status.replace("_", " ")}</span></dd>
+              <dt>Phone</dt><dd>{p.phone ?? "—"}</dd><dt>Email</dt><dd>{p.email ?? "—"}</dd>
+              <dt>CDL</dt><dd>{p.license_number ? `${p.license_number} ${p.license_state ?? ""} ${p.license_class ? `class ${p.license_class}` : ""}` : "—"}</dd>
+              <dt>CDL expires</dt><dd className={p.lic_soon ? "neg" : ""}>{date(p.license_expires)}</dd>
+              <dt>Medical card</dt><dd className={p.med_soon ? "neg" : ""}>{date(p.medical_card_expires)}</dd>
+              <dt>Address</dt><dd>{p.address ?? "—"}</dd><dt>Emergency</dt><dd>{p.emergency_contact ?? "—"}</dd>
+            </dl>
+          </div>
           <div className="panel">
             <h2>Truck history</h2>
             {d.assignments.length === 0 ? <p className="muted">Not assigned to a truck.</p> : (
@@ -118,6 +132,8 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
           )}
         </div>
       )}
+
+      {tab === "docs" && <DocsPanel link={{ person_id: p.id }} category="driver" title="Driver documents" hint="CDL, medical card, agreements, training" />}
 
       {tab === "alerts" && (
         <div className="panel">{d.alerts.length === 0 ? <p className="muted">No alerts.</p> : (

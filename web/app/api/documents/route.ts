@@ -1,0 +1,60 @@
+import { NextRequest, NextResponse } from "next/server";
+import { createHash } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { getUser, has } from "@/lib/auth";
+import { withUser } from "@/lib/db";
+import { ALLOWED_MIME, DOC_TYPES } from "@/lib/documents";
+
+// Files live on the home server, outside git: <repo>/data/documents/<org>/<sha>.<ext>
+const ROOT = path.resolve(process.cwd(), "..", "data", "documents");
+const MAX = 25 * 1024 * 1024;
+
+export async function POST(req: NextRequest) {
+  const u = await getUser();
+  if (!u || !has(u, "documents.create", "documents.edit")) return NextResponse.json({ error: "Not allowed" }, { status: 403 });
+  const fd = await req.formData();
+  const back = String(fd.get("back") ?? "/documents");
+  const safeBack = back.startsWith("/") && !back.startsWith("//") ? back : "/documents";
+  const fail = (msg: string) => NextResponse.redirect(new URL(`${safeBack}${safeBack.includes("?") ? "&" : "?"}docerror=${encodeURIComponent(msg)}`, req.url), 303);
+
+  const files = fd.getAll("file").filter((f): f is File => f instanceof File && f.size > 0);
+  if (!files.length) return fail("Choose a file to upload.");
+  const combo = String(fd.get("doc_type_combo") ?? "");
+  const category = combo ? combo.split(":")[0] : String(fd.get("category") ?? "");
+  const docType = combo ? combo.split(":")[1] : String(fd.get("doc_type") ?? "other");
+  if (!DOC_TYPES[category] || !DOC_TYPES[category].some((t) => t.value === docType)) return fail("Choose a category and document type.");
+  const num = (k: string) => (fd.get(k) ? Number(fd.get(k)) : null);
+  const dateOrNull = (k: string) => (/^\d{4}-\d{2}-\d{2}$/.test(String(fd.get(k) ?? "")) ? String(fd.get(k)) : null);
+
+  try {
+    await withUser(u.id, async (q) => {
+      for (const f of files) {
+        if (f.size > MAX) throw new Error(`${f.name} is larger than 25 MB.`);
+        const mime = f.type || "application/octet-stream";
+        if (!ALLOWED_MIME.test(mime)) throw new Error(`${f.name}: only PDF, images, Word/Excel, text and CSV files.`);
+        const buf = Buffer.from(await f.arrayBuffer());
+        const sha = createHash("sha256").update(buf).digest("hex");
+        const ext = (path.extname(f.name).toLowerCase().match(/^\.[a-z0-9]{1,5}$/)?.[0]) ?? "";
+        const dir = path.join(ROOT, String(u.orgId), sha.slice(0, 2));
+        await mkdir(dir, { recursive: true });
+        const stored = path.join(dir, sha + ext);
+        await writeFile(stored, buf);
+        const title = String(fd.get("title") ?? "").trim() || f.name.replace(/\.[^.]+$/, "");
+        await q(
+          `insert into documents (category, doc_type, title, file_name, mime, size_bytes, sha256, stored_path,
+                                  truck_id, person_id, load_id, entity_id, customer_id, issued_on, expires_on, notes)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+          [category, docType, files.length > 1 ? f.name.replace(/\.[^.]+$/, "") : title, f.name.slice(-200), mime, f.size, sha, stored,
+           num("truck_id"), num("person_id"), num("load_id"), num("entity_id"), num("customer_id"),
+           dateOrNull("issued_on"), dateOrNull("expires_on"), String(fd.get("notes") ?? "").trim() || null]);
+        if (num("load_id")) {
+          await q("insert into load_events (load_id, kind, body) values ($1, 'document', $2)", [num("load_id"), `Document added: ${f.name}`]);
+        }
+      }
+    });
+  } catch (e) {
+    return fail((e as Error).message.split("\n")[0]);
+  }
+  return NextResponse.redirect(new URL(`${safeBack}${safeBack.includes("?") ? "&" : "?"}docsaved=${files.length}`, req.url), 303);
+}

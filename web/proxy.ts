@@ -10,7 +10,10 @@ export function proxy(req: NextRequest) {
   if (!hasSession && !PUBLIC.some((p) => path.startsWith(p))) {
     return NextResponse.redirect(new URL("/login", req.nextUrl));
   }
-  return NextResponse.next();
+  // pass the current path so server components can build "come back here" links
+  const headers = new Headers(req.headers);
+  headers.set("x-abn-path", path + req.nextUrl.search);
+  return NextResponse.next({ request: { headers } });
 }
 
 export const config = {
