@@ -82,7 +82,7 @@ export function Sidebar({
         ))}
       </div>
       <div className="user-box">
-        <span>{name} · {roleName}</span>
+        <a href="/account" style={{ color: "inherit" }}>{name} · {roleName}</a>
         <form action={logout}><button className="small">Sign out</button></form>
       </div>
     </aside>

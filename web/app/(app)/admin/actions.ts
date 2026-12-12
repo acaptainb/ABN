@@ -1,5 +1,7 @@
 "use server";
 import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
+import { baseUrl, hashToken, newToken } from "@/lib/tokens";
 import { revalidatePath } from "next/cache";
 import { db, has, hashPassword, type Perm, type SessionUser } from "@/lib/auth";
 import { sectionByKey, secPerms, type Field, type Section } from "@/lib/admin-config";
@@ -88,7 +90,6 @@ export async function saveRecord(key: string, id: string | null, fd: FormData) {
       // ── section-specific rules ──
       if (sec.key === "users") {
         const pw = String(fd.get("password") ?? "");
-        if (!id && pw.length < 10) throw new UserError("Set a password of at least 10 characters.");
         if (pw) {
           if (pw.length < 10) throw new UserError("Passwords need at least 10 characters.");
           cols.push("password_hash"); vals.push(hashPassword(pw));
@@ -200,6 +201,18 @@ export async function deleteRecord(key: string, id: string) {
   }
   revalidatePath("/", "layout");
   redirect(`/admin/${key}?saved=deleted`);
+}
+
+/** One-time invite or password-reset link, shown once to the admin. */
+export async function createLink(id: string, kind: "invite" | "reset") {
+  const token = newToken();
+  await db(async (q) => {
+    await q("update auth_tokens set used_at = now() where user_id = $1 and used_at is null", [id]);
+    await q("insert into auth_tokens (user_id, kind, token_hash, expires_at) values ($1, $2, $3, now() + $4::interval)",
+      [id, kind, hashToken(token), kind === "invite" ? "7 days" : "24 hours"]);
+  }, "employees.edit", "employees.manage");
+  (await cookies()).set("abn_flash_link", `${await baseUrl()}/link/${token}`, { httpOnly: true, sameSite: "lax", path: "/admin", maxAge: 120 });
+  redirect(`/admin/users/${id}?link=${kind}`);
 }
 
 export async function forceSignOut(id: string) {

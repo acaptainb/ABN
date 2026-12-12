@@ -8,7 +8,7 @@ export function AuthForm({
   submit,
 }: {
   action: (s: FormState, fd: FormData) => Promise<FormState>;
-  fields: { name: string; label: string; type?: string; autoComplete?: string }[];
+  fields: { name: string; label: string; type?: string; autoComplete?: string; inputMode?: "numeric" }[];
   submit: string;
 }) {
   const [state, run, pending] = useActionState(action, undefined);
@@ -18,7 +18,7 @@ export function AuthForm({
       {fields.map((f) => (
         <div className="field" key={f.name}>
           <label htmlFor={f.name}>{f.label}</label>
-          <input id={f.name} name={f.name} type={f.type ?? "text"} autoComplete={f.autoComplete} required />
+          <input id={f.name} name={f.name} type={f.type ?? "text"} autoComplete={f.autoComplete} inputMode={f.inputMode} required />
         </div>
       ))}
       <button className="primary" disabled={pending}>{pending ? "…" : submit}</button>

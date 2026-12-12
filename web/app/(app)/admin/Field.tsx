@@ -85,7 +85,7 @@ export function FieldInput({
     case "number": input = <input type="number" step="any" {...common} defaultValue={val} />; break;
     case "percent": input = <input type="number" step="0.01" min="0" max="100" {...common} defaultValue={val} />; break;
     case "money": input = <input inputMode="decimal" placeholder="0.00" {...common} defaultValue={val} />; break;
-    case "password": input = <input type="password" autoComplete="new-password" {...common} required={!isEdit} />; break;
+    case "password": input = <input type="password" autoComplete="new-password" {...common} required={false} />; break;
     case "json": input = <input className="mono" {...common} defaultValue={val} />; break;
     default: input = <input {...common} defaultValue={val} />;
   }

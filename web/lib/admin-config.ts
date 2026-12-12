@@ -284,7 +284,7 @@ export const SECTIONS: Section[] = [
       { name: "email", label: "Email", type: "text", required: true, list: true },
       { name: "role_id", label: "Role", type: "ref", ref: { table: "roles", label: "name" }, required: true, list: true, hint: "Edit what each role can do in Admin → Roles" },
       { name: "person_id", label: "Linked driver record", type: "ref", ref: PERSON, hint: "For drivers: links their login to their own loads, pay and documents" },
-      { name: "password", label: "Password", type: "password", virtual: true, hint: "10+ characters. Leave empty on edit to keep the current one" },
+      { name: "password", label: "Password (optional)", type: "password", virtual: true, hint: "Leave empty to send an invite link instead — the person picks their own password" },
       { name: "viewer_from", label: "Viewer access from", type: "date" },
       { name: "viewer_to", label: "Viewer access to", type: "date" },
       { name: "active", label: "Active", type: "bool", default: "true", list: true },

@@ -6,7 +6,9 @@ import { PageHeader } from "@/components/PageHeader";
 import { dateTime } from "@/lib/format";
 import { loadRefOptions } from "../../lib";
 import { FieldInput } from "../../Field";
-import { saveRecord, archiveRecord, deleteRecord, forceSignOut } from "../../actions";
+import { cookies } from "next/headers";
+import { saveRecord, archiveRecord, deleteRecord, forceSignOut, createLink } from "../../actions";
+import { CopyLink } from "../../CopyLink";
 
 export default async function SectionRecord(props: PageProps<"/admin/[section]/[id]">) {
   const { section, id: rawId } = await props.params;
@@ -22,6 +24,11 @@ export default async function SectionRecord(props: PageProps<"/admin/[section]/[
   const d = await db(async (q, u) => {
     const options = await loadRefOptions(q, sec);
     const [row] = isNew ? [null] : await q<Record<string, unknown>>(`select * from "${sec.table}" where "${pk}" = $1`, [id]);
+    if (row && sec.table === "users") {
+      // never hand secrets to the page: keep only whether a password exists
+      row.password_hash = row.password_hash ? "set" : null;
+      delete row.totp_secret;
+    }
     const history = isNew || pk !== "id" || !has(u, "settings.view", "employees.manage") ? [] : await q<{ ts: Date; action: string; user_name: string | null; before: Record<string, unknown> | null; after: Record<string, unknown> | null }>(
       `select a.ts, a.action, us.name user_name, a.before, a.after from audit_log a left join users us on us.id = a.user_id
         where a.table_name = $1 and a.row_id = $2 order by a.ts desc limit 50`, [sec.table, id]);
@@ -29,6 +36,7 @@ export default async function SectionRecord(props: PageProps<"/admin/[section]/[
     return { options, row, history, canEdit: has(u, (isNew ? sp_.create : sp_.edit) as Perm, sp_.edit as Perm), isAdmin: has(u, sp_.remove as Perm) };
   }, secPerms(sec).view as Perm, secPerms(sec).edit as Perm);
   if (!isNew && !d.row) notFound();
+  const flashLink = sec.key === "users" && sp.link ? (await cookies()).get("abn_flash_link")?.value : undefined;
   if (isNew && (!d.canEdit || sec.canCreate === false)) notFound();
 
   const save = saveRecord.bind(null, sec.key, isNew ? null : id);
@@ -43,6 +51,12 @@ export default async function SectionRecord(props: PageProps<"/admin/[section]/[
       <p className="muted" style={{ marginTop: -8 }}><Link href="/admin">Admin</Link> / <Link href={`/admin/${sec.key}`}>{sec.title}</Link></p>
       {sp.error && <div className="error" style={{ marginBottom: 12 }}>{String(sp.error)}</div>}
       {sp.saved && <div className="success" style={{ marginBottom: 12 }}>{sp.saved === "replaced" ? "Amount changed: the old record was ended and this new one started." : "Saved."}</div>}
+      {flashLink && (
+        <div className="notice" style={{ marginBottom: 12 }}>
+          <b style={{ color: "var(--text)" }}>{sp.link === "invite" ? "Invite link (valid 7 days)" : "Password reset link (valid 24 hours)"}</b> — send it to {String(d.row?.name ?? "them")} privately (text or Telegram DM). It works once and is shown only now.
+          <CopyLink url={flashLink} />
+        </div>
+      )}
       {sp.ended && <div className="notice" style={{ marginBottom: 12 }}>Assignment ended. <b>Is there a replacement?</b> Fill this in, or <Link href="/admin/assignments">skip</Link>.</div>}
 
       <div className="grid g-wide">
@@ -69,7 +83,11 @@ export default async function SectionRecord(props: PageProps<"/admin/[section]/[
                   <button>{sec.archive === "active" ? (archived ? "Reactivate" : "Archive") : archived ? "Already ended" : "End today"}</button>
                 </form>
               )}
-              {sec.key === "users" && <form action={forceSignOut.bind(null, id)}><button>Force sign-out</button></form>}
+              {sec.key === "users" && <>
+                <form action={createLink.bind(null, id, d.row?.password_hash ? "reset" : "invite")}><button>{d.row?.password_hash ? "Create reset link" : "Create invite link"}</button></form>
+                <form action={forceSignOut.bind(null, id)}><button>Force sign-out</button></form>
+                {Boolean(d.row?.totp_enabled) && <span className="badge ok">two-step on</span>}
+              </>}
               <span className="spacer" />
               {d.isAdmin && (
                 <form action={deleteRecord.bind(null, sec.key, id)}>

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 // Optimistic check only (cookie present). Every page and action verifies the
 // signed session again on the server, and the database enforces roles.
-const PUBLIC = ["/login", "/setup"];
+const PUBLIC = ["/login", "/setup", "/link"];
 
 export function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname;

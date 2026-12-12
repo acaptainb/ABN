@@ -37,13 +37,13 @@ export function verifyPassword(pw: string, stored: string | null): boolean {
   return timingSafeEqual(expected, got);
 }
 
-// ── signed session token: base64url(json).hmac ──
-function sign(payload: object): string {
+// ── signed tokens: base64url(json).hmac ──
+export function sign(payload: object): string {
   const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
   const mac = createHmac("sha256", secret()).update(body).digest("base64url");
   return `${body}.${mac}`;
 }
-function unsign(token: string | undefined): { uid: number; iat: number } | null {
+export function unsign(token: string | undefined, maxAgeS = MAX_AGE_S): { uid: number; iat: number; [k: string]: unknown } | null {
   if (!token) return null;
   const [body, mac] = token.split(".");
   if (!body || !mac) return null;
@@ -51,7 +51,7 @@ function unsign(token: string | undefined): { uid: number; iat: number } | null 
   const a = Buffer.from(mac), b = Buffer.from(expected);
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
   const p = JSON.parse(Buffer.from(body, "base64url").toString());
-  if (Date.now() / 1000 - p.iat > MAX_AGE_S) return null;
+  if (Date.now() / 1000 - p.iat > maxAgeS) return null;
   return p;
 }
 
@@ -64,13 +64,35 @@ export async function startSession(uid: number) {
     maxAge: MAX_AGE_S,
   });
 }
+/** After a correct password, when two-step login is on: remember who is half signed in for 5 minutes. */
+const PENDING = "abn_2fa";
+export async function startPending2fa(uid: number) {
+  (await cookies()).set(PENDING, sign({ uid, iat: Math.floor(Date.now() / 1000), step: "2fa" }), {
+    httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 300,
+  });
+}
+export async function readPending2fa(): Promise<number | null> {
+  const p = unsign((await cookies()).get(PENDING)?.value, 300);
+  return p && p.step === "2fa" ? p.uid : null;
+}
+export async function clearPending2fa() {
+  (await cookies()).delete(PENDING);
+}
+
+/** The visitor's address (Cloudflare Tunnel sets cf-connecting-ip), used for sign-in limits. */
+export async function clientIp(): Promise<string> {
+  const { headers } = await import("next/headers");
+  const h = await headers();
+  return h.get("cf-connecting-ip") ?? h.get("x-forwarded-for")?.split(",")[0].trim() ?? "local";
+}
+
 export async function endSession() {
   (await cookies()).delete(COOKIE);
 }
 
 export async function getUser(): Promise<SessionUser | null> {
   const p = unsign((await cookies()).get(COOKIE)?.value);
-  if (!p) return null;
+  if (!p || p.step) return null;
   const [u] = await anon<{
     id: number; name: string; email: string; active: boolean; sessions_revoked_at: Date | null;
     org_id: number; org_name: string; org_active: boolean; role_key: string; role_name: string; is_owner: boolean; perms: string[]; person_id: number | null;
