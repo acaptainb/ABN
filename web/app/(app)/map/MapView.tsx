@@ -17,7 +17,7 @@ const STYLES = {
 const usd = (c: number) => (c / 100).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
 const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
-export function MapView({ trucks, fills, gpsConnected, gpsConfigured }: { trucks: Truck[]; fills: Fill[]; gpsConnected: boolean; gpsConfigured: boolean }) {
+export function MapView({ trucks, fills, gpsConnected, gpsConfigured, height }: { trucks: Truck[]; fills: Fill[]; gpsConnected: boolean; gpsConfigured: boolean; height?: number }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const [style, setStyle] = useState<keyof typeof STYLES>("streets");
@@ -116,7 +116,7 @@ export function MapView({ trucks, fills, gpsConnected, gpsConfigured }: { trucks
   };
 
   return (
-    <div className="map-page">
+    <div className="map-page" style={height ? { height, minHeight: height } : undefined}>
       <div ref={el} className="map-canvas" />
       <div className="map-side">
         <div className="row">

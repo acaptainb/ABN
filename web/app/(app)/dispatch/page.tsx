@@ -1,34 +1,19 @@
 import Link from "next/link";
 import { db, has } from "@/lib/auth";
-import { money, dateTime, timeOnly } from "@/lib/format";
-import { ACTIVE, PROGRESS, STATUS_LABEL, statusTone, type LoadStatus } from "@/lib/dispatch";
+import { money } from "@/lib/format";
+import { ACTIVE } from "@/lib/dispatch";
+import { LoadCard, OPEN_LOADS_SQL, type Card } from "@/components/LoadCard";
 import { PageHeader } from "@/components/PageHeader";
 import { IconPlus, IconTruck, IconRoute, IconAlertTriangle, IconClock } from "@tabler/icons-react";
 
 export const metadata = { title: "Dispatch" };
 
-type Card = {
-  id: number; load_number: string | null; trip_id: string | null; dispatch_status: LoadStatus; customer: string | null; revenue_cents: number;
-  unit_no: string | null; truck_id: number | null; driver: string | null;
-  first_city: string | null; first_state: string | null; first_appt: Date | null; last_city: string | null; last_state: string | null; last_appt: Date | null;
-  late_stops: number; next_appt: Date | null; next_kind: string | null; next_city: string | null;
-};
+
 
 export default async function Dispatch(props: PageProps<"/dispatch">) {
   const sp = await props.searchParams;
   const d = await db(async (q, u) => {
-    const cards = await q<Card>(
-      `select l.id, l.load_number, l.trip_id, l.dispatch_status, c.name customer, l.revenue_cents, t.unit_no, l.truck_id, p.full_name driver,
-              f.city first_city, f.state first_state, f.appt_start first_appt, z.city last_city, z.state last_state, coalesce(z.appt_end, z.appt_start) last_appt,
-              (select count(*)::int from load_stops s where s.load_id = l.id and s.arrived_at is null and coalesce(s.appt_end, s.appt_start) < now()) late_stops,
-              nx.appt_start next_appt, nx.kind next_kind, nx.city next_city
-         from loads l
-         left join customers c on c.id = l.customer_id left join trucks t on t.id = l.truck_id left join people p on p.id = l.person_id
-         left join lateral (select * from load_stops s where s.load_id = l.id order by seq limit 1) f on true
-         left join lateral (select * from load_stops s where s.load_id = l.id order by seq desc limit 1) z on true
-         left join lateral (select * from load_stops s where s.load_id = l.id and s.departed_at is null order by seq limit 1) nx on true
-        where l.dispatch_status in ('new','available','assigned','dispatched','in_transit','at_pickup','picked_up','at_delivery','delivered','on_hold')
-        order by coalesce(nx.appt_start, f.appt_start) nulls last, l.id`);
+    const cards = await q<Card>(OPEN_LOADS_SQL);
     const trucks = await q<{ truck_id: number; unit_no: string; status: string; drivers: string | null; load_number: string | null; active_load_id: number | null }>(
       "select truck_id, unit_no, status, drivers, load_number, active_load_id from truck_status_now order by unit_no");
     const [today] = await q<{ delivered: number; revenue: number }>(
@@ -58,7 +43,7 @@ export default async function Dispatch(props: PageProps<"/dispatch">) {
         <div className="stat-chip"><span className="ico" style={{ background: "var(--profit-soft)", color: "var(--profit)" }}><IconClock size={17} /></span><div><b>{d.today.delivered}</b><div className="small muted">delivered today · {money(Number(d.today.revenue), { compact: true })}</div></div></div>
       </div>
 
-      <div className="grid" style={{ gridTemplateColumns: "minmax(0,1fr) minmax(0,1.6fr) minmax(0,1fr)" }}>
+      <div className="grid ops3 dispatch3">
         <div className="panel">
           <div className="panel-head"><h2>Available trucks</h2><span className="badge ok">{avail.length}</span></div>
           {avail.length === 0 ? <p className="muted small">No trucks free right now.</p> : (
@@ -97,28 +82,3 @@ export default async function Dispatch(props: PageProps<"/dispatch">) {
   );
 }
 
-function LoadCard({ c, compact }: { c: Card; compact?: boolean }) {
-  const pct = PROGRESS[c.dispatch_status] * 100;
-  return (
-    <Link href={`/dispatch/loads/${c.id}`} style={{ display: "block", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 12, padding: 12, background: "rgba(8,18,38,.45)" }}>
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <span><b>#{c.load_number ?? c.trip_id}</b> <span className={`badge ${statusTone(c.dispatch_status)}`}>{STATUS_LABEL[c.dispatch_status]}</span></span>
-        <span className="num small">{money(c.revenue_cents)}</span>
-      </div>
-      <div className="row mt" style={{ marginTop: 8, justifyContent: "space-between", alignItems: "flex-start" }}>
-        <div><b>{c.first_city ?? "—"}</b>{c.first_state ? `, ${c.first_state}` : ""}<div className="small muted">{c.first_appt ? dateTime(c.first_appt) : "no appt"}</div></div>
-        <div style={{ textAlign: "right" }}><b>{c.last_city ?? "—"}</b>{c.last_state ? `, ${c.last_state}` : ""}<div className="small muted">{c.last_appt ? dateTime(c.last_appt) : "no appt"}</div></div>
-      </div>
-      {!compact && (
-        <>
-          <div className="bar-track" style={{ marginTop: 10, height: 5 }}><div className="bar-fill" style={{ width: `${pct}%` }} /></div>
-          <div className="row small muted" style={{ marginTop: 6, justifyContent: "space-between" }}>
-            <span>{c.unit_no ? `Truck ${c.unit_no}` : "no truck"} · {c.driver ?? "no driver"}</span>
-            {c.late_stops ? <span className="neg">late</span> : c.next_appt ? <span>next: {c.next_kind} {c.next_city} {timeOnly(c.next_appt)}</span> : null}
-          </div>
-        </>
-      )}
-      {c.customer && <div className="small faint" style={{ marginTop: 4 }}>{c.customer}</div>}
-    </Link>
-  );
-}

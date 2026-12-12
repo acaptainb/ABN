@@ -167,6 +167,9 @@ a.panel:hover { border-color: var(--line-2); transform: translateY(-1px); text-d
 .stat-chip b { font-family: var(--font-head); font-size: 20px; font-variant-numeric: tabular-nums; }
 .stat-chip .ico { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-2); }
 
+.ops3 { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr); }
+.ops3.dispatch3 { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr); }
+
 /* ── tables ── */
 .table-wrap { overflow-x: auto; margin: 0 -4px; }
 table { width: 100%; border-collapse: collapse; }
@@ -269,6 +272,8 @@ dl.kv dd { margin: 0; }
 
 /* ── responsive ── */
 @media (max-width: 1280px) {
+  .ops3, .ops3.dispatch3 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .ops3 > .map-page { grid-column: 1 / -1; order: -1; }
   .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .g-wide { grid-template-columns: 1fr; }
   .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -288,6 +293,7 @@ dl.kv dd { margin: 0; }
   .main { padding: 0 14px 60px; }
   .appbar .clock { display: none; }
   .kpis, .g2, .g3, .g4 { grid-template-columns: 1fr 1fr; }
+  .ops3, .ops3.dispatch3 { grid-template-columns: 1fr; }
   .form { grid-template-columns: 1fr; }
   .map-side { top: auto; height: 38%; width: auto; right: 12px; }
 }

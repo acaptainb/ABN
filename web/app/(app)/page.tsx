@@ -5,6 +5,11 @@ import { readFilters, href } from "@/lib/filters";
 import { money, num, pct, monthLabel, signClass } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
 import { Waterfall, BarList, type Step } from "@/components/charts";
+import { LoadCard, OPEN_LOADS_SQL, type Card } from "@/components/LoadCard";
+import { MapView } from "./map/MapView";
+import { IconTruck, IconUsers, IconRoute, IconAlertTriangle, IconFileAlert, IconCircleCheck } from "@tabler/icons-react";
+import { ACTIVE } from "@/lib/dispatch";
+import { dateTime, date } from "@/lib/format";
 
 export const metadata = { title: "Overview" };
 
@@ -85,7 +90,31 @@ export default async function Overview(props: PageProps<"/">) {
          from entities e left join entity_month_pnl p on p.entity_id = e.id and p.month = $1 where e.active order by e.id`,
       [f.month],
     );
-    return { entities, p, unowned: unowned.c, target, prev: prev?.net ?? null, alerts, alertSum, trucks, recovery, byCompany, money: has(u, "finance.view") };
+    const canOps = has(u, "dispatch.view", "fleet.view");
+    const [ops] = await q<{ trucks: number; on_load: number; available: number; shop: number; out: number; no_driver: number;
+      drivers: number; drivers_assigned: number; drivers_out: number; done_month: number }>(
+      `select (select count(*)::int from truck_status_now) trucks,
+              (select count(*)::int from truck_status_now where status = 'on_load') on_load,
+              (select count(*)::int from truck_status_now where status = 'available') available,
+              (select count(*)::int from truck_status_now where status = 'maintenance') shop,
+              (select count(*)::int from truck_status_now where status in ('out_of_service','inactive')) "out",
+              (select count(*)::int from truck_status_now where drivers is null) no_driver,
+              (select count(*)::int from people where active and role in ('driver','owner')) drivers,
+              (select count(distinct a.person_id)::int from truck_assignments a join people p on p.id = a.person_id
+                 where p.active and current_date between a.start_date and coalesce(a.end_date,'infinity')) drivers_assigned,
+              (select count(*)::int from people where active and status <> 'active') drivers_out,
+              (select count(*)::int from loads where dispatch_status = 'completed' and pu_date between $1 and $2) done_month`, [f.month, f.monthEnd]);
+    const open = canOps ? await q<Card>(OPEN_LOADS_SQL) : [];
+    const mapTrucks = canOps ? await q<{ id: number; unit_no: string; short_name: string; net_cents: number | null; gps_device_id: string | null; lat: number | null; lon: number | null; ts: Date | null; speed_mph: number | null }>(
+      `select t.id, t.unit_no, e.short_name, null::bigint net_cents, t.gps_device_id, lp.lat, lp.lon, lp.ts, lp.speed_mph
+         from trucks t join entities e on e.id = t.entity_id left join truck_last_position lp on lp.truck_id = t.id where t.active order by t.unit_no`) : [];
+    const expiring = await q<{ kind: string; ref_id: number; label: string; item: string; expires_on: string; expired: boolean }>(
+      "select kind, ref_id, label, item, expires_on, expires_on < current_date expired from expirations where expires_on <= current_date + 30 order by expires_on limit 8");
+    const activity = canOps ? await q<{ ts: Date; load_id: number; load_number: string | null; kind: string; to_status: string | null; body: string | null; name: string | null }>(
+      `select e.ts, e.load_id, coalesce(l.load_number, l.trip_id) load_number, e.kind, e.to_status, e.body, us.name
+         from load_events e join loads l on l.id = e.load_id left join users us on us.id = e.user_id order by e.ts desc limit 8`) : [];
+    return { entities, p, unowned: unowned.c, target, prev: prev?.net ?? null, alerts, alertSum, trucks, recovery, byCompany, money: has(u, "finance.view"),
+             canOps, ops, open, mapTrucks, expiring, activity };
   }, "dashboard.view");
 
   const p = d.p;
@@ -122,8 +151,50 @@ export default async function Overview(props: PageProps<"/">) {
       <PageHeader title={`Overview · ${monthLabel(f.month)}`} entities={d.entities} />
 
       {sp.denied && <div className="error" style={{ marginBottom: 14 }}>Your role can&apos;t open that page.</div>}
-      {!d.money && <div className="notice" style={{ marginBottom: 14 }}>Money figures are hidden or partial for your role. Ask the owner for finance access if you need them.</div>}
+      {d.canOps && (
+        <>
+          <section className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", marginBottom: 14 }}>
+            <Link href="/trucks" className="stat-chip" style={{ color: "var(--text)" }}><span className="ico"><IconTruck size={17} /></span><div><b>{d.ops.trucks}</b><div className="small muted">trucks · {d.ops.on_load} on a load</div></div></Link>
+            <Link href="/dispatch" className="stat-chip" style={{ color: "var(--text)" }}><span className="ico" style={{ background: "var(--profit-soft)", color: "var(--profit)" }}><IconCircleCheck size={17} /></span><div><b>{d.ops.available}</b><div className="small muted">available · {d.ops.shop} in shop · {d.ops.out} out</div></div></Link>
+            <Link href="/people" className="stat-chip" style={{ color: "var(--text)" }}><span className="ico"><IconUsers size={17} /></span><div><b>{d.ops.drivers_assigned}/{d.ops.drivers}</b><div className="small muted">drivers assigned{d.ops.drivers_out ? ` · ${d.ops.drivers_out} off` : ""}</div></div></Link>
+            <Link href="/dispatch" className="stat-chip" style={{ color: "var(--text)" }}><span className="ico" style={{ background: "var(--cyan-soft)" }}><IconRoute size={17} /></span><div><b>{d.open.filter((c) => ACTIVE.includes(c.dispatch_status)).length}</b><div className="small muted">active loads · {d.ops.done_month} done this month</div></div></Link>
+            <Link href="/documents?view=expiring" className="stat-chip" style={{ color: "var(--text)" }}><span className="ico" style={{ background: "var(--loss-soft)", color: "var(--loss)" }}><IconFileAlert size={17} /></span><div><b>{d.expiring.length}</b><div className="small muted">expiring in 30 days</div></div></Link>
+            <Link href="/alerts" className="stat-chip" style={{ color: "var(--text)" }}><span className="ico" style={{ background: "var(--loss-soft)", color: "var(--loss)" }}><IconAlertTriangle size={17} /></span><div><b>{d.alertSum.n}</b><div className="small muted">open alerts</div></div></Link>
+          </section>
 
+          <section className="grid ops3" style={{ marginBottom: 14 }}>
+            <div className="panel" style={{ maxHeight: 460, overflowY: "auto" }}>
+              <div className="panel-head"><h2>Active loads</h2><Link className="small" href="/dispatch">Dispatch →</Link></div>
+              {d.open.length === 0 ? <p className="muted small">No open loads.</p> : (
+                <div className="stack" style={{ gap: 10 }}>{d.open.slice(0, 12).map((c) => <LoadCard key={c.id} c={c} compact={!ACTIVE.includes(c.dispatch_status)} />)}</div>
+              )}
+            </div>
+            <MapView height={460} trucks={d.mapTrucks.map((t) => ({ ...t, ts: t.ts ? t.ts.toISOString() : null }))} fills={[]}
+              gpsConnected={d.mapTrucks.some((t) => t.lat != null)} gpsConfigured={Boolean(process.env.GPS_INGEST_TOKEN)} />
+            <div className="stack">
+              <div className="panel">
+                <div className="panel-head"><h2>Expiring soon</h2><Link className="small" href="/documents?view=expiring">All →</Link></div>
+                {d.expiring.length === 0 ? <p className="muted small">Nothing expires in the next 30 days.</p> : (
+                  <table><tbody>{d.expiring.map((x, i) => (
+                    <tr key={i}><td><Link href={x.kind === "truck" ? `/trucks/${x.ref_id}?tab=profile` : x.kind === "person" ? `/people/${x.ref_id}` : `/api/documents/${x.ref_id}`}>{x.label}</Link> <span className="faint small">{x.item}</span></td>
+                      <td className={`num small ${x.expired ? "neg" : ""}`}>{x.expired ? "expired " : ""}{date(x.expires_on)}</td></tr>))}</tbody></table>
+                )}
+              </div>
+              <div className="panel">
+                <h2>Recent activity</h2>
+                {d.activity.length === 0 ? <p className="muted small mt">No dispatch activity yet.</p> : (
+                  <div className="stack mt" style={{ gap: 8 }}>{d.activity.map((a, i) => (
+                    <Link key={i} href={`/dispatch/loads/${a.load_id}`} className="small" style={{ color: "var(--text)" }}>
+                      <span className="muted">{dateTime(a.ts)}</span> · <b>#{a.load_number}</b> {a.kind === "status" ? `→ ${(a.to_status ?? "").replace("_", " ")}` : a.body}
+                    </Link>))}</div>
+                )}
+              </div>
+            </div>
+          </section>
+        </>
+      )}
+
+      {!d.money ? null : <>
       <section className="grid kpis">
         <div className="kpi">
           <div className="label">Gross revenue</div>
@@ -253,6 +324,7 @@ export default async function Overview(props: PageProps<"/">) {
           </div>
         </div>
       </section>
+      </>}
     </>
   );
 }
