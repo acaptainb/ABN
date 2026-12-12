@@ -33,6 +33,8 @@ def main(argv=None) -> int:
     s.add_argument("--start", required=True)
     s.add_argument("--end", required=True)
     sub.add_parser("resolve")
+    dt = sub.add_parser("doctext")
+    dt.add_argument("--id", type=int)
     a = p.parse_args(argv)
 
     try:
@@ -51,6 +53,9 @@ def main(argv=None) -> int:
             elif a.cmd == "settlements":
                 from .settlements.runner import draft_run
                 out = draft_run(conn, a.entity_id, date.fromisoformat(a.start), date.fromisoformat(a.end))
+            elif a.cmd == "doctext":
+                from .doctext import run as doctext
+                out = doctext(conn, a.id)
             else:
                 out = conn.execute("select app.resolve_all() r").fetchone()["r"]
                 conn.commit()

@@ -4,7 +4,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   IconLayoutDashboard, IconTruck, IconUsers, IconGasStation, IconReceipt, IconAlertTriangle, IconMap2,
-  IconFileImport, IconCash, IconChartBar, IconFileInvoice, IconSettings, IconClipboardList, IconRoute, IconFiles, IconLogout,
+  IconFileImport, IconCash, IconChartBar, IconFileInvoice, IconSparkles, IconSettings, IconClipboardList, IconRoute, IconFiles, IconLogout,
 } from "@tabler/icons-react";
 
 type Item = { href: string; label: string; icon: React.ComponentType<{ size?: number; stroke?: number }>; perms?: string[] };
@@ -18,6 +18,7 @@ const SECTIONS: { label: string; items: Item[] }[] = [
     { href: "/map", label: "Live map", icon: IconMap2, perms: ["fleet.view", "dispatch.view"] },
     { href: "/documents", label: "Documents", icon: IconFiles, perms: ["documents.view"] },
     { href: "/alerts", label: "Alerts", icon: IconAlertTriangle, perms: ["alerts.view"] },
+    { href: "/ai", label: "ABN AI", icon: IconSparkles, perms: ["ai.view"] },
   ]},
   { label: "Money", items: [
     { href: "/fuel", label: "Fuel", icon: IconGasStation, perms: ["fleet.view", "finance.view"] },
@@ -70,7 +71,7 @@ export function Sidebar({
                 const c = counts[i.href];
                 const Icon = i.icon;
                 return (
-                  <Link key={i.href} href={i.href + (["/admin", "/documents", "/dispatch"].includes(i.href) ? "" : qs)} className={active ? "active" : ""} title={i.label}>
+                  <Link key={i.href} href={i.href + (["/admin", "/documents", "/dispatch", "/ai"].includes(i.href) ? "" : qs)} className={active ? "active" : ""} title={i.label}>
                     <Icon size={19} stroke={1.6} />
                     <span className="label">{i.label}</span>
                     {c ? <span className="count">{c}</span> : null}

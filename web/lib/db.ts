@@ -47,6 +47,27 @@ export async function withUser<T>(userId: number, fn: (q: Q) => Promise<T>): Pro
   }
 }
 
+/**
+ * Read-only transaction as a signed-in user, with a short statement timeout.
+ * Used by ABN AI so its queries can never change data and never run long.
+ */
+export async function withUserReadOnly<T>(userId: number, fn: (q: Q) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query("begin transaction read only");
+    await client.query("select set_config('app.user_id', $1, true)", [String(userId)]);
+    await client.query("set local statement_timeout = '8s'");
+    const out = await fn(makeQ(client));
+    await client.query("commit");
+    return out;
+  } catch (e) {
+    await client.query("rollback").catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
 /** Queries with no user (sign-in, first-run setup). Only app.* security-definer functions work here. */
 export async function anon<T extends QueryResultRow = Record<string, unknown>>(sql: string, params: unknown[] = []) {
   return (await pool.query<T>(sql, params)).rows;

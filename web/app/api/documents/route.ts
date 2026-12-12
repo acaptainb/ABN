@@ -5,6 +5,7 @@ import path from "node:path";
 import { getUser, has } from "@/lib/auth";
 import { withUser } from "@/lib/db";
 import { ALLOWED_MIME, DOC_TYPES } from "@/lib/documents";
+import { runPython } from "@/lib/python";
 
 // Files live on the home server, outside git: <repo>/data/documents/<org>/<sha>.<ext>
 const ROOT = path.resolve(process.cwd(), "..", "data", "documents");
@@ -56,5 +57,7 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     return fail((e as Error).message.split("\n")[0]);
   }
+  // pull searchable text out of new PDFs in the background (no waiting)
+  void runPython(["doctext"], u.id).catch(() => {});
   return NextResponse.redirect(new URL(`${safeBack}${safeBack.includes("?") ? "&" : "?"}docsaved=${files.length}`, req.url), 303);
 }
