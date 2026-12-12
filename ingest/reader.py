@@ -187,6 +187,9 @@ def read_into_inbox(conn, *, source: str, attachments: list[Attachment], email_i
     data, prov, model = structured(SYSTEM, prompt, SCHEMA, attachments)
     doc_text = "\n".join(a.text for a in attachments if a.text) + "\n" + context
     checks, sugg = run_checks(data, doc_text, conn)
+    if document_id and attachments and attachments[0].text.strip():   # OCR text makes photos/scans searchable too
+        conn.execute("update documents set text_content = %s, text_extracted_at = now() where id = %s and coalesce(text_content, '') = ''",
+                     (attachments[0].text.strip()[:500000], document_id))
     row = conn.execute(
         """insert into ai_inbox (source, email_id, document_id, kind, doc_kind, title, extracted, checks, suggestions, provider, model)
            values (%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s) returning id""",

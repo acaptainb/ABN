@@ -19,7 +19,7 @@ export default async function AiPage(props: PageProps<"/ai">) {
   return (
     <>
       <PageHeader title="ABN AI" showFilters={false}>
-        <span className="badge live">{provider ? `${provider === "anthropic" ? "Claude" : "Local model"} · ${model}` : "not connected"}</span>
+        <span className="badge live">{provider ? `Local model · ${model}` : "not set up"}</span>
         <Link className="btn" href="/ai">New conversation</Link>
       </PageHeader>
       <div className="grid" style={{ gridTemplateColumns: "minmax(0, 260px) minmax(0, 1fr)" }}>
@@ -35,15 +35,15 @@ export default async function AiPage(props: PageProps<"/ai">) {
         <div>
           {!provider ? (
             <div className="panel empty">
-              <b>ABN AI isn&apos;t connected yet</b>
-              Add an Anthropic API key (<span className="mono">ANTHROPIC_API_KEY</span>) or point it at a local model
-              (<span className="mono">OLLAMA_URL</span>, <span className="mono">OLLAMA_MODEL</span>) in the server settings file, then restart ABN.
+              <b>ABN AI isn&apos;t set up yet</b>
+              ABN AI runs 100% on the ABN server — nothing goes to the cloud. Install Ollama there, pull one model
+              (for example <span className="mono">ollama pull qwen2.5vl:7b</span>), set <span className="mono">OLLAMA_MODEL</span> in the server settings file, then restart ABN.
             </div>
           ) : (
             <Chat conversationId={convId} initial={d.msgs} />
           )}
           <p className="small faint mt">
-            ABN AI only reads — it can&apos;t change anything — and it sees only what your role allows. Every number in an answer is checked against the data it looked up;
+            ABN AI runs on your own server and only reads — it can&apos;t change anything — and it sees only what your role allows. Every number, date and load or invoice number in an answer is checked against the data it looked up;
             anything it couldn&apos;t match is flagged as unverified.
           </p>
         </div>

@@ -228,6 +228,15 @@ def main() -> None:
             c.execute("select app.ingest_gps(%s::text, %s::timestamptz, %s::numeric, %s::numeric, %s::numeric, %s::numeric, null::numeric, 'other'::text)",
                       (f"GPS-{101 + trucks.index(tr)}", datetime.now(timezone.utc) - timedelta(minutes=rnd.randint(1, 40)),
                        p[2] + rnd.uniform(-0.3, 0.3), p[3] + rnd.uniform(-0.3, 0.3), rnd.choice([0, 0, 58, 62, 65]), rnd.randint(0, 359)))
+        # ── maintenance schedules (DEMO) ──
+        x("insert into shops (name, city, state) values ('DEMO Truck Care', 'Joliet', 'IL')")
+        for tr in trucks:
+            odo = 400000 + tr["id"] * 1371
+            x("update trucks set odometer = %s, odometer_at = %s where id = %s", odo, today, tr["id"])
+            x("""insert into maintenance_plans (truck_id, kind, title, every_miles, every_days, last_done_on, last_done_miles)
+                 values (%s, 'oil', 'Oil change', 25000, 120, %s, %s)""", tr["id"], today - timedelta(days=rnd.randint(10, 130)), odo - rnd.randint(2000, 26000))
+            x("""insert into maintenance_plans (truck_id, kind, title, every_days, last_done_on)
+                 values (%s, 'dot_inspection', 'DOT annual inspection', 365, %s)""", tr["id"], today - timedelta(days=rnd.randint(150, 375)))
         c.execute("insert into settings (key, value) values ('demo', 'true') on conflict do nothing")
         c.commit()
         print(json.dumps({"user_id": uid, "trucks": len(trucks), "loads": n_load}))

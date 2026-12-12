@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { IconBell, IconSearch } from "@tabler/icons-react";
 import { MenuButton } from "./Sidebar";
+import { LiveDot } from "./Live";
 
 function Clock() {
   const [now, setNow] = useState<Date | null>(null);
@@ -20,7 +21,7 @@ function Clock() {
   );
 }
 
-export function AppBar({ name, roleName, alerts, canAlerts, demo }: { name: string; roleName: string; alerts: number; canAlerts: boolean; demo?: boolean }) {
+export function AppBar({ name, roleName, unread, demo }: { name: string; roleName: string; unread: number; demo?: boolean }) {
   const initials = name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
   return (
     <header className="appbar">
@@ -31,13 +32,12 @@ export function AppBar({ name, roleName, alerts, canAlerts, demo }: { name: stri
       </form>
       <span className="spacer" />
       {demo && <span className="badge warn" title="Fake data for demos and testing — not real records or positions">DEMO DATA</span>}
+      <LiveDot />
       <Clock />
-      {canAlerts && (
-        <Link href="/alerts" className="icon-btn" aria-label={`${alerts} open alerts`} title="Alerts">
-          <IconBell size={18} />
-          {alerts > 0 && <span className="dot">{alerts > 99 ? "99+" : alerts}</span>}
-        </Link>
-      )}
+      <Link href="/notifications" className="icon-btn" aria-label={`${unread} unread notifications`} title="Notifications">
+        <IconBell size={18} />
+        {unread > 0 && <span className="dot">{unread > 99 ? "99+" : unread}</span>}
+      </Link>
       <Link href="/account" className="row" style={{ gap: 8, color: "var(--text)" }} title="Your account">
         <span className="avatar">{initials}</span>
         <span className="small muted" style={{ lineHeight: 1.2 }}><span style={{ color: "var(--text)" }}>{name}</span><br />{roleName}</span>

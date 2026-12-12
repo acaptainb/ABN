@@ -55,7 +55,7 @@ export default async function InboxItem(props: PageProps<"/inbox/[id]">) {
         <span className="badge">{it.status}</span>
       </PageHeader>
       <p className="muted" style={{ marginTop: -8 }}>
-        <Link href="/inbox">AI inbox</Link> / read by {it.provider === "anthropic" ? "Claude" : it.provider === "ollama" ? "local model" : it.provider} ({it.model}) · {dateTime(it.created_at)}
+        <Link href="/inbox">AI inbox</Link> / read by {it.provider === "ollama" ? "local model" : it.provider === "fixture" ? "saved demo answer" : it.provider} ({it.model}) · {dateTime(it.created_at)}
         {it.result_note ? ` · ${it.result_note}` : ""}
       </p>
       {sp.error && <div className="error" style={{ marginBottom: 12 }}>{String(sp.error)}</div>}

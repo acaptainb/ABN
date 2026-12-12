@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { db, has } from "@/lib/auth";
 import { Sidebar } from "@/components/Sidebar";
 import { AppBar } from "@/components/AppBar";
+import { LiveProvider, LiveRefresh } from "@/components/Live";
 import { logout } from "../(auth)/actions";
 
 export default async function AppLayout({ children }: LayoutProps<"/">) {
@@ -13,18 +14,22 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
     if (has(u, "finance.view")) counts["/expenses"] = (await q<{ n: number }>("select count(*)::int n from q_uncategorized_bank"))[0].n;
     if (has(u, "dispatch.view", "finance.view")) counts["/inbox"] = (await q<{ n: number }>("select n from ai_inbox_open"))[0].n;
     if (has(u, "fleet.view")) counts["/fuel"] = (await q<{ n: number }>("select count(*)::int n from q_unassigned_fuel"))[0].n;
-    return { u, fresh, counts };
+    const unread = (await q<{ n: number }>("select count(*)::int n from notifications where read_at is null"))[0].n;
+    return { u, fresh, counts, unread };
   });
   const freshness = data.fresh.map((f) => ({ source: f.source, latest: f.latest_date, stale: f.stale }));
   return (
+    <LiveProvider>
+    <LiveRefresh topics={["notifications", "alerts", "inbox"]} wait={1500} />
     <div className="shell">
       <Suspense>
         <Sidebar perms={data.u.isOwner ? ["*"] : data.u.perms} roleName={data.u.roleName} orgName={data.u.orgName} name={data.u.name} counts={data.counts} freshness={freshness} logout={logout} />
       </Suspense>
       <main className="main">
-        <Suspense><AppBar name={data.u.name} roleName={data.u.roleName} alerts={data.counts["/alerts"] ?? 0} canAlerts={has(data.u, "alerts.view")} demo={process.env.ABN_DEMO === "1"} /></Suspense>
+        <Suspense><AppBar name={data.u.name} roleName={data.u.roleName} unread={data.unread} demo={process.env.ABN_DEMO === "1"} /></Suspense>
         {children}
       </main>
     </div>
+    </LiveProvider>
   );
 }

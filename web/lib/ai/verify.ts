@@ -1,63 +1,124 @@
-// Number check: every figure in an AI answer must be traceable to the data it looked up.
-// Money in the data is integer cents; answers use dollars, often rounded ($1,234 / $1.2K / $1.23M).
+// Answer check: every figure, date and reference number in an AI answer must be traceable
+// to the data it looked up. Unit-aware: money is stored as integer cents (columns ending
+// in _cents), while miles, odometers, gallons, years and counts are never divided by 100.
 
-/** All numeric values found anywhere in tool results (plus cents → dollars). */
-export function knownNumbers(results: unknown[]): number[] {
-  const out = new Set<number>();
+const UNIT_WORDS = /(mile|odometer|odo|year|gallon|gal$|mpg|count|^n$|qty|days?$|hours?|minutes?|weight|lbs|_id$|^id$|seq|unit|zip|phone|mc$|dot$)/i;
+const MONEY_WORDS = /(cents|amount|revenue|cost|pay|total|net|gross|balance|profit|expense|fee|price|rate|usd|dollar|owed|paid|due|charge|income|spend)/i;
+
+export type Known = { money: Set<number>; plain: Set<number>; text: string; dates: Set<string> };
+
+const isoDay = (y: number, m: number, d: number) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+
+/** Everything the tools returned: money values in dollars, plain values as-is, all text, and every date. */
+export function known(results: unknown[]): Known {
+  const money = new Set<number>(), plain = new Set<number>(), dates = new Set<string>();
+  const texts: string[] = [];
+  const addDate = (s: string) => {
+    for (const m of s.matchAll(/\b((?:19|20)\d{2})-(\d{2})-(\d{2})/g)) dates.add(isoDay(+m[1], +m[2], +m[3]));
+  };
   const walk = (v: unknown, key = "") => {
     if (v == null) return;
+    if (v instanceof Date) { addDate(v.toISOString()); return; }
     if (typeof v === "number" || (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v.trim()))) {
-      const n = Number(v);
-      out.add(n);
-      out.add(Math.abs(n));
-      // money is stored in cents; queries may rename the column (sum(...) as total), so whole numbers also count in dollars
-      if (key.endsWith("_cents") || (Number.isInteger(n) && Math.abs(n) >= 100)) { out.add(n / 100); out.add(Math.abs(n) / 100); }
+      const n = Math.abs(Number(v));
+      if (!Number.isFinite(n)) return;
+      plain.add(n);
+      if (/cents/i.test(key)) money.add(n / 100);                       // stored money → dollars
+      else if (!UNIT_WORDS.test(key)) money.add(n);                     // already in dollars (e.g. sum(x)/100.0 as revenue)
+      texts.push(String(v));
       return;
     }
     if (typeof v === "string") {
-      for (const m of v.matchAll(/-?\d[\d,]*(\.\d+)?/g)) out.add(Number(m[0].replace(/,/g, "")));
+      texts.push(v);
+      addDate(v);
+      for (const m of v.matchAll(/-?\d[\d,]*(\.\d+)?/g)) {
+        const n = Math.abs(Number(m[0].replace(/,/g, "")));
+        plain.add(n);
+        if (MONEY_WORDS.test(key) || /\$\s*$/.test(v.slice(0, m.index ?? 0))) money.add(n);
+      }
       return;
     }
-    if (Array.isArray(v)) return v.forEach((x) => walk(x, key));
+    if (typeof v === "boolean") return;
+    if (Array.isArray(v)) { plain.add(v.length); return v.forEach((x) => walk(x, key)); }   // row counts are facts too
     if (typeof v === "object") for (const [k, x] of Object.entries(v as Record<string, unknown>)) walk(x, k);
   };
   results.forEach((r) => walk(r));
-  return [...out].filter((n) => Number.isFinite(n));
+  return { money, plain, text: texts.join("\n").toLowerCase(), dates };
 }
 
-type Claim = { text: string; value: number; scale: number };
+/** Kept for older callers: all values a number in an answer may match. */
+export function knownNumbers(results: unknown[]): number[] {
+  const k = known(results);
+  return [...new Set([...k.money, ...k.plain])];
+}
 
-/** Numbers in the answer that matter: money, percentages, and multi-digit quantities. Dates and IDs are skipped. */
+type Claim = { text: string; value: number; scale: number; kind: "money" | "percent" | "plain" };
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const COUNT_NOUNS = "trucks?|loads?|drivers?|invoices?|stops?|alerts?|documents?|payments?|customers?|brokers?|fills?|settlements?|people|employees?|items?|records?|days?|weeks?|months?|times?";
+const REF = /\b(?:INV-\d+|DM\d{4,}|[A-Z]{2,5}-\d{4,}|\d{3}-\d{7})\b/g;   // load / invoice / reference numbers
+
+/** Numbers in the answer: money, percentages, quantities with 3+ digits, and small counts of things. */
 export function claims(answer: string): Claim[] {
   const out: Claim[] = [];
   const cleaned = answer
-    .replace(/\b(19|20)\d{2}-\d{2}-\d{2}\b/g, " ")                       // ISO dates
-    .replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}(, \d{4})?/gi, " ") // Month 12, 2026
+    .replace(REF, " ")
+    .replace(/\b(19|20)\d{2}-\d{2}-\d{2}(T[\d:.]+Z?)?\b/g, " ")
+    .replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}(st|nd|rd|th)?(, \d{4})?/gi, " ")
+    .replace(/\b\d{1,2}:\d{2}\s?(AM|PM)?/gi, " ")                          // clock times
     .replace(/\b(19|20)\d{2}\b(?!\s*%)/g, " ")                             // bare years
-    .replace(/\b(Q[1-4]|#|No\.|INV-|DM|TEST-)[\w-]*\d+/gi, " ");           // quarters, ids
-  const re = /(\$)?\s?(-?\d[\d,]*(?:\.\d+)?)\s?([KkMm](?![a-z]))?\s?(%)?/g;
-  for (const m of cleaned.matchAll(re)) {
-    const [, dollar, num, suffix, pct] = m;
-    const raw = Number(num.replace(/,/g, ""));
+    .replace(/\b(Q[1-4]|#|No\.|Truck|Unit)\s?[\w-]*\d+/gi, " ");           // quarters, truck/unit numbers (checked as references)
+  const re = /(\$)?\s?(-?\d[\d,]*(?:\.\d+)?)\s?([KkMm](?![a-z]))?\s?(%)?(\s*(?:[a-z]+\s+)?(?:COUNTS)\b)?/g;
+  const counted = new RegExp(re.source.replace("COUNTS", COUNT_NOUNS), "gi");
+  for (const m of cleaned.matchAll(counted)) {
+    const [, dollar, num, suffix, pct, noun] = m;
+    const raw = Math.abs(Number(num.replace(/,/g, "")));
     if (!Number.isFinite(raw)) continue;
-    const isMoney = Boolean(dollar), isPct = Boolean(pct);
     const digits = num.replace(/[^\d]/g, "").length;
-    if (!isMoney && !isPct && digits < 3) continue;          // small counts like "3 trucks" are fine
+    const kind = dollar ? "money" : pct ? "percent" : "plain";
+    if (kind === "plain" && digits < 3 && !noun) continue;               // bare small numbers ("top 5") aren't claims
+    if (kind === "plain" && digits < 3 && raw <= 1) continue;             // "1 truck" / "0 loads" read naturally
     const mult = suffix ? (suffix.toLowerCase() === "k" ? 1_000 : 1_000_000) : 1;
     const decimals = (num.split(".")[1] ?? "").length;
-    out.push({ text: m[0].trim(), value: raw * mult, scale: suffix ? mult * Math.pow(10, -decimals) : Math.pow(10, -decimals) });
+    out.push({ text: m[0].trim(), value: raw * mult, scale: suffix ? mult * Math.pow(10, -decimals) : Math.pow(10, -decimals), kind });
   }
   return out;
 }
 
-/** A claim matches when some known value rounds to it at the precision it was written with. */
-export function verify(answer: string, results: unknown[]): { ok: boolean; unverified: string[] } {
-  const known = knownNumbers(results);
-  const bad: string[] = [];
-  for (const c of claims(answer)) {
-    const tol = Math.max(c.scale / 2, 0.005) + 1e-9;
-    const hit = known.some((k) => Math.abs(Math.abs(k) - Math.abs(c.value)) <= tol || Math.abs(Math.abs(k) - Math.abs(c.value)) <= Math.abs(c.value) * 1e-9);
-    if (!hit) bad.push(c.text);
+/** Dates written in the answer ("2026-12-14", "Dec 14", "December 14, 2026") as month/day (+ year when given). */
+export function dateClaims(answer: string): { text: string; y?: number; m: number; d: number }[] {
+  const out: { text: string; y?: number; m: number; d: number }[] = [];
+  for (const x of answer.matchAll(/\b((?:19|20)\d{2})-(\d{2})-(\d{2})\b/g)) out.push({ text: x[0], y: +x[1], m: +x[2], d: +x[3] });
+  for (const x of answer.matchAll(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? (\d{1,2})(?:st|nd|rd|th)?(?:, ((?:19|20)\d{2}))?/gi)) {
+    out.push({ text: x[0], m: MONTHS.indexOf(x[1].slice(0, 3).toLowerCase()) + 1, d: +x[2], y: x[3] ? +x[3] : undefined });
   }
+  return out;
+}
+
+/**
+ * Check an answer. A number matches when some known value of the same kind rounds to it at the
+ * precision it was written with; dates must be in the data (or be today); reference numbers
+ * (loads, invoices) and truck units must appear in the data.
+ */
+export function verify(answer: string, results: unknown[], today?: string): { ok: boolean; unverified: string[] } {
+  const k = known(results);
+  const bad: string[] = [];
+  const near = (set: Set<number>, c: Claim) => {
+    const tol = Math.max(c.scale / 2, 0.005) + 1e-9;
+    for (const n of set) if (Math.abs(n - c.value) <= tol) return true;
+    return false;
+  };
+  for (const c of claims(answer)) {
+    const ok = c.kind === "money" ? near(k.money, c) : c.kind === "percent" ? near(k.plain, c) || near(k.money, c) : near(k.plain, c);
+    if (!ok) bad.push(c.text);
+  }
+  for (const d of dateClaims(answer)) {
+    const iso = d.y ? isoDay(d.y, d.m, d.d) : null;
+    const hit = iso ? k.dates.has(iso) || iso === today
+      : [...k.dates, today ?? ""].some((x) => x.slice(5) === `${String(d.m).padStart(2, "0")}-${String(d.d).padStart(2, "0")}`);
+    if (!hit) bad.push(d.text);
+  }
+  for (const r of answer.match(REF) ?? []) if (!k.text.includes(r.toLowerCase())) bad.push(r);
+  for (const t of answer.matchAll(/\b(?:Truck|Unit)\s+#?(\d{2,5})\b/gi)) if (!k.plain.has(Number(t[1])) && !k.text.includes(t[1])) bad.push(t[0]);
   return { ok: bad.length === 0, unverified: [...new Set(bad)] };
 }

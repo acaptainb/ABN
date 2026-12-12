@@ -102,30 +102,76 @@ def process_message(conn, raw: bytes, mailbox: str) -> dict:
         conn.execute("update email_messages set status = 'ignored', processed_at = now() where id = %s", (eid,))
         return {"ignored": 1}
 
-    context = f"EMAIL BODY (from {name} <{addr}>, subject: {subject}):\n{body[:8000]}"
+    # Save attachments now; the AI reads them later from the queue (one at a time on the local GPU).
+    for att in atts:
+        _store_doc(conn, att, eid, "load")
+    conn.execute("update email_messages set status = 'queued', error = null where id = %s", (eid,))
+    conn.execute("insert into ai_jobs (kind, priority, payload) values ('read_email', 5, jsonb_build_object('email_id', %s::bigint))", (eid,))
+    return {"queued": 1}
+
+
+DOC_TYPES = {"rate_confirmation": "rate_con", "load_tender": "rate_con", "bol": "bol", "pod": "pod", "invoice": "invoice",
+             "lumper_receipt": "lumper", "remittance": "payment"}
+
+
+def read_email(conn, email_id: int) -> dict:
+    """AI step for one saved email (run by the worker's queue): each attachment → an AI inbox item."""
+    e = conn.execute("select id, from_name, from_addr, subject, body_text from email_messages where id = %s", (email_id,)).fetchone()
+    if not e:
+        return {"error": "email not found"}
+    context = f"EMAIL BODY (from {e['from_name']} <{e['from_addr']}>, subject: {e['subject']}):\n{(e['body_text'] or '')[:8000]}"
+    docs = conn.execute("select id, file_name, mime, stored_path, text_content from documents where email_id = %s order by id", (email_id,)).fetchall()
     made = 0
     try:
-        if atts:
-            for a in atts:
-                doc_id = _store_doc(conn, a, eid, "load")
-                item = read_into_inbox(conn, source="email", attachments=[a], email_id=eid, document_id=doc_id, context=context)
+        if docs:
+            for d in docs:
+                a = Attachment(name=d["file_name"], mime=d["mime"], data=Path(d["stored_path"]).read_bytes(), text=d["text_content"] or "")
+                item = read_into_inbox(conn, source="email", attachments=[a], email_id=email_id, document_id=d["id"], context=context)
                 made += 1
                 kind = conn.execute("select doc_kind from ai_inbox where id = %s", (item,)).fetchone()["doc_kind"]
-                doc_type = {"rate_confirmation": "rate_con", "load_tender": "rate_con", "bol": "bol", "pod": "pod", "invoice": "invoice",
-                            "lumper_receipt": "lumper", "remittance": "payment"}.get(kind or "", "other")
-                cat = "financial" if doc_type == "payment" else "load"
-                conn.execute("update documents set doc_type = %s, category = %s where id = %s", (doc_type, cat, doc_id))
+                doc_type = DOC_TYPES.get(kind or "", "other")
+                conn.execute("update documents set doc_type = %s, category = %s where id = %s",
+                             (doc_type, "financial" if doc_type == "payment" else "load", d["id"]))
         else:
-            read_into_inbox(conn, source="email", attachments=[], email_id=eid, document_id=None, context=context)
+            read_into_inbox(conn, source="email", attachments=[], email_id=email_id, document_id=None, context=context)
             made += 1
-        conn.execute("update email_messages set status = 'read', processed_at = now() where id = %s", (eid,))
-    except AINotConfigured as e:
-        conn.execute("update email_messages set status = 'new', error = %s where id = %s", (str(e), eid))
+        conn.execute("update email_messages set status = 'read', error = null, processed_at = now() where id = %s", (email_id,))
+    except AINotConfigured as ex:
+        conn.rollback()
+        conn.execute("update email_messages set status = 'queued', error = %s where id = %s", (str(ex), email_id))
+        conn.commit()
         raise
-    except Exception as e:  # keep the email; show the error, carry on with the rest
-        conn.execute("update email_messages set status = 'error', error = %s, processed_at = now() where id = %s", (str(e)[:500], eid))
-        return {"errors": 1}
-    return {"read": 1, "inbox_items": made}
+    except Exception as ex:  # keep the email; show the error; a person can press Retry
+        conn.rollback()
+        conn.execute("update email_messages set status = 'error', error = %s, processed_at = now() where id = %s", (str(ex)[:500], email_id))
+        conn.commit()
+        raise
+    conn.commit()
+    return {"inbox_items": made}
+
+
+def _fetch_new(conn, imap, mailbox_label: str, state: dict, days: int) -> tuple[dict, dict]:
+    """Only messages with a UID above the last one seen (reset when the server's UIDVALIDITY changes)."""
+    totals: dict = {}
+    imap.select("INBOX", readonly=True)
+    uv = imap.response("UIDVALIDITY")[1]
+    uidvalidity = int(uv[0]) if uv and uv[0] else None
+    last = state.get("last_uid") or 0
+    if state.get("uidvalidity") != uidvalidity:
+        last = 0
+    if last:
+        typ, data = imap.uid("search", None, f"UID {last + 1}:*")
+    else:
+        typ, data = imap.uid("search", None, "SINCE", (datetime.now() - timedelta(days=days)).strftime("%d-%b-%Y"))
+    uids = sorted(int(u) for u in (data[0].split() if typ == "OK" and data and data[0] else []) if int(u) > last)
+    for uid in uids[:300]:
+        typ, msg_data = imap.uid("fetch", str(uid), "(BODY.PEEK[])")
+        if typ == "OK" and msg_data and isinstance(msg_data[0], tuple):
+            for k, v in process_message(conn, msg_data[0][1], mailbox_label).items():
+                totals[k] = totals.get(k, 0) + v
+        last = uid
+        conn.commit()
+    return totals, {"uidvalidity": uidvalidity, "last_uid": last}
 
 
 def run(conn, from_dir: str | None = None, days: int = 3) -> dict:
@@ -138,27 +184,36 @@ def run(conn, from_dir: str | None = None, days: int = 3) -> dict:
             add(process_message(conn, p.read_bytes(), f"folder:{Path(from_dir).name}"))
             conn.commit()
         return totals
-    user, pw = os.environ.get("GMAIL_USER"), os.environ.get("GMAIL_APP_PASSWORD")
-    if not user or not pw:
-        return {"error": "Gmail isn't connected: set GMAIL_USER and GMAIL_APP_PASSWORD"}
-    imap = imaplib.IMAP4_SSL(os.environ.get("IMAP_HOST", "imap.gmail.com"))
-    try:
-        imap.login(user, pw)
-        imap.select("INBOX", readonly=True)
-        since = (datetime.now() - timedelta(days=days)).strftime("%d-%b-%Y")
-        typ, data = imap.uid("search", None, "SINCE", since)
-        uids = data[0].split() if typ == "OK" and data and data[0] else []
-        for uid in uids[-300:]:
-            typ, msg_data = imap.uid("fetch", uid, "(BODY.PEEK[])")
-            if typ != "OK" or not msg_data or not isinstance(msg_data[0], tuple):
-                continue
-            add(process_message(conn, msg_data[0][1], user))
-            conn.commit()
-    finally:
+    boxes = conn.execute("select id, address, imap_host, uidvalidity, last_uid from mailboxes where active order by id").fetchall()
+    if not boxes and os.environ.get("GMAIL_USER") and os.environ.get("GMAIL_APP_PASSWORD"):
+        # older single-mailbox setup in web/.env.local → becomes this company's first mailbox
+        conn.execute("insert into mailboxes (address, app_password) values (%s, %s) on conflict do nothing",
+                     (os.environ["GMAIL_USER"], os.environ["GMAIL_APP_PASSWORD"]))
+        conn.commit()
+        boxes = conn.execute("select id, address, imap_host, uidvalidity, last_uid from mailboxes where active order by id").fetchall()
+    if not boxes:
+        return {"mailboxes": 0}
+    for box in boxes:
+        pw = conn.execute("select app.mailbox_secret(%s) p", (box["id"],)).fetchone()["p"]
+        if not pw:
+            continue
         try:
-            imap.logout()
-        except Exception:
-            pass
+            imap = imaplib.IMAP4_SSL(box["imap_host"])
+            try:
+                imap.login(box["address"], pw)
+                got, state = _fetch_new(conn, imap, box["address"], dict(box), days)
+                add(got)
+                conn.execute("update mailboxes set uidvalidity = %s, last_uid = %s, last_checked_at = now(), last_error = null where id = %s",
+                             (state["uidvalidity"], state["last_uid"], box["id"]))
+            finally:
+                try:
+                    imap.logout()
+                except Exception:
+                    pass
+        except Exception as ex:  # noqa: BLE001 — one bad mailbox doesn't stop the others
+            conn.rollback()
+            conn.execute("update mailboxes set last_checked_at = now(), last_error = %s where id = %s", (f"{type(ex).__name__}: {ex}"[:300], box["id"]))
+        conn.commit()
     return totals
 
 

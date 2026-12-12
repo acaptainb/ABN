@@ -7,6 +7,8 @@ import { PageHeader } from "@/components/PageHeader";
 import { Waterfall, BarList, type Step } from "@/components/charts";
 import { LoadCard, OPEN_LOADS_SQL, type Card } from "@/components/LoadCard";
 import { MapView } from "./map/MapView";
+import { liveTrucksQ } from "@/lib/fleet-live";
+import { LiveRefresh } from "@/components/Live";
 import { IconTruck, IconUsers, IconRoute, IconAlertTriangle, IconFileAlert, IconCircleCheck } from "@tabler/icons-react";
 import { ACTIVE } from "@/lib/dispatch";
 import { dateTime, date } from "@/lib/format";
@@ -105,9 +107,7 @@ export default async function Overview(props: PageProps<"/">) {
               (select count(*)::int from people where active and status <> 'active') drivers_out,
               (select count(*)::int from loads where dispatch_status = 'completed' and pu_date between $1 and $2) done_month`, [f.month, f.monthEnd]);
     const open = canOps ? await q<Card>(OPEN_LOADS_SQL) : [];
-    const mapTrucks = canOps ? await q<{ id: number; unit_no: string; short_name: string; net_cents: number | null; gps_device_id: string | null; lat: number | null; lon: number | null; ts: Date | null; speed_mph: number | null }>(
-      `select t.id, t.unit_no, e.short_name, null::bigint net_cents, t.gps_device_id, lp.lat, lp.lon, lp.ts, lp.speed_mph
-         from trucks t join entities e on e.id = t.entity_id left join truck_last_position lp on lp.truck_id = t.id where t.active order by t.unit_no`) : [];
+    const mapTrucks = canOps ? await liveTrucksQ(q) : [];
     const expiring = await q<{ kind: string; ref_id: number; label: string; item: string; expires_on: string; expired: boolean }>(
       "select kind, ref_id, label, item, expires_on, expires_on < current_date expired from expirations where expires_on <= current_date + 30 order by expires_on limit 8");
     const activity = canOps ? await q<{ ts: Date; load_id: number; load_number: string | null; kind: string; to_status: string | null; body: string | null; name: string | null }>(
@@ -150,6 +150,7 @@ export default async function Overview(props: PageProps<"/">) {
 
   return (
     <>
+      <LiveRefresh topics={["gps", "loads", "alerts", "fleet"]} wait={5000} />
       <PageHeader title={`Overview · ${monthLabel(f.month)}`} entities={d.entities} />
 
       {sp.denied && <div className="error" style={{ marginBottom: 14 }}>Your role can&apos;t open that page.</div>}
@@ -171,7 +172,7 @@ export default async function Overview(props: PageProps<"/">) {
                 <div className="stack" style={{ gap: 10 }}>{d.open.slice(0, 12).map((c) => <LoadCard key={c.id} c={c} compact={!ACTIVE.includes(c.dispatch_status)} />)}</div>
               )}
             </div>
-            <MapView height={460} trucks={d.mapTrucks.map((t) => ({ ...t, ts: t.ts ? t.ts.toISOString() : null }))} fills={[]}
+            <MapView height={460} trucks={d.mapTrucks} fills={[]} demo={process.env.ABN_DEMO === "1"}
               gpsConnected={d.mapTrucks.some((t) => t.lat != null)} gpsConfigured={Boolean(process.env.GPS_INGEST_TOKEN)} />
             <div className="stack">
               <div className="panel">

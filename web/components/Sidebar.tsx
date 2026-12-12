@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
-  IconLayoutDashboard, IconTruck, IconUsers, IconGasStation, IconReceipt, IconAlertTriangle, IconMap2,
+  IconLayoutDashboard, IconTool, IconTruck, IconUsers, IconGasStation, IconReceipt, IconAlertTriangle, IconMap2,
   IconFileImport, IconCash, IconChartBar, IconFileInvoice, IconSparkles, IconInbox, IconSettings, IconClipboardList, IconRoute, IconFiles, IconLogout,
 } from "@tabler/icons-react";
 
@@ -17,6 +17,7 @@ const SECTIONS: { label: string; items: Item[] }[] = [
     { href: "/trucks", label: "Fleet", icon: IconTruck, perms: ["fleet.view", "dispatch.view"] },
     { href: "/people", label: "Drivers", icon: IconUsers, perms: ["drivers.view"] },
     { href: "/map", label: "Live map", icon: IconMap2, perms: ["fleet.view", "dispatch.view"] },
+    { href: "/maintenance", label: "Maintenance", icon: IconTool, perms: ["maintenance.view"] },
     { href: "/documents", label: "Documents", icon: IconFiles, perms: ["documents.view"] },
     { href: "/alerts", label: "Alerts", icon: IconAlertTriangle, perms: ["alerts.view"] },
     { href: "/ai", label: "ABN AI", icon: IconSparkles, perms: ["ai.view"] },

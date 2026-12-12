@@ -1,0 +1,181 @@
+"""ABN background worker — one always-on process next to the web app.
+
+  python -m ingest worker
+
+Jobs (each isolated: a failure is logged and retried next round, never stops the others):
+  every 30 s   on-time engine (GPS arrivals/departures, ETAs, late risk, detention, silent GPS)
+  every 60 s   notifications from the state of the data (expiring, missing POD, maintenance, AI inbox…)
+  every 60 s   look up locations of new stops (only when ABN_GEOCODER=census)
+  every 2 min  read Gmail (only when GMAIL_USER and GMAIL_APP_PASSWORD are set)
+  every 10 min extract text from new documents
+  daily        clear old notifications
+  DEMO only    simulated truck movement (database must be abn_demo and marked demo)
+"""
+from __future__ import annotations
+
+import os
+import sys
+import threading
+import time
+import traceback
+from datetime import datetime
+
+import psycopg
+from psycopg.rows import dict_row
+
+from .db import connect
+
+
+def log(msg: str) -> None:
+    print(f"{datetime.now():%Y-%m-%d %H:%M:%S} [worker] {msg}", file=sys.stderr, flush=True)
+
+
+def plain():
+    return psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row, autocommit=True)
+
+
+def automation_users() -> list[int]:
+    with plain() as c:
+        return [r["user_id"] for r in c.execute("select user_id from app.automation_users()").fetchall()]
+
+
+def job_ontime() -> dict:
+    with plain() as c:
+        return c.execute("select app.run_ontime() r").fetchone()["r"]
+
+
+def job_notifications() -> dict:
+    with plain() as c:
+        return c.execute("select app.make_notifications() r").fetchone()["r"]
+
+
+def job_prune() -> dict:
+    with plain() as c:
+        return {"pruned": c.execute("select app.prune_notifications() n").fetchone()["n"]}
+
+
+def worker_conn(uid: int):
+    """Connection acting as a user, marked as the worker (only the worker may read mailbox passwords)."""
+    cm = connect(uid)
+    conn = cm.__enter__()
+    conn.execute("select set_config('app.worker', '1', false)")
+    conn.commit()
+    return cm, conn
+
+
+def per_org(fn):
+    def run() -> dict:
+        out = {}
+        for uid in automation_users():
+            cm, conn = worker_conn(uid)
+            try:
+                r = fn(conn)
+                if r:
+                    out[uid] = r
+            finally:
+                cm.__exit__(None, None, None)
+        return out
+    return run
+
+
+def ai_job_once() -> dict | None:
+    """Run the next queued AI job (one at a time — one GPU, one model). None when there's nothing to do."""
+    with plain() as c:
+        j = c.execute("select * from app.next_ai_job()").fetchone()
+        if not j or j["id"] is None:
+            return None
+        uid = j["created_by"] or c.execute("select user_id from app.automation_users() where org_id = %s", (j["org_id"],)).fetchone()["user_id"]
+    ok, result, error = False, None, None
+    cm, conn = worker_conn(uid)
+    try:
+        if j["kind"] == "read_email":
+            from .mail import read_email
+            result = read_email(conn, int(j["payload"]["email_id"]))
+        elif j["kind"] == "read_doc":
+            from .mail import read_document
+            result = read_document(conn, int(j["payload"]["document_id"]))
+        else:
+            result = {"error": f"unknown job {j['kind']}"}
+        ok = "error" not in (result or {})
+        error = (result or {}).get("error")
+    except Exception as e:  # noqa: BLE001
+        conn.rollback()
+        error = f"{type(e).__name__}: {e}"
+    finally:
+        cm.__exit__(None, None, None)
+    import json
+    with plain() as c:
+        c.execute("select app.finish_ai_job(%s, %s, %s::jsonb, %s)", (j["id"], ok, json.dumps(result, default=str) if result else None, error))
+    log(f"ai job {j['id']} {j['kind']}: {'done' if ok else 'failed: ' + str(error)}")
+    return result or {}
+
+
+def ai_queue_loop() -> None:
+    while True:
+        try:
+            if ai_job_once() is None:
+                time.sleep(3)
+        except Exception as e:  # noqa: BLE001
+            log(f"ai queue failed: {type(e).__name__}: {e}")
+            time.sleep(10)
+
+
+def drain_ai_queue() -> dict:
+    """Run every queued AI job now (command line / tests)."""
+    n = 0
+    while ai_job_once() is not None:
+        n += 1
+    return {"jobs": n}
+
+
+def job_email(conn) -> dict:
+    from .mail import run
+    return run(conn, None, 3)
+
+
+def job_doctext(conn) -> dict:
+    from .doctext import run
+    return run(conn, None)
+
+
+def job_geocode(conn) -> dict:
+    from .geocode import run
+    return run(conn)
+
+
+def is_demo() -> bool:
+    with plain() as c:
+        return bool(c.execute("select app.is_demo() d").fetchone()["d"])
+
+
+def main() -> int:
+    jobs: list[tuple[str, float, object]] = [("ontime", 30, job_ontime), ("notifications", 60, job_notifications), ("prune", 86400, job_prune),
+                                             ("doctext", 600, per_org(job_doctext))]
+    jobs.append(("email", 120, per_org(job_email)))      # every company's mailboxes (Admin → Email); nothing to do until one is added
+    if os.environ.get("ABN_GEOCODER") == "census":
+        jobs.append(("geocode", 60, per_org(job_geocode)))
+    if is_demo():
+        from .demo_gps import step
+        jobs.insert(0, ("demo-gps", 30, step))
+        log("DEMO database: simulated GPS is on (positions are fake and labeled DEMO in the app)")
+    threading.Thread(target=ai_queue_loop, name="ai-queue", daemon=True).start()
+    log("started: ai queue (one job at a time, chat first), " + ", ".join(f"{n} every {int(s)}s" for n, s, _ in jobs))
+    next_run = {n: time.monotonic() + (5 if n in ("ontime", "demo-gps", "notifications") else 20) for n, _, _ in jobs}
+    while True:
+        now = time.monotonic()
+        for name, every, fn in jobs:
+            if now < next_run[name]:
+                continue
+            next_run[name] = now + every
+            t0 = time.monotonic()
+            try:
+                out = fn()
+                quiet = {"etas", "positions", "odometers"}          # happen every round: not worth a log line
+                busy = any(v for k, v in out.items() if k not in quiet and isinstance(v, (int, float)) and v) if isinstance(out, dict) else bool(out)
+                if busy or os.environ.get("ABN_WORKER_VERBOSE"):
+                    log(f"{name}: {out} ({time.monotonic() - t0:.2f}s)")
+            except Exception as e:  # noqa: BLE001 — keep the worker alive
+                log(f"{name} failed: {type(e).__name__}: {e}")
+                if os.environ.get("ABN_WORKER_VERBOSE"):
+                    traceback.print_exc()
+        time.sleep(1)

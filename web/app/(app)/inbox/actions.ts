@@ -96,11 +96,24 @@ export async function dismissItem(id: number) {
   redirect("/inbox?saved=Marked+handled");
 }
 
-/** “Read with AI” on an uploaded document → new AI inbox item. */
+/** “Read with AI” on an uploaded document → queued for the local AI; the result appears in the AI inbox by itself. */
 export async function readWithAI(documentId: number) {
-  const r = await db(async (_q, u) => runPython(["read-doc", "--id", String(documentId)], u.id, 300_000), "dispatch.edit", "finance.edit", "documents.edit");
-  if (!r.ok) redirect(`/documents?docerror=${encodeURIComponent(r.error ?? "The AI couldn't read it")}`);
-  redirect(`/inbox/${(r.json as { inbox_item: number }).inbox_item}`);
+  await db(async (q) => {
+    const [busy] = await q<{ id: number }>("select id from ai_jobs where kind = 'read_doc' and status in ('queued','running') and payload->>'document_id' = $1", [String(documentId)]);
+    if (!busy) await q("insert into ai_jobs (kind, priority, payload) values ('read_doc', 1, jsonb_build_object('document_id', $1::bigint))", [documentId]);
+  }, "dispatch.edit", "finance.edit", "documents.edit");
+  redirect(`/inbox?saved=${encodeURIComponent("Reading it now — it will show up here in a minute (local AI, one document at a time).")}`);
+}
+
+/** Try an email or document again after the AI failed on it. */
+export async function retryJob(kind: "read_email" | "read_doc", id: number) {
+  await db(async (q) => {
+    if (kind === "read_email") await q("update email_messages set status = 'queued', error = null where id = $1", [id]);
+    await q(`insert into ai_jobs (kind, priority, payload) values ($1, 1, jsonb_build_object($2::text, $3::bigint))`,
+      [kind, kind === "read_email" ? "email_id" : "document_id", id]);
+  }, "dispatch.edit", "finance.edit");
+  revalidatePath("/inbox");
+  redirect("/inbox?status=error&saved=Trying+again");
 }
 
 /** Check email now (instead of waiting for the next automatic check). */
@@ -108,5 +121,5 @@ export async function checkEmailNow() {
   const r = await db(async (_q, u) => runPython(["email"], u.id, 600_000), "dispatch.edit", "finance.edit");
   revalidatePath("/inbox");
   const j = (r.json ?? {}) as Record<string, number | string>;
-  redirect(`/inbox?${r.ok ? "saved" : "error"}=${encodeURIComponent(r.ok ? `Email checked: ${j.read ?? 0} read, ${j.ignored ?? 0} ignored, ${j.inbox_items ?? 0} new items` : (r.error ?? "failed"))}`);
+  redirect(`/inbox?${r.ok ? "saved" : "error"}=${encodeURIComponent(r.ok ? `Email checked: ${j.queued ?? 0} new to read, ${j.ignored ?? 0} ignored` : (r.error ?? "failed"))}`);
 }

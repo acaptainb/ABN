@@ -35,14 +35,27 @@ function readStops(fd: FormData): Stop[] {
 }
 
 async function saveStops(q: Q, loadId: number, stops: Stop[]) {
-  await q("delete from load_stops where load_id = $1", [loadId]);
+  // Update stops in place (by position) so arrival/departure times and GPS locations survive an edit;
+  // a stop whose place changed loses its old coordinates and gets located again.
   for (const [i, x] of stops.entries()) {
     await q(
       `insert into load_stops (load_id, seq, kind, facility, address, city, state, zip, appt_start, appt_end, notes)
-       values ($1,$2,$3,$4,$5,$6,$7,$8, ($9::timestamp at time zone $12), ($10::timestamp at time zone $12), $11)`,
+       values ($1,$2,$3,$4,$5,$6,$7,$8, ($9::timestamp at time zone $12), ($10::timestamp at time zone $12), $11)
+       on conflict (load_id, seq) do update set
+         kind = excluded.kind, facility = excluded.facility, address = excluded.address, city = excluded.city, state = excluded.state,
+         zip = excluded.zip, appt_start = excluded.appt_start, appt_end = excluded.appt_end, notes = excluded.notes,
+         lat = case when (load_stops.facility, load_stops.address, load_stops.city, load_stops.state) is distinct from
+                         (excluded.facility, excluded.address, excluded.city, excluded.state) then null else load_stops.lat end,
+         lon = case when (load_stops.facility, load_stops.address, load_stops.city, load_stops.state) is distinct from
+                         (excluded.facility, excluded.address, excluded.city, excluded.state) then null else load_stops.lon end,
+         facility_id = case when (load_stops.facility, load_stops.city, load_stops.state) is distinct from
+                                 (excluded.facility, excluded.city, excluded.state) then null else load_stops.facility_id end,
+         geocode = case when (load_stops.facility, load_stops.address, load_stops.city, load_stops.state) is distinct from
+                             (excluded.facility, excluded.address, excluded.city, excluded.state) then null else load_stops.geocode end`,
       [loadId, i + 1, x.kind, x.facility || null, x.address || null, x.city, x.state, x.zip || null, x.appt_start, x.appt_end, x.notes || null, TZ],
     );
   }
+  await q("delete from load_stops where load_id = $1 and seq > $2", [loadId, stops.length]);
   // pickup / delivery dates on the load follow the first pickup and last delivery appointments
   await q(
     `update loads l set

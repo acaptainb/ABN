@@ -40,7 +40,16 @@ def main(argv=None) -> int:
     rd.add_argument("--id", type=int, required=True)
     dt = sub.add_parser("doctext")
     dt.add_argument("--id", type=int)
+    sub.add_parser("worker")
+    sub.add_parser("ai-queue")      # run queued AI jobs now
     a = p.parse_args(argv)
+    if a.cmd == "worker":           # long-running; no single user, logs to stderr
+        from .worker import main as worker_main
+        return worker_main()
+    if a.cmd == "ai-queue":
+        from .worker import drain_ai_queue
+        print(json.dumps(drain_ai_queue()))
+        return 0
 
     try:
         with connect() as conn:
@@ -61,9 +70,11 @@ def main(argv=None) -> int:
             elif a.cmd == "email":
                 from .mail import run as mail_run
                 out = mail_run(conn, a.from_dir, a.days)
-            elif a.cmd == "read-doc":
-                from .mail import read_document
-                out = read_document(conn, a.id)
+            elif a.cmd == "read-doc":       # queue it for the local AI (one job at a time)
+                row = conn.execute("insert into ai_jobs (kind, priority, payload) values ('read_doc', 1, jsonb_build_object('document_id', %s::bigint)) returning id",
+                                   (a.id,)).fetchone()
+                conn.commit()
+                out = {"queued": row["id"]}
             elif a.cmd == "doctext":
                 from .doctext import run as doctext
                 out = doctext(conn, a.id)
