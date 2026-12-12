@@ -1,27 +1,33 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
+import {
+  IconLayoutDashboard, IconTruck, IconUsers, IconGasStation, IconReceipt, IconAlertTriangle, IconMap2,
+  IconFileImport, IconCash, IconChartBar, IconSettings, IconClipboardList, IconRoute, IconFiles, IconLogout,
+} from "@tabler/icons-react";
 
-type Item = { href: string; label: string; count?: number; perms?: string[] };
+type Item = { href: string; label: string; icon: React.ComponentType<{ size?: number; stroke?: number }>; perms?: string[] };
 const SECTIONS: { label: string; items: Item[] }[] = [
-  { label: "Money", items: [
-    { href: "/", label: "Overview", perms: ["dashboard.view"] },
-    { href: "/portal", label: "My work", perms: ["portal.view"] },
-    { href: "/trucks", label: "Trucks", perms: ["fleet.view", "dispatch.view"] },
-    { href: "/people", label: "People", perms: ["drivers.view"] },
-    { href: "/fuel", label: "Fuel", perms: ["fleet.view", "finance.view"] },
-    { href: "/expenses", label: "Expenses", perms: ["finance.view"] },
-    { href: "/alerts", label: "Alerts", perms: ["alerts.view"] },
-    { href: "/map", label: "Map", perms: ["fleet.view", "dispatch.view"] },
-  ]},
   { label: "Operations", items: [
-    { href: "/imports", label: "Imports", perms: ["imports.view", "imports.create"] },
-    { href: "/settlements", label: "Settlements", perms: ["settlements.view"] },
-    { href: "/reports", label: "Reports", perms: ["reports.view"] },
+    { href: "/", label: "Dashboard", icon: IconLayoutDashboard, perms: ["dashboard.view"] },
+    { href: "/portal", label: "My work", icon: IconClipboardList, perms: ["portal.view"] },
+    { href: "/dispatch", label: "Dispatch", icon: IconRoute, perms: ["dispatch.view"] },
+    { href: "/trucks", label: "Fleet", icon: IconTruck, perms: ["fleet.view", "dispatch.view"] },
+    { href: "/people", label: "Drivers", icon: IconUsers, perms: ["drivers.view"] },
+    { href: "/map", label: "Live map", icon: IconMap2, perms: ["fleet.view", "dispatch.view"] },
+    { href: "/documents", label: "Documents", icon: IconFiles, perms: ["documents.view"] },
+    { href: "/alerts", label: "Alerts", icon: IconAlertTriangle, perms: ["alerts.view"] },
   ]},
-  { label: "Admin", items: [
-    { href: "/admin", label: "Admin panel", perms: ["settings.view", "settings.edit", "fleet.edit", "drivers.edit", "finance.edit", "settlements.manage", "employees.view", "employees.manage"] },
+  { label: "Money", items: [
+    { href: "/fuel", label: "Fuel", icon: IconGasStation, perms: ["fleet.view", "finance.view"] },
+    { href: "/expenses", label: "Expenses", icon: IconReceipt, perms: ["finance.view"] },
+    { href: "/settlements", label: "Settlements", icon: IconCash, perms: ["settlements.view"] },
+    { href: "/reports", label: "Reports", icon: IconChartBar, perms: ["reports.view"] },
+    { href: "/imports", label: "Imports", icon: IconFileImport, perms: ["imports.view", "imports.create"] },
+  ]},
+  { label: "Company", items: [
+    { href: "/admin", label: "Admin", icon: IconSettings, perms: ["settings.view", "settings.edit", "fleet.edit", "drivers.edit", "finance.edit", "settlements.manage", "employees.view", "employees.manage"] },
   ]},
 ];
 
@@ -46,14 +52,14 @@ export function Sidebar({
   const keep = new URLSearchParams();
   for (const k of ["co", "m"]) { const v = sp.get(k); if (v) keep.set(k, v); }
   const qs = keep.toString() ? `?${keep}` : "";
+  const all = perms.includes("*");
 
   return (
     <aside className={`sidebar${open ? " open" : ""}`}>
       <div className="brand"><div className="brand-mark">A</div><div><b>ABN</b><span>{orgName}</span></div></div>
       <nav className="nav">
         {SECTIONS.map((s) => {
-          const items = s.items.filter((i) =>
-            perms.includes("*") ? i.href !== "/portal" : !i.perms || i.perms.some((p) => perms.includes(p)));
+          const items = s.items.filter((i) => (all ? i.href !== "/portal" : !i.perms || i.perms.some((p) => perms.includes(p))));
           if (!items.length) return null;
           return (
             <div key={s.label} className="nav">
@@ -61,9 +67,11 @@ export function Sidebar({
               {items.map((i) => {
                 const active = i.href === "/" ? path === "/" : path.startsWith(i.href);
                 const c = counts[i.href];
+                const Icon = i.icon;
                 return (
-                  <Link key={i.href} href={i.href + (i.href.startsWith("/admin") ? "" : qs)} className={active ? "active" : ""}>
-                    <span>{i.label}</span>
+                  <Link key={i.href} href={i.href + (["/admin", "/documents", "/dispatch"].includes(i.href) ? "" : qs)} className={active ? "active" : ""} title={i.label}>
+                    <Icon size={19} stroke={1.6} />
+                    <span className="label">{i.label}</span>
                     {c ? <span className="count">{c}</span> : null}
                   </Link>
                 );
@@ -75,20 +83,17 @@ export function Sidebar({
       <div className="freshness">
         <div className="nav-label" style={{ padding: "0 0 6px" }}>Data freshness</div>
         {freshness.map((f) => (
-          <div key={f.source}>
-            <span>{f.source}</span>
-            <span className={f.stale ? "stale" : ""}>{f.latest ?? "none yet"}</span>
-          </div>
+          <div key={f.source}><span>{f.source}</span><span className={f.stale ? "stale" : ""}>{f.latest ?? "none yet"}</span></div>
         ))}
       </div>
       <div className="user-box">
-        <a href="/account" style={{ color: "inherit" }}>{name} · {roleName}</a>
-        <form action={logout}><button className="small">Sign out</button></form>
+        <span title={roleName}>{name}</span>
+        <form action={logout}><button className="small" title="Sign out" aria-label="Sign out"><IconLogout size={15} /></button></form>
       </div>
     </aside>
   );
 }
 
 export function MenuButton() {
-  return <button className="menu-btn small" onClick={() => window.dispatchEvent(new Event("abn:menu"))} aria-label="Menu">☰</button>;
+  return <button className="menu-btn icon-btn" onClick={() => window.dispatchEvent(new Event("abn:menu"))} aria-label="Menu">☰</button>;
 }

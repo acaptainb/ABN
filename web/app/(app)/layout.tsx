@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { db, has } from "@/lib/auth";
 import { Sidebar } from "@/components/Sidebar";
+import { AppBar } from "@/components/AppBar";
 import { logout } from "../(auth)/actions";
 
 export default async function AppLayout({ children }: LayoutProps<"/">) {
@@ -19,7 +20,10 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
       <Suspense>
         <Sidebar perms={data.u.isOwner ? ["*"] : data.u.perms} roleName={data.u.roleName} orgName={data.u.orgName} name={data.u.name} counts={data.counts} freshness={freshness} logout={logout} />
       </Suspense>
-      <main className="main">{children}</main>
+      <main className="main">
+        <Suspense><AppBar name={data.u.name} roleName={data.u.roleName} alerts={data.counts["/alerts"] ?? 0} canAlerts={has(data.u, "alerts.view")} /></Suspense>
+        {children}
+      </main>
     </div>
   );
 }

@@ -1,6 +1,5 @@
 import { Suspense } from "react";
 import { Filters } from "./Filters";
-import { MenuButton } from "./Sidebar";
 
 export function PageHeader({
   title, entities, showFilters = true, showMonth = true, children,
@@ -13,7 +12,6 @@ export function PageHeader({
 }) {
   return (
     <div className="topbar">
-      <MenuButton />
       <h1>{title}</h1>
       {children}
       {showFilters && entities && (
