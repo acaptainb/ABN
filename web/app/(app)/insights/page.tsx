@@ -20,7 +20,7 @@ export default async function Insights(props: PageProps<"/insights">) {
   const d = await db(async (q, u) => ({
     u,
     findings: tab === "findings" ? await q<Omit<InsightFinding, "first_seen"> & { first_seen: Date }>(
-      `select id, category, severity, title, body, amount_cents, is_estimate, link, status, note, first_seen, evidence from insights
+      `select id, kind, category, severity, title, body, amount_cents, is_estimate, link, status, note, first_seen, evidence from insights
         where ($1 and status <> 'open') or (not $1 and status = 'open')
         order by case severity when 'high' then 0 when 'warn' then 1 else 2 end, coalesce(amount_cents, 0) desc, first_seen desc limit 200`, [closed]) : [],
     perf: tab === "trucks" ? await q<TruckPerfRow>(

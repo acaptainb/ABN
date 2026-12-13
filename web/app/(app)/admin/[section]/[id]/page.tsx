@@ -22,7 +22,7 @@ export default async function SectionRecord(props: PageProps<"/admin/[section]/[
   if (isNew) for (const f of sec.fields) if (typeof sp[f.name] === "string") prefill[f.name] = sp[f.name] as string;
 
   const d = await db(async (q, u) => {
-    const options = await loadRefOptions(q, sec);
+    const options = await loadRefOptions(q, sec, isNew);
     const [row] = isNew ? [null] : await q<Record<string, unknown>>(`select * from "${sec.table}" where "${pk}" = $1`, [id]);
     if (row && sec.table === "users") {
       // never hand secrets to the page: keep only whether a password exists

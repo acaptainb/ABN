@@ -37,11 +37,12 @@ const SECTIONS: { label: string; items: Item[] }[] = [
 ];
 
 export function Sidebar({
-  perms, roleName, orgName, name, counts, freshness, logout,
+  perms, roleName, orgName, name, counts, freshness, showOffice = true, logout,
 }: {
   perms: string[]; roleName: string; orgName: string; name: string;
   counts: Record<string, number>;
   freshness: { source: string; latest: string | null; stale: boolean }[];
+  showOffice?: boolean;
   logout: () => Promise<void>;
 }) {
   const path = usePathname();
@@ -95,15 +96,17 @@ export function Sidebar({
           );
         })}
       </nav>
-      <div className="freshness">
-        <div className="nav-label" style={{ padding: "0 0 4px" }}>Data freshness</div>
-        {freshness.map((f) => (
-          <div key={f.source}>
-            <span>{f.source}</span>
-            <span className={f.stale ? "stale" : ""}>{f.latest ?? "none"}</span>
-          </div>
-        ))}
-      </div>
+      {showOffice && freshness.length > 0 && (
+        <div className="freshness">
+          <div className="nav-label" style={{ padding: "0 0 4px" }}>Data freshness</div>
+          {freshness.map((f) => (
+            <div key={f.source}>
+              <span>{f.source}</span>
+              <span className={f.stale ? "stale" : ""}>{f.latest ?? "none"}</span>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="user-box">
         <span title={roleName} className="truncate">{name}</span>
         <form action={logout}>

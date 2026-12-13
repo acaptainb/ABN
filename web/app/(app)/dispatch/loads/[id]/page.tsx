@@ -90,6 +90,9 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
         {d.stops.some((st) => st.arrived_at != null) && (
           <Link className="btn" href={`/dispatch/loads/${id}/dwell`} target="_blank">Dwell proof (PDF)</Link>
         )}
+        {has(d.u, "dispatch.create", "dispatch.edit") && (
+          <Link className="btn" href={`/dispatch/loads/new?from=${id}`}>Clone as new</Link>
+        )}
         {canEdit && <Link className="btn" href={`/dispatch/loads/${id}?edit=1`}>Edit</Link>}
       </PageHeader>
       <p className="muted small" style={{ marginTop: -8, marginBottom: 12 }}>

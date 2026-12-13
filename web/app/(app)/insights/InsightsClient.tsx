@@ -10,6 +10,7 @@ import { ArrowUpRight } from "lucide-react";
 
 export type InsightFinding = {
   id: number;
+  kind?: string;
   category: string;
   severity: string;
   title: string;
@@ -69,6 +70,21 @@ export type TruckRoiRow = {
 };
 
 const CAT: Record<string, string> = { fuel: "Fuel", cost: "Costs", profit: "Profit", fleet: "Fleet", maintenance: "Maintenance" };
+const KIND_LABEL: Record<string, string> = {
+  mpg_drift: "MPG drift",
+  card_cluster: "Card cluster",
+  off_hours_fuel: "Off-hours fuel",
+  expense_spike: "Expense spike",
+  high_cpm: "High cost/mi",
+  losing_load: "Losing load",
+  losing_lane: "Losing lane",
+  profit_change: "Profit swing",
+  idle_truck: "Idle truck",
+  repeat_repair: "Repeat repair",
+  repair_cost_rising: "Rising repairs",
+  broker_slow_pay: "Broker slow / short pay",
+  lane_rate_floor: "Lane rate floor",
+};
 const SEV: Record<string, { variant: "rose" | "amber" | "neutral"; label: string }> = {
   high: { variant: "rose", label: "Urgent" },
   warn: { variant: "amber", label: "Check" },
@@ -128,8 +144,9 @@ export function FindingsList({
                 onClick={() => setSelected(x)}
                 className="flex-1 min-w-[240px] text-left border-0 bg-transparent p-0 hover:bg-transparent"
               >
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Badge variant={s.variant}>{s.label}</Badge>
+                  {x.kind && <Badge variant="neutral">{KIND_LABEL[x.kind] ?? x.kind.replace(/_/g, " ")}</Badge>}
                   <span className="font-medium text-zinc-100">{x.title}</span>
                   <span className="font-mono text-[11px] text-zinc-500">
                     · {CAT[x.category] ?? x.category} · since {x.first_seen.slice(0, 10)}

@@ -181,7 +181,9 @@ export default async function InboxItem(props: PageProps<"/inbox/[id]">) {
                     hidden={{ inbox_id: String(id), document_id: it.document_id ? String(it.document_id) : "" }}
                     initial={{
                       load_number: x.load_number ?? "", customer_id: it.suggestions.customer_id ?? null, entity_id: d.opts.entities.length === 1 ? d.opts.entities[0].id : null,
-                      truck_id: null, person_id: null, rate: x.rate_total != null ? x.rate_total.toFixed(2) : "", equipment: x.equipment ?? "",
+                      truck_id: null, person_id: null, rate: x.rate_total != null ? x.rate_total.toFixed(2) : "",
+                      rate_con: x.rate_total != null ? x.rate_total.toFixed(2) : "",
+                      equipment: x.equipment ?? "",
                       weight_lbs: x.weight_lbs?.toString() ?? "", commodity: x.commodity ?? "", instructions: "",
                       reference_numbers: x.reference_numbers ?? "", loaded_miles: x.loaded_miles?.toString() ?? "",
                       reefer_temp_f: x.reefer?.temp_f != null ? String(x.reefer.temp_f) : "",
