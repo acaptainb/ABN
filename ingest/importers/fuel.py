@@ -6,7 +6,7 @@ from decimal import Decimal
 from ..common import RowError, cents, last4, number, parse_dt
 from ..timezones import tz_for
 from .base import Importer
-from .util import raw
+from .util import raw, truck_by_unit
 
 FUEL_COLS = {
     "card": ["Card Number", "Card #", "Card", "Card No", "Card Last 4", "Last 4", "Card ID"],
@@ -47,6 +47,13 @@ class TcsImporter(Importer):
     aliases = FUEL_COLS
     required = ["card", "date", "amount"]
 
+    @staticmethod
+    def card(m, row) -> str:
+        """Last four of the card. "#unit" or "#driver" when the file has no card: never looks like a real card number."""
+        v = m.get(row, "card")
+        other = next((str(x).strip() for x in (m.get(row, "truck"), m.get(row, "driver")) if x not in (None, "")), None)
+        return f"#{other}"[:24] if v in (None, "") and other else last4(v)
+
     def parse(self, m, row, ctx):
         state = str(m.get(row, "state") or "").strip().upper() or None
         ts = parse_dt(m.get(row, "date"), m.get(row, "time"))
@@ -69,7 +76,7 @@ class TcsImporter(Importer):
             raise RowError(f"tractor and reefer gallons ({tractor} + {reefer}) don't add up to {gallons}")
         lat, lon = number(m.get(row, "lat")), number(m.get(row, "lon"))
         return [dict(
-            provider=self.provider, card_last4=last4(m.get(row, "card")), ts=ts, merchant=m.get(row, "merchant"),
+            provider=self.provider, card_last4=self.card(m, row), ts=ts, merchant=m.get(row, "merchant"),
             city=(m.get(row, "city") or None), state=state, lat=lat, lon=lon, product=product,
             gallons=gallons, tractor_gal=tractor, reefer_gal=reefer, unit_price_cents=cents(m.get(row, "ppu")), amount_cents=amt, odometer=number(m.get(row, "odometer")),
             raw=raw(m, row),
@@ -84,4 +91,24 @@ class MudflapImporter(TcsImporter):
     source = "mudflap"
     provider = "Mudflap"
     aliases = {**FUEL_COLS, "amount": ["Total Paid", "Amount Paid", "Your Price Total", *FUEL_COLS["amount"]],
-               "ppu": ["Your Price", "Discounted Price", *FUEL_COLS["ppu"]]}
+               "ppu": ["Your Price", "Discounted Price", *FUEL_COLS["ppu"]],
+               "truck": ["Truck", "Truck Number", "Truck #", "Unit", "Unit Number", "Vehicle", "Tractor"], "driver": ["Driver", "Driver Name"]}
+    required = ["date", "amount"]
+
+    def mapping(self, rows, ctx):
+        m = super().mapping(rows, ctx)
+        if not m.missing and all(m.columns.get(k) is None for k in ("card", "truck", "driver")):
+            m.missing.append("card (or truck or driver)")
+        return m
+
+    def parse(self, m, row, ctx):
+        """Mudflap is paid in an app, so a row may name the truck or the driver instead of a card."""
+        unit, driver = (str(m.get(row, k) or "").strip() for k in ("truck", "driver"))
+        rec = super().parse(m, row, ctx)[0]
+        truck = truck_by_unit(ctx, unit)
+        person = ctx.conn.execute("select app.match_person(%s, null) id", (driver,)).fetchone()["id"] if driver else None
+        if truck is None and person:
+            r = ctx.conn.execute("""select truck_id from truck_assignments where person_id = %s and %s between start_date and coalesce(end_date, 'infinity') limit 1""",
+                                 (person, rec["ts"].date())).fetchone()
+            truck = r["truck_id"] if r else None
+        return [{**rec, "truck_id": truck, "person_id": person}]

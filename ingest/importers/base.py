@@ -7,12 +7,12 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from psycopg import Connection
 
-from ..common import Mapping, RowError, data_rows, jsonable, map_columns, read_table
+from ..common import CENTRAL, Mapping, RowError, data_rows, jsonable, map_columns, read_table
 
 
 @dataclass
@@ -53,6 +53,30 @@ class Importer:
 
     def period(self, records: list[dict]) -> tuple[date, date] | None:
         return None
+
+
+HIDDEN = {"raw", "account_id", "entity_id", "seq", "source", "is_personal", "rate_verified", "has_time", "load_count_in_trip"}
+
+
+def readable(records: list[dict], conn: Connection) -> list[dict]:
+    """The first rows as a person would write them: dollars, truck units, no internal fields, no empty columns."""
+    units = {r["id"]: r["unit_no"] for r in conn.execute("select id, unit_no from trucks").fetchall()}
+    rows = []
+    for rec in records:
+        out = {}
+        for k, v in rec.items():
+            if k in HIDDEN:
+                continue
+            if k.endswith("_cents"):
+                k, v = k[:-6], None if v is None else f"{'-' if v < 0 else ''}${abs(v) / 100:,.2f}"
+            elif k == "truck_id":
+                k, v = "truck", units.get(v)
+            elif isinstance(v, datetime):
+                v = v.astimezone(CENTRAL).strftime("%Y-%m-%d %H:%M")
+            out["date" if k == "ts" else k.replace("_", " ")] = v
+        rows.append(jsonable(out))
+    used = {k for r in rows for k, v in r.items() if v not in (None, "")}
+    return [{k: v for k, v in r.items() if k in used} for r in rows]
 
 
 def run_import(imp: Importer, conn: Connection, path: Path, filename: str, mode: str,
@@ -120,7 +144,7 @@ def run_import(imp: Importer, conn: Connection, path: Path, filename: str, mode:
     resolved = conn.execute("select app.resolve_all() r").fetchone()["r"]
     result.update(row_count=len(records) + len(errors), inserted=inserted, duplicates=duplicates, errors=len(errors),
                   error_rows=errors[:200], warnings=ctx.warnings[:50], batch_id=batch["id"], resolved=resolved,
-                  preview=[jsonable({k: v for k, v in r.items() if k != "raw"}) for _, r in records[:20]],
+                  preview=readable([r for _, r in records[:20]], conn),
                   period=[per[0].isoformat(), per[1].isoformat()] if per else None)
     if mode == "commit":
         conn.commit()

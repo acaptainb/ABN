@@ -38,6 +38,8 @@ class BankImporter(Importer):
             m.missing.append("amount (or debit/credit)")
         if not m.missing and m.columns.get("amount") is not None and ctx.account["kind"] == "credit_card" and fmt != "amex":
             ctx.cache["charges_positive"] = self.charges_positive(rows, m, ctx)
+        elif not m.missing and ctx.account["kind"] != "credit_card" and any("thank you" in str(m.get(r, "description") or "").lower() for _, r in data_rows(rows, m)):
+            ctx.warnings.append("This looks like a credit card statement, but the chosen account isn't a credit card. Check the account: with the wrong one, purchases can be saved as money in.")
         return m
 
     @staticmethod
