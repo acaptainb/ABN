@@ -1,7 +1,7 @@
 """Phase 5 detectors — pure functions, no database."""
 from datetime import date, datetime, timedelta
 
-from ingest.insights import card_clusters, expense_spikes, idle_trucks, losing, mpg_drift, off_hours_fuel, repairs, truck_cost_high
+from ingest.insights import broker_drift, card_clusters, expense_spikes, idle_trucks, lane_floor, losing, mpg_drift, off_hours_fuel, repairs, truck_cost_high
 
 
 def weeks(mpgs, truck=1):
@@ -72,3 +72,30 @@ def test_losing_loads_links_and_keys():
     out = losing(rows)
     assert [x["link"] for x in out] == ["/reports?r=loads", "/reports?r=lanes"]   # an unknown state is no lane
     assert out[0]["key"] == f"losing:{date.today():%Y-%m}"                         # same finding all month, so a dismissal holds
+
+
+def paid(days, recent, cid=1):
+    return [{"customer_id": cid, "name": "Test Broker", "terms": 30, "days_to_pay": d, "recent": recent} for d in days]
+
+
+def test_broker_paying_later():
+    assert broker_drift(paid([28, 30, 31], False) + paid([29, 31, 33], True), []) == []
+    out = broker_drift(paid([28, 30, 31], False) + paid([44, 45, 47], True), [])
+    assert "now pays in 45 days (was 30" in out[0]["title"] and out[0]["severity"] == "warn"
+    assert broker_drift(paid([28, 30, 31], False) + paid([29, 30, 120], True), []) == []      # one stuck invoice isn't a trend
+    assert broker_drift(paid([10, 10, 10], False) + paid([20, 20, 20], True), []) == []        # slower, but still within terms
+    assert broker_drift(paid([28], False) + paid([60, 60, 60], True), []) == []                # not enough history
+
+
+def test_broker_paying_short():
+    row = {"customer_id": 1, "name": "Test Broker", "short_cents": 15000}
+    assert broker_drift([], [{**row, "loads": 1}]) == []
+    assert broker_drift([], [{**row, "loads": 2}])[0]["amount_cents"] == 15000
+
+
+def test_lane_below_cost():
+    lane = {"lane": "IL→TX", "loads": 4, "revenue_cents": 720_000, "miles": 4000}              # $1.80 a mile
+    out = lane_floor([lane], 2_000_000, 10_000)                                               # $2.00 a mile
+    assert out[0]["amount_cents"] == 80_000 and "$1.80/mile" in out[0]["title"] and "$2.00" in out[0]["title"]
+    assert lane_floor([lane], 1_800_000, 10_000) == [] and lane_floor([{**lane, "loads": 2}], 2_000_000, 10_000) == []
+    assert lane_floor([lane], 900_000, 3_000) == [] and lane_floor([lane], None, None) == []    # too little history to know the cost

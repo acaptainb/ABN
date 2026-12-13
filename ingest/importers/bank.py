@@ -1,12 +1,14 @@
 """Bank and card statements (CSV). Presets per account format; everything categorized by rules after import."""
 from __future__ import annotations
 
+import re
 from collections import Counter
 
-from ..common import Mapping, RowError, cents, map_columns, parse_date
+from ..common import Mapping, RowError, cents, data_rows, map_columns, parse_date
 from .base import Context, Importer
 from .util import raw
 
+PAYMENT = re.compile(r"\b(payment|autopay|thank you)\b", re.I)
 GENERIC = {
     "date": ["Posting Date", "Posted Date", "Post Date", "Transaction Date", "Trans. Date", "Date"],
     "description": ["Description", "Transaction Description", "Details", "Memo", "Name", "Payee"],
@@ -34,7 +36,29 @@ class BankImporter(Importer):
         m = map_columns(rows, self.aliases, self.required)
         if not m.missing and m.columns.get("amount") is None and m.columns.get("debit") is None:
             m.missing.append("amount (or debit/credit)")
+        if not m.missing and m.columns.get("amount") is not None and ctx.account["kind"] == "credit_card" and fmt != "amex":
+            ctx.cache["charges_positive"] = self.charges_positive(rows, m, ctx)
         return m
+
+    @staticmethod
+    def charges_positive(rows, m, ctx) -> bool:
+        """Some cards print purchases as positive numbers, some as negative. Payments to the card always have the other sign,
+        so they decide; without one, purchases are the majority of a statement. The preview says what was assumed."""
+        paid, all_ = [], []
+        for _, row in data_rows(rows, m):
+            try:
+                amt = cents(m.get(row, "amount"))
+            except RowError:
+                continue
+            if amt:
+                all_.append(amt)
+                if PAYMENT.search(str(m.get(row, "description") or "")):
+                    paid.append(amt)
+        votes = [-a for a in paid] or all_
+        plus = sum(a > 0 for a in votes) * 2 > len(votes)
+        if plus:
+            ctx.warnings.append("This card lists purchases as positive amounts. They are saved as money out. Check the preview: purchases should be negative.")
+        return plus
 
     def parse(self, m, row, ctx):
         d = parse_date(m.get(row, "date"))
