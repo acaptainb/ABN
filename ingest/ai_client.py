@@ -100,6 +100,8 @@ def _ollama(model: str, system: str, prompt: str, schema: dict, attachments: lis
     except urllib.error.URLError as e:
         raise RuntimeError(f"Local AI isn't running at {url} (start Ollama)") from e
     if out.get("done_reason") == "length":
+        if not out["message"]["content"].strip() and out["message"].get("thinking"):      # more room wouldn't help
+            raise RuntimeError(f"The local model '{model}' spends its whole answer thinking. Use one that answers directly, e.g. OLLAMA_MODEL=qwen3-vl:8b-instruct")
         if retry:         # a long multi-stop document: once more with room for the whole answer
             return _ollama(model, system, prompt, schema, attachments, retry=False)
         raise RuntimeError("The local AI's answer was cut off (too long) — try again or use a larger OLLAMA_NUM_PREDICT")
