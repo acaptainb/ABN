@@ -6,6 +6,7 @@ import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTit
 import { Badge } from "@/components/ui/badge";
 import { PROGRESS, STATUS_LABEL, type LoadStatus } from "@/lib/dispatch";
 import { ArrowUpRight } from "lucide-react";
+import { quickAssignTruck } from "./actions";
 
 export type SerializedCard = {
   id: number;
@@ -36,6 +37,7 @@ export type DispatchTruckRow = {
   drivers: string | null;
   load_number: string | null;
   active_load_id: number | null;
+  driver_id?: number | null;
 };
 
 const usd = (c: number) =>
@@ -127,6 +129,9 @@ export function DispatchBoard({
   unassigned,
   attention,
   avail,
+  allTrucks = [],
+  drivers = [],
+  canEdit = false,
   shopCount,
   outCount,
 }: {
@@ -134,10 +139,22 @@ export function DispatchBoard({
   unassigned: SerializedCard[];
   attention: SerializedCard[];
   avail: DispatchTruckRow[];
+  allTrucks?: DispatchTruckRow[];
+  drivers?: { id: number; full_name: string }[];
+  canEdit?: boolean;
   shopCount: number;
   outCount: number;
 }) {
   const [selectedLoad, setSelectedLoad] = React.useState<SerializedCard | null>(null);
+  const [assignTruckId, setAssignTruckId] = React.useState<string>("");
+  const [assignDriverId, setAssignDriverId] = React.useState<string>("");
+
+  function openLoad(c: SerializedCard) {
+    setSelectedLoad(c);
+    setAssignTruckId(c.truck_id ? String(c.truck_id) : "");
+    const tMatch = allTrucks.find((t) => t.truck_id === c.truck_id);
+    setAssignDriverId(tMatch?.driver_id ? String(tMatch.driver_id) : "");
+  }
 
   return (
     <>
@@ -185,7 +202,7 @@ export function DispatchBoard({
           ) : (
             <div className="stack" style={{ gap: 8 }}>
               {active.map((c) => (
-                <CardButton key={c.id} c={c} onOpen={() => setSelectedLoad(c)} />
+                <CardButton key={c.id} c={c} onOpen={() => openLoad(c)} />
               ))}
             </div>
           )}
@@ -202,7 +219,7 @@ export function DispatchBoard({
             ) : (
               <div className="stack" style={{ gap: 8 }}>
                 {unassigned.map((c) => (
-                  <CardButton key={c.id} c={c} compact onOpen={() => setSelectedLoad(c)} />
+                  <CardButton key={c.id} c={c} compact onOpen={() => openLoad(c)} />
                 ))}
               </div>
             )}
@@ -220,7 +237,7 @@ export function DispatchBoard({
                   <button
                     key={c.id}
                     type="button"
-                    onClick={() => setSelectedLoad(c)}
+                    onClick={() => openLoad(c)}
                     className="w-full text-left rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-2 text-xs text-zinc-200 hover:border-zinc-700 hover:bg-[#18181B]"
                   >
                     <span className="font-mono font-semibold text-zinc-100">#{c.load_number ?? c.trip_id}</span> ·{" "}
@@ -321,12 +338,54 @@ export function DispatchBoard({
                   )}
                 </div>
 
+                {canEdit && allTrucks.length > 0 && (
+                  <form action={quickAssignTruck} className="rounded-md border border-[#27272A] bg-[#111114] p-3 space-y-2.5 text-xs">
+                    <div className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500">Quick Assign</div>
+                    <input type="hidden" name="load_id" value={selectedLoad.id} />
+                    <div className="space-y-1">
+                      <label className="text-[11px] text-zinc-400">Truck</label>
+                      <select
+                        name="truck_id"
+                        value={assignTruckId}
+                        onChange={(e) => {
+                          setAssignTruckId(e.target.value);
+                          const t = allTrucks.find((x) => String(x.truck_id) === e.target.value);
+                          if (t?.driver_id) setAssignDriverId(String(t.driver_id));
+                        }}
+                        className="w-full"
+                      >
+                        <option value="">Unassigned</option>
+                        {allTrucks.map((t) => (
+                          <option key={t.truck_id} value={t.truck_id}>
+                            {t.unit_no}{t.drivers ? ` · ${t.drivers}` : ""} ({t.status.replace(/_/g, " ")})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] text-zinc-400">Driver</label>
+                      <select
+                        name="person_id"
+                        value={assignDriverId}
+                        onChange={(e) => setAssignDriverId(e.target.value)}
+                        className="w-full"
+                      >
+                        <option value="">Unassigned</option>
+                        {drivers.map((dr) => (
+                          <option key={dr.id} value={dr.id}>{dr.full_name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <button className="primary w-full justify-center">Save assignment</button>
+                  </form>
+                )}
+
                 <div className="flex gap-2">
                   <Link
                     href={`/dispatch/loads/${selectedLoad.id}`}
                     className="flex-1 text-center rounded-md bg-zinc-100 px-3 py-2 text-xs font-semibold text-[#09090B] hover:bg-zinc-200"
                   >
-                    Assign / Edit Stops &amp; Docs
+                    Open Stops, Docs &amp; Tracking
                   </Link>
                 </div>
               </SheetBody>

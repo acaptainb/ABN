@@ -279,6 +279,31 @@ export async function assignTruck(loadId: number, truckId: number, personId: num
   redirect(`/dispatch/loads/${loadId}?saved=${encodeURIComponent("Truck assigned.")}`);
 }
 
+export async function quickAssignTruck(fd: FormData) {
+  const loadId = Number(fd.get("load_id"));
+  const truckId = n(fd.get("truck_id"));
+  const personId = n(fd.get("person_id"));
+  if (!loadId) redirect("/dispatch");
+  try {
+    await db(async (q) => {
+      await q(
+        `update loads
+            set truck_id = $2,
+                person_id = $3,
+                updated_note = 'Quick-assigned from dispatch board',
+                dispatch_status = case when $2::bigint is not null and dispatch_status in ('new','available') then 'assigned' else dispatch_status end
+          where id = $1 and batch_id is null`,
+        [loadId, truckId, personId],
+      );
+    }, "dispatch.edit");
+  } catch (e) {
+    redirect(`/dispatch?error=${encodeURIComponent((e as Error).message)}`);
+  }
+  revalidatePath("/dispatch");
+  revalidatePath(`/dispatch/loads/${loadId}`);
+  redirect(`/dispatch?saved=${encodeURIComponent(truckId ? "Truck assigned." : "Assignment cleared.")}`);
+}
+
 export async function createTrackingLink(loadId: number) {
   try {
     const token = await db(async (q) => {

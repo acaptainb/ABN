@@ -45,3 +45,30 @@ export async function runRules(fd: FormData) {
   const msg = res.ok ? `Rules ran: ${res.json?.created ?? 0} new alerts` : `Rules failed: ${res.error}`;
   redirect(`/alerts?m=${month.slice(0, 7)}&${res.ok ? "ran" : "error"}=${encodeURIComponent(msg)}`);
 }
+
+export async function closeAlertsBulk(fd: FormData) {
+  const ids = String(fd.get("alert_ids") ?? "")
+    .split(",")
+    .map(Number)
+    .filter((x) => Number.isFinite(x) && x > 0);
+  const status = String(fd.get("status") ?? "explained");
+  const note = String(fd.get("note") ?? "").trim();
+  if (!ids.length) redirect("/alerts?error=Select+at+least+one+alert");
+  if (!["explained", "confirmed"].includes(status)) redirect("/alerts?error=Invalid+status");
+  if (!note) redirect("/alerts?error=A+note+is+required+to+close+alerts");
+  try {
+    await db(async (q) => {
+      await q(
+        "update alerts set status = $2, note = coalesce(nullif($3,''), note) where id = any($1) and status = 'open'",
+        [ids, status, note],
+      );
+      for (const id of ids) {
+        await q("insert into alert_notes (alert_id, body) values ($1, $2)", [id, `Bulk ${status}: ${note}`]);
+      }
+    }, "alerts.approve");
+  } catch (e) {
+    redirect(`/alerts?error=${encodeURIComponent((e as Error).message)}`);
+  }
+  revalidatePath("/", "layout");
+  redirect(`/alerts?ran=${encodeURIComponent(`Marked ${ids.length} alert(s) as ${status}.`)}`);
+}

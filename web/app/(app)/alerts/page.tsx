@@ -61,7 +61,7 @@ export default async function Alerts(props: PageProps<"/alerts">) {
         </div>
       </div>
       <div className="panel">
-        <AlertsTable rows={serialized} />
+        <AlertsTable rows={serialized} canApprove={has(d.u, "alerts.approve")} />
       </div>
       <div className="panel mt">
         <div className="panel-head">

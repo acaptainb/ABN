@@ -7,6 +7,7 @@ import { DataTable } from "@/components/ui/data-table";
 import { Badge } from "@/components/ui/badge";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ArrowUpRight } from "lucide-react";
+import { closeAlertsBulk } from "./actions";
 
 export type AlertRow = {
   id: number;
@@ -33,11 +34,54 @@ function sevVariant(s: string): "rose" | "amber" | "sky" | "neutral" {
   return "neutral";
 }
 
-export function AlertsTable({ rows }: { rows: AlertRow[] }) {
+export function AlertsTable({ rows, canApprove = false }: { rows: AlertRow[]; canApprove?: boolean }) {
   const [selected, setSelected] = React.useState<AlertRow | null>(null);
+  const [checkedIds, setCheckedIds] = React.useState<Set<number>>(() => new Set());
+  const [bulkNote, setBulkNote] = React.useState("");
+
+  function toggleRow(id: number) {
+    setCheckedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   const columns = React.useMemo<ColumnDef<AlertRow>[]>(
     () => [
+      ...(canApprove
+        ? [
+            {
+              id: "pick",
+              header: () => {
+                const openIds = rows.filter((r) => r.status === "open").map((r) => r.id);
+                const allPicked = openIds.length > 0 && openIds.every((id) => checkedIds.has(id));
+                return (
+                  <input
+                    type="checkbox"
+                    aria-label="Select all open alerts"
+                    checked={allPicked}
+                    onChange={(e) => {
+                      e.stopPropagation();
+                      setCheckedIds(allPicked ? new Set() : new Set(openIds));
+                    }}
+                  />
+                );
+              },
+              cell: ({ row }: { row: { original: AlertRow } }) =>
+                row.original.status === "open" ? (
+                  <input
+                    type="checkbox"
+                    aria-label={`Select alert ${row.original.id}`}
+                    checked={checkedIds.has(row.original.id)}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => toggleRow(row.original.id)}
+                  />
+                ) : null,
+            } as ColumnDef<AlertRow>,
+          ]
+        : []),
       {
         accessorKey: "rule_code",
         header: "Rule",
@@ -102,11 +146,44 @@ export function AlertsTable({ rows }: { rows: AlertRow[] }) {
         cell: ({ row }) => <span className="font-mono text-xs text-zinc-400">{row.original.notes || "—"}</span>,
       },
     ],
-    [],
+    [canApprove, checkedIds, rows],
   );
 
   return (
     <>
+      {canApprove && checkedIds.size > 0 && (
+        <form action={closeAlertsBulk} className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-[#27272A] bg-[#09090B] p-2.5 text-xs">
+          <input type="hidden" name="alert_ids" value={Array.from(checkedIds).join(",")} />
+          <span className="font-mono font-semibold text-zinc-200">{checkedIds.size} selected</span>
+          <select name="status" defaultValue="explained" aria-label="Bulk resolution status">
+            <option value="explained">Mark explained / expected</option>
+            <option value="confirmed">Confirm issue</option>
+          </select>
+          <input
+            name="note"
+            value={bulkNote}
+            onChange={(e) => setBulkNote(e.target.value)}
+            placeholder="Reason / whitelist note (required)…"
+            className="flex-1 min-w-[200px]"
+            required
+          />
+          <button
+            type="button"
+            className="small"
+            onClick={() => setBulkNote("Expected operational stop / verified route")}
+          >
+            Preset: Expected stop
+          </button>
+          <button
+            type="button"
+            className="small"
+            onClick={() => setBulkNote("Verified receipt / authorized by dispatch")}
+          >
+            Preset: Verified OK
+          </button>
+          <button className="primary small">Apply to {checkedIds.size}</button>
+        </form>
+      )}
       <DataTable
         columns={columns}
         data={rows}
@@ -179,6 +256,19 @@ export function AlertsTable({ rows }: { rows: AlertRow[] }) {
                     <span className="font-mono tabular-nums text-zinc-300">{selected.notes}</span>
                   </div>
                 </div>
+
+                {canApprove && selected.status === "open" && (
+                  <form action={closeAlertsBulk} className="rounded-md border border-[#27272A] bg-[#111114] p-3 space-y-2 text-xs">
+                    <div className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500">Quick Resolve</div>
+                    <input type="hidden" name="alert_ids" value={selected.id} />
+                    <select name="status" defaultValue="explained" className="w-full">
+                      <option value="explained">Mark explained / expected</option>
+                      <option value="confirmed">Confirm issue</option>
+                    </select>
+                    <input name="note" placeholder="Explanation note (required)…" className="w-full" required />
+                    <button className="primary w-full justify-center">Save resolution</button>
+                  </form>
+                )}
 
                 <Link
                   href={`/alerts/${selected.id}`}
