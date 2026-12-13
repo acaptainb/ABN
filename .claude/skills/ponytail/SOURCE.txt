@@ -1,0 +1,2 @@
+Ponytail skills (MIT, https://github.com/DietrichGebert/ponytail @ 5cc6136).
+Project-only install: skills copied as files. Not installed: the plugin hooks, the band/cost tracker, ponytail-task-to-pr (opens GitHub PRs).
