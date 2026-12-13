@@ -36,44 +36,43 @@ export async function DotFileCard({ subject, id }: { subject: "driver" | "truck"
       {saved && <div className="success small" style={{ marginBottom: 10 }}>Uploaded {saved} file{saved === "1" ? "" : "s"}.</div>}
       {err && <div className="error small" style={{ marginBottom: 10 }}>{err}</div>}
       {items.length === 0 ? <p className="muted">No checklist for this {subject}: the list covers active {subject === "driver" ? "drivers and anyone with a CDL on file" : "trucks"}.</p> : (
-        <div className="table-wrap"><table>
-          <thead><tr><th>Paper</th><th>Status</th><th>Good until</th><th /></tr></thead>
-          <tbody>{items.map((x) => {
-            const st = DOT_STATUS[x.status] ?? { label: x.status, tone: "" };
-            const newer = canEdit && ON_RECORD.has(x.key) && x.document_id && x.paper_expires && x.paper_expires !== x.record_expires && (!x.record_expires || x.paper_expires > x.record_expires);
-            return (
-              <tr key={x.key} style={{ verticalAlign: "top" }}>
-                <td>{x.requirement}<div className="small faint">{x.rule}</div></td>
-                <td><span className={`badge ${st.tone}`}>{st.label}</span></td>
-                <td className="small">
-                  {x.valid_until ? date(x.valid_until) : "—"}
-                  {newer && (
-                    <form action={applyDocumentDate.bind(null, subject, id, x.key, x.document_id!, back)} style={{ marginTop: 4 }}>
-                      <button className="small" title="Dispatch checks the date on the record, not the paper">Use this date for dispatch{x.record_expires ? ` (now ${date(x.record_expires)})` : ""}</button>
+        <div>{items.map((x, i) => {
+          const st = DOT_STATUS[x.status] ?? { label: x.status, tone: "" };
+          const newer = canEdit && ON_RECORD.has(x.key) && x.document_id && x.paper_expires && (!x.record_expires || x.paper_expires > x.record_expires);
+          return (
+            <div key={x.key} style={{ padding: "10px 0", borderTop: i ? "1px solid var(--line)" : 0 }}>
+              <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
+                <div style={{ minWidth: 0 }}>{x.requirement}<div className="small faint">{x.rule}</div></div>
+                <div style={{ textAlign: "right", flexShrink: 0 }}>
+                  <span className={`badge ${st.tone}`}>{st.label}</span>
+                  {x.valid_until && <div className="small muted">until {date(x.valid_until)}</div>}
+                </div>
+              </div>
+              {newer && (
+                <form action={applyDocumentDate.bind(null, subject, id, x.key, x.document_id!, back)} style={{ marginTop: 6 }}>
+                  <button className="small" title="Dispatch checks the date on the record, not the paper">Use {date(x.paper_expires)} for dispatch{x.record_expires ? ` (now ${date(x.record_expires)})` : ""}</button>
+                </form>
+              )}
+              <div className="row small" style={{ gap: 14, alignItems: "flex-start", marginTop: 4 }}>
+                {x.document_id && <a href={`/api/documents/${x.document_id}`} target="_blank" rel="noreferrer">Open paper</a>}
+                {canAdd && (
+                  <details style={{ flex: 1, minWidth: 0 }}>
+                    <summary style={{ cursor: "pointer", color: "var(--accent)" }}>{x.document_id ? "Upload a newer one" : "Upload"}</summary>
+                    <form action="/api/documents" method="post" encType="multipart/form-data" className="form mt">
+                      <input type="hidden" name="category" value={subject} /><input type="hidden" name="doc_type" value={x.key} />
+                      <input type="hidden" name={subject === "driver" ? "person_id" : "truck_id"} value={id} /><input type="hidden" name="back" value={back} />
+                      <div className="field full"><label htmlFor={`f-${x.key}`}>File or photo</label><input id={`f-${x.key}`} type="file" name="file" accept=".pdf,image/*" required /></div>
+                      <div className="field"><label htmlFor={`i-${x.key}`}>Date on the paper</label><input id={`i-${x.key}`} type="date" name="issued_on" required={x.months != null} />
+                        {x.months != null && <span className="hint">Good for {x.months} months from this date, unless you give an expiry date</span>}</div>
+                      <div className="field"><label htmlFor={`e-${x.key}`}>Expires (if it says so)</label><input id={`e-${x.key}`} type="date" name="expires_on" /></div>
+                      <div className="full"><button className="primary small">Upload</button></div>
                     </form>
-                  )}
-                </td>
-                <td className="small">
-                  {x.document_id && <a href={`/api/documents/${x.document_id}`} target="_blank" rel="noreferrer">Open paper</a>}
-                  {canAdd && (
-                    <details>
-                      <summary style={{ cursor: "pointer", color: "var(--accent)" }}>{x.document_id ? "Upload a newer one" : "Upload"}</summary>
-                      <form action="/api/documents" method="post" encType="multipart/form-data" className="stack mt" style={{ gap: 8 }}>
-                        <input type="hidden" name="category" value={subject} /><input type="hidden" name="doc_type" value={x.key} />
-                        <input type="hidden" name={subject === "driver" ? "person_id" : "truck_id"} value={id} /><input type="hidden" name="back" value={back} />
-                        <div className="field"><label htmlFor={`f-${x.key}`}>File</label><input id={`f-${x.key}`} type="file" name="file" accept=".pdf,image/*" required /></div>
-                        <div className="field"><label htmlFor={`i-${x.key}`}>Date on the paper</label><input id={`i-${x.key}`} type="date" name="issued_on" required={x.months != null} />
-                          {x.months != null && <span className="hint">Good for {x.months} months from this date, unless you give an expiry date</span>}</div>
-                        <div className="field"><label htmlFor={`e-${x.key}`}>Expires (if it says so)</label><input id={`e-${x.key}`} type="date" name="expires_on" /></div>
-                        <button className="primary small">Upload</button>
-                      </form>
-                    </details>
-                  )}
-                </td>
-              </tr>
-            );
-          })}</tbody>
-        </table></div>
+                  </details>
+                )}
+              </div>
+            </div>
+          );
+        })}</div>
       )}
     </div>
   );
