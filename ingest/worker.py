@@ -6,9 +6,10 @@ Jobs (each isolated: a failure is logged and retried next round, never stops the
   every 30 s   on-time engine (GPS arrivals/departures, ETAs, late risk, detention, silent GPS)
   every 60 s   notifications from the state of the data (expiring, missing POD, maintenance, AI inbox…)
   every 60 s   look up locations of new stops (only when ABN_GEOCODER=census)
-  every 2 min  read Gmail (only when GMAIL_USER and GMAIL_APP_PASSWORD are set)
+  within seconds of a new email (IMAP IDLE), else every 2 min: read the mailboxes set in Admin → Email
   every 10 min extract text from new documents
   daily        clear old notifications
+  always       Telegram bot (only when TELEGRAM_BOT_TOKEN is set)
   every 60 s   heartbeat (worker_heartbeats), so the app can show when this process has stopped
   DEMO only    simulated truck movement (database must be abn_demo and marked demo)
 """
@@ -154,6 +155,11 @@ def job_doctext(conn) -> dict:
     return run(conn, None)
 
 
+def job_chunks(conn) -> dict:
+    from .chunks import run
+    return run(conn)
+
+
 def job_geocode(conn) -> dict:
     from .geocode import run
     return run(conn)
@@ -164,6 +170,18 @@ def job_insights(conn) -> dict:
     return run(conn)
 
 
+def mailboxes() -> list[dict]:
+    """Every company's active mailboxes with their passwords, for the IDLE watcher. Kept in memory only."""
+    out = []
+    for uid in automation_users():
+        cm, conn = worker_conn(uid)
+        try:
+            out += [b for b in conn.execute("select id, address, imap_host, app.mailbox_secret(id) password from mailboxes where active").fetchall() if b["password"]]
+        finally:
+            cm.__exit__(None, None, None)
+    return out
+
+
 def is_demo() -> bool:
     with plain() as c:
         return bool(c.execute("select app.is_demo() d").fetchone()["d"])
@@ -171,7 +189,7 @@ def is_demo() -> bool:
 
 def main() -> int:
     jobs: list[tuple[str, float, object]] = [("ontime", 30, job_ontime), ("notifications", 60, job_notifications), ("prune", 86400, job_prune),
-                                             ("doctext", 600, per_org(job_doctext)), ("insights", 1800, per_org(job_insights))]
+                                             ("doctext", 600, per_org(job_doctext)), ("chunks", 60, per_org(job_chunks)), ("insights", 1800, per_org(job_insights))]
     jobs.append(("email", 120, per_org(job_email)))      # every company's mailboxes (Admin → Email); nothing to do until one is added
     if os.environ.get("ABN_GEOCODER") == "census":
         jobs.append(("geocode", 60, per_org(job_geocode)))
@@ -179,7 +197,13 @@ def main() -> int:
         from .demo_gps import step
         jobs.insert(0, ("demo-gps", 30, step))
         log("DEMO database: simulated GPS is on (positions are fake and labeled DEMO in the app)")
+    from .mailwatch import Watcher
+    watcher = Watcher(mailboxes, log)
+    jobs.append(("mail-watch", 300, lambda: watcher.start_missing() and None))
     threading.Thread(target=ai_queue_loop, name="ai-queue", daemon=True).start()
+    if os.environ.get("TELEGRAM_BOT_TOKEN"):
+        from .telegram_bot import run_forever
+        threading.Thread(target=run_forever, args=(heartbeat,), name="telegram", daemon=True).start()
     log("started: ai queue (one job at a time, chat first), " + ", ".join(f"{n} every {int(s)}s" for n, s, _ in jobs))
     next_run = {n: time.monotonic() + (5 if n in ("ontime", "demo-gps", "notifications") else 20) for n, _, _ in jobs}
     failed: dict[str, str] = {}      # jobs whose last run failed
@@ -189,10 +213,13 @@ def main() -> int:
         if now >= beat:
             heartbeat("worker", "error" if failed else "ok", pid=os.getpid(), failing=failed)
             beat = now + 60
+        if watcher.bell.is_set():           # new mail: read it now
+            watcher.bell.clear()
+            next_run["email"] = now
         for name, every, fn in jobs:
             if now < next_run[name]:
                 continue
-            next_run[name] = now + every
+            next_run[name] = now + (600 if name == "email" and watcher.all_listening() else every)
             t0 = time.monotonic()
             try:
                 out = fn()

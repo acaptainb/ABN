@@ -1,5 +1,6 @@
 import "server-only";
 import type { Q } from "../db";
+import { runPython } from "../python";
 import { checkSql, limited } from "./sql-check";
 
 // Every tool is read-only and runs as the person asking (row-level security applies),
@@ -24,8 +25,15 @@ export const TOOL_DEFS: ToolDef[] = [
     input_schema: { type: "object", properties: { sql: { ...str, description: "A single SELECT statement" }, purpose: { ...str, description: "What this query answers, in plain words" } }, required: ["sql", "purpose"], additionalProperties: false },
   },
   {
+    name: "search_chunks",
+    description: "Find what documents SAY: the best matching passages from contracts, insurance policies, rate confirmations, repair invoices and other papers, with page numbers. " +
+      "Use it for questions about terms, coverage, instructions or anything written in a paper. Write the query in English, as a question or key words; include exact numbers (load, MC, VIN, policy) if you have them. " +
+      "Money totals for the business come from run_sql, not from here.",
+    input_schema: { type: "object", properties: { query: { ...str, description: "What to find, in English" }, truck_unit: optStr("Only this truck's documents"), person_name: optStr("Only this person's documents") }, required: ["query", "truck_unit", "person_name"], additionalProperties: false },
+  },
+  {
     name: "search_documents",
-    description: "Search uploaded documents (rate confirmations, BOLs, insurance, registrations, licenses, receipts…) by words in the title, notes or text inside. Returns ids, titles, links and short snippets.",
+    description: "List uploaded documents (rate confirmations, BOLs, insurance, registrations, licenses, receipts…) by a word in the title, type or text. Use it to find which papers exist; use search_chunks for what they say. Returns ids, titles, links and short snippets.",
     input_schema: { type: "object", properties: { query: { ...str, description: "Words to look for" }, truck_unit: optStr("Only this truck's documents"), person_name: optStr("Only this person's documents") }, required: ["query", "truck_unit", "person_name"], additionalProperties: false },
   },
   {
@@ -46,7 +54,10 @@ function sourcesFrom(rows: Record<string, unknown>[]): { label: string; href: st
     if (r.truck_id && r.unit_no) out.set(`/trucks/${r.truck_id}`, `Truck ${r.unit_no}`);
     if (r.person_id && (r.full_name || r.driver)) out.set(`/people/${r.person_id}`, String(r.full_name ?? r.driver));
     if (r.invoice_id && r.invoice_number) out.set(`/finance/invoices/${r.invoice_id}`, `Invoice ${r.invoice_number}`);
-    if (r.document_id && r.title) out.set(`/api/documents/${r.document_id}`, `Document: ${r.title}`);
+    if (r.document_id && r.title) {
+      const page = r.mime === "application/pdf" && r.page_no ? Number(r.page_no) : 0;
+      out.set(`/api/documents/${r.document_id}${page ? `#page=${page}` : ""}`, `Document: ${r.title}${page ? `, page ${page}` : ""}`);
+    }
   }
   return [...out].map(([href, label]) => ({ href, label }));
 }
@@ -72,6 +83,15 @@ async function runToolInner(qRead: Q, name: string, input: Record<string, unknow
       if (problem) return { content: `Query rejected: ${problem}`, rows: [], sources: [], error: true };
       const rows = await qRead<Record<string, unknown>>(limited(sql, 200));
       return { content: JSON.stringify({ row_count: rows.length, rows }), rows, sources: sourcesFrom(rows) };
+    }
+    if (name === "search_chunks") {
+      const [me] = await qRead<{ uid: string | number | null }>("select app.uid() uid");
+      if (!me?.uid) return { content: "Not signed in.", rows: [], sources: [], error: true };
+      const arg = (flag: string, v: unknown) => (v == null || v === "" ? [] : [`${flag}=${String(v).slice(0, 500)}`]);
+      const r = await runPython(["search-chunks", `--query=${String(input.query ?? "").slice(0, 500)}`, ...arg("--truck", input.truck_unit), ...arg("--person", input.person_name)], Number(me.uid), 30_000);
+      if (!r.ok) return { content: "Document search failed. Try search_documents.", rows: [], sources: [], error: true };
+      const rows = (r.json?.passages ?? []) as Record<string, unknown>[];
+      return { content: JSON.stringify({ row_count: rows.length, passages: rows }), rows, sources: sourcesFrom(rows) };
     }
     if (name === "search_documents") {
       const rows = await qRead<Record<string, unknown>>(

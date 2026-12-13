@@ -58,16 +58,32 @@ def main(argv=None) -> int:
     em.add_argument("--days", type=int, default=3)
     rd = sub.add_parser("read-doc")
     rd.add_argument("--id", type=int, required=True)
+    sc = sub.add_parser("search-chunks")
+    sc.add_argument("--query", required=True)
+    sc.add_argument("--truck")
+    sc.add_argument("--person")
     dt = sub.add_parser("doctext")
     dt.add_argument("--id", type=int)
     md = sub.add_parser("match-deposits")
     md.add_argument("--bank-tx-id", type=int)
+    ar = sub.add_parser("apply-revision")
+    ar.add_argument("--inbox-id", type=int, required=True)
+    ar.add_argument("--keys")
+    bp = sub.add_parser("billing-packet")
+    bp.add_argument("--invoice-id", type=int, required=True)
+    bp.add_argument("--out")
+    bp.add_argument("--draft", action="store_true")
     sub.add_parser("worker")
+    sub.add_parser("telegram")      # the Telegram bot alone (the worker runs it too)
     sub.add_parser("ai-queue")      # run queued AI jobs now
     a = p.parse_args(argv)
     if a.cmd == "worker":           # long-running; no single user, logs to stderr
         from .worker import main as worker_main
         return worker_main()
+    if a.cmd == "telegram":
+        from .telegram_bot import run_forever
+        from .worker import heartbeat
+        run_forever(heartbeat)
     if a.cmd == "ai-queue":
         from .worker import drain_ai_queue
         print(json.dumps(drain_ai_queue()))
@@ -94,11 +110,20 @@ def main(argv=None) -> int:
             elif a.cmd == "match-deposits":
                 from .matching import run as match_deposits
                 out = match_deposits(conn, a.bank_tx_id)
+            elif a.cmd == "apply-revision":
+                from .revisions import apply
+                out = apply(conn, a.inbox_id, a.keys.split(",") if a.keys else None)
+            elif a.cmd == "billing-packet":
+                from .billing import run as billing
+                out = billing(conn, a.invoice_id, a.out, a.draft)
             elif a.cmd == "read-doc":       # queue it for the local AI (one job at a time)
                 row = conn.execute("insert into ai_jobs (kind, priority, payload) values ('read_doc', 1, jsonb_build_object('document_id', %s::bigint)) returning id",
                                    (a.id,)).fetchone()
                 conn.commit()
                 out = {"queued": row["id"]}
+            elif a.cmd == "search-chunks":
+                from .chunks import search
+                out = {"passages": search(conn, a.query, a.truck or None, a.person or None)}
             elif a.cmd == "doctext":
                 from .doctext import run as doctext
                 out = doctext(conn, a.id)

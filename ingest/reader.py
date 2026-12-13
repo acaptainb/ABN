@@ -10,6 +10,7 @@ import re
 from datetime import datetime
 
 from .ai_client import Attachment, structured
+from .timezones import CENTRAL
 
 NULLABLE = lambda t: {"anyOf": [{"type": t}, {"type": "null"}]}  # noqa: E731
 
@@ -17,7 +18,7 @@ SCHEMA = {
     "type": "object",
     "additionalProperties": False,
     "required": ["doc_kind", "summary", "broker", "load_number", "reference_numbers", "rate_total", "line_items",
-                 "equipment", "commodity", "weight_lbs", "loaded_miles", "stops", "payments", "evidence", "uncertain"],
+                 "equipment", "commodity", "weight_lbs", "loaded_miles", "reefer", "seal_number", "lumper", "pod", "stops", "payments", "evidence", "uncertain"],
     "properties": {
         "doc_kind": {"type": "string", "enum": ["rate_confirmation", "load_tender", "bol", "pod", "invoice", "remittance",
                                                  "lumper_receipt", "fuel_receipt", "other"]},
@@ -33,6 +34,15 @@ SCHEMA = {
         "commodity": NULLABLE("string"),
         "weight_lbs": NULLABLE("number"),
         "loaded_miles": NULLABLE("number"),
+        "reefer": {"type": "object", "additionalProperties": False, "required": ["temp_f", "mode", "precool_required"],
+                   "properties": {"temp_f": NULLABLE("number"), "mode": {"anyOf": [{"type": "string", "enum": ["continuous", "cycle"]}, {"type": "null"}]},
+                                  "precool_required": NULLABLE("boolean")}},
+        "seal_number": NULLABLE("string"),
+        "lumper": {"type": "object", "additionalProperties": False, "required": ["amount", "receipt_number", "paid_by"],
+                   "properties": {"amount": NULLABLE("number"), "receipt_number": NULLABLE("string"), "paid_by": NULLABLE("string")}},
+        "pod": {"type": "object", "additionalProperties": False, "required": ["signed", "signed_by", "signed_on", "pieces_received", "problems"],
+                "properties": {"signed": NULLABLE("boolean"), "signed_by": NULLABLE("string"), "signed_on": NULLABLE("string"),
+                               "pieces_received": NULLABLE("number"), "problems": NULLABLE("string")}},
         "stops": {"type": "array", "items": {"type": "object", "additionalProperties": False,
                   "required": ["kind", "facility", "address", "city", "state", "zip", "appt_start", "appt_end", "notes"],
                   "properties": {"kind": {"type": "string", "enum": ["pickup", "delivery", "stop"]}, "facility": NULLABLE("string"),
@@ -55,6 +65,9 @@ Rules:
 - Money in dollars as plain numbers (2450.00). rate_total is the total the carrier is paid; line_items lists linehaul, fuel surcharge, detention etc. if shown.
 - State as a 2-letter code.
 - evidence: for load_number, rate_total, every stop city and every appointment, add {"field", "quote"} where quote is the shortest exact text copied character-for-character from the document that shows it.
+- reefer: temp_f is the set temperature in °F as written (-10 stays -10; convert only if the document says °C). mode: "continuous" or "cycle"/"start-stop" → "cycle". All null for dry freight.
+- lumper: only for a lumper/unloading receipt, or an amount the document says was paid for unloading.
+- pod: for a BOL/POD. signed is true only if you can see a receiver's signature or the text says it was signed; if you can't tell, null. problems: shortages, damage, refusals or seal issues exactly as written, else null.
 - uncertain: list anything unreadable, conflicting or ambiguous.
 - payments: only for remittance/payment advice documents — one entry per invoice or load paid."""
 
@@ -116,6 +129,25 @@ def run_checks(x: dict, doc_text: str, conn) -> tuple[list[dict], dict]:
                 sugg["existing_load_id"] = dup["id"]
         else:
             add("Load number found", False, "no load/reference number")
+
+    reefer = x.get("reefer") or {}
+    t = reefer.get("temp_f")
+    if t is not None:
+        # the sign counts: "10" must not be accepted when the paper says "-10" ("34-36" is a range, not a minus)
+        shown = not text or re.search(rf"(?<![\d.])(?<!(?<!\d)-){re.escape(f'{t:g}')}(?:\.0)?(?!\d)", re.sub("[–−]", "-", doc_text)) is not None
+        add("Reefer temperature makes sense", -30 <= t <= 80 and shown, f"{t:g}°F" + ("" if shown else " isn't written in the document — check it"))
+        if t > 5 and re.search(r"frozen|ice cream", f"{x.get('commodity') or ''} {doc_text}", re.I):
+            add("Temperature fits frozen freight", False, f"{t:g}°F is warm for frozen freight — is a minus sign missing?")
+    elif kind in ("rate_confirmation", "load_tender") and re.search(r"reefer|refrigerat", x.get("equipment") or "", re.I):
+        add("Reefer temperature found", False, "reefer load without a set temperature — ask the broker")
+    if kind == "pod":
+        pod = x.get("pod") or {}
+        add("Signed by the receiver", pod.get("signed") is True, pod.get("signed_by") or ("" if pod.get("signed") else "no signature seen — open the picture"))
+        add("No shortage or damage noted", not pod.get("problems"), pod.get("problems") or "")
+    if kind == "lumper_receipt":
+        amt = (x.get("lumper") or {}).get("amount")
+        shown = amt is not None and (not text or any(_norm(v) in text for v in (f"{amt:,.2f}", f"{amt:.2f}", f"{amt:g}")))
+        add("Lumper amount found", bool(amt and amt > 0 and shown), f"${amt:,.2f}" if amt else "no amount")
 
     if kind in ("rate_confirmation", "load_tender", "remittance", "invoice"):
         b = x.get("broker") or {}
@@ -181,18 +213,40 @@ def inbox_kind(x: dict) -> str:
 
 
 def read_into_inbox(conn, *, source: str, attachments: list[Attachment], email_id: int | None, document_id: int | None,
-                    context: str = "") -> int:
+                    context: str = "", sender: str | None = None) -> int:
     """Ask the AI, run checks, store an inbox item. Returns its id."""
     prompt = (f"{context}\n\n" if context else "") + PROMPT
     data, prov, model = structured(SYSTEM, prompt, SCHEMA, attachments)
     doc_text = "\n".join(a.text for a in attachments if a.text) + "\n" + context
     checks, sugg = run_checks(data, doc_text, conn)
+    proposal, diff, fmcsa = None, None, None
+    if inbox_kind(data) == "load_draft":
+        from . import fmcsa as broker_check
+        from . import revisions
+        fmcsa = broker_check.check_broker(conn, data.get("broker") or {}, sender, sugg.get("customer_id"))
+        if fmcsa:
+            checks.append({"name": "Broker looks genuine", "ok": fmcsa["level"] == "ok", "detail": fmcsa["reason"]})
+        # appointments as real moments: the paper shows the facility's own time, the load form works in company (Central) time
+        central = lambda t, st: (m.astimezone(CENTRAL).strftime("%Y-%m-%dT%H:%M") if (m := revisions.local_to_instant(t, st)) else None)  # noqa: E731
+        sugg["stops_central"] = [{k: central(s.get(k), s.get("state")) for k in ("appt_start", "appt_end")} for s in data.get("stops") or []]
+        if sugg.get("existing_load_id"):
+            load, stops = revisions.saved(conn, sugg["existing_load_id"])
+            checks = [c for c in checks if c["name"] != "Load number is new"]
+            if load["customer_id"] and sugg.get("customer_id") and load["customer_id"] != sugg["customer_id"]:
+                checks.append({"name": "Load number is new", "ok": False, "detail": "another broker's load already has this number"})
+            else:
+                diff = revisions.compare(load, stops, data)
+                proposal = "load_revision" if diff else None
+                checks.append({"name": "Compared with the saved load", "ok": True, "detail": f"{len(diff)} change(s)" if diff else "nothing changed"})
     if document_id and attachments and attachments[0].text.strip():   # OCR text makes photos/scans searchable too
         conn.execute("update documents set text_content = %s, text_extracted_at = now() where id = %s and coalesce(text_content, '') = ''",
                      (attachments[0].text.strip()[:500000], document_id))
     row = conn.execute(
-        """insert into ai_inbox (source, email_id, document_id, kind, doc_kind, title, extracted, checks, suggestions, provider, model)
-           values (%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s) returning id""",
+        """insert into ai_inbox (source, email_id, document_id, kind, doc_kind, title, extracted, checks, suggestions, provider, model, ocr_engine, blur_score,
+                                 proposal_type, diff_json, fmcsa_check)
+           values (%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb) returning id""",
         (source, email_id, document_id, inbox_kind(data), data.get("doc_kind"), title_for(data)[:300],
-         json.dumps(data), json.dumps(checks), json.dumps(sugg), prov, model)).fetchone()
+         json.dumps(data), json.dumps(checks), json.dumps(sugg), prov, model,
+         next((a.engine_used for a in attachments if a.engine_used), None), next((a.blur for a in attachments if a.blur is not None), None),
+         proposal, json.dumps(diff) if diff else None, json.dumps(fmcsa) if fmcsa else None)).fetchone()
     return row["id"]
