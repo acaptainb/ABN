@@ -110,6 +110,9 @@ class NoRows:
     def fetchone(self):
         return None
 
+    def fetchall(self):
+        return []
+
 
 def checks(text="Set temp: -10 F", **x):
     base = {"doc_kind": "rate_confirmation", "evidence": [], "stops": [], "equipment": "Reefer"}
