@@ -53,8 +53,8 @@ _DATE_FORMATS = ("%m/%d/%Y", "%Y-%m-%d", "%m/%d/%y", "%m-%d-%Y", "%d-%b-%Y", "%b
                  "%m/%d/%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%m/%d/%y %H:%M", "%Y-%m-%d %H:%M")
 
 
-def parse_dt(v, t=None) -> datetime | None:
-    """Parse a date (and optional separate time) as US Central, return aware datetime."""
+def parse_dt(v, t=None, tz: ZoneInfo = CENTRAL) -> datetime | None:
+    """Parse a date (and optional separate time) as local time in `tz` (US Central by default), return aware datetime."""
     if v is None or str(v).strip() == "":
         return None
     if isinstance(v, datetime):
@@ -79,7 +79,7 @@ def parse_dt(v, t=None) -> datetime | None:
             except ValueError:
                 raise RowError(f"not a date: {v!r}")
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=CENTRAL)
+        dt = dt.replace(tzinfo=tz)
     return dt
 
 

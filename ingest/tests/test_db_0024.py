@@ -225,3 +225,120 @@ def test_performance_cache_matches_live(db):
     live = db.q("select * from app.truck_performance(90) order by truck_id")
     db.c.execute("select app.refresh_truck_performance(90)")
     assert db.q("select * from app.truck_performance_cached(90) order by truck_id") == live
+
+
+def test_f5_window_and_insights_run(db):
+    from ingest.insights import collect
+    from ingest.rules import f5_location
+    from ingest.rules.base import RuleContext
+    db.c.execute("""insert into fuel_tx (provider, card_last4, ts, product, gallons, amount_cents, truck_id, state, lat, lon) values
+                    ('TCS','2424','2031-03-10 18:00Z','diesel',100,40000,%s,'IL',41.88,-87.63)""", (db.t1,))
+    gps = "insert into gps_positions (source, device_id, truck_id, ts, lat, lon) values ('other','T24',%s,%s,%s,%s)"
+    db.c.execute(gps, (db.t1, "2031-03-10 18:05Z", 43.5, -87.63))                  # long gone when the sale posted…
+    ctx = RuleContext(db.c, date(2031, 3, 1), date(2031, 3, 31))
+    assert len(f5_location.detect(f5_location.load(ctx, {}), {})) == 1
+    db.c.execute(gps, (db.t1, "2031-03-10 16:30Z", 41.88, -87.63))                 # …but it was at the pump 90 minutes earlier
+    assert f5_location.detect(f5_location.load(ctx, {}), {}) == []
+    collect(db.c)                                                                  # every insights query runs as the app role
+
+
+def test_t1_and_tolls_link_when_the_transponder_is_added(db):
+    from ingest.rules import t1_tolls
+    from ingest.rules.base import RuleContext
+    db.load(db.t1, db.anna, 100_000)
+    db.c.execute("insert into toll_tx (provider, transponder, ts, plaza, amount_cents) values ('T','998877','2031-03-10 18:00Z','P',900), ('T','998877','2031-03-20 18:00Z','P',900)")
+    ctx = RuleContext(db.c, date(2031, 3, 1), date(2031, 3, 31))
+    assert [a.key for a in t1_tolls.detect(t1_tolls.load(ctx, {}), {})] == ["unknown:998877:2031-03"]
+    db.c.execute("update trucks set toll_transponder = '00-998877' where id = %s", (db.t1,))
+    assert [a.key for a in t1_tolls.detect(t1_tolls.load(ctx, {}), {})] == [f"noload:{db.t1}:2031-03-20"]
+
+
+def test_every_rule_query_runs(db):
+    from ingest.rules import RUNNERS
+    from ingest.rules.base import RuleContext
+    ctx = RuleContext(db.c, date(2026, 11, 1), date(2026, 11, 30))
+    for code, run in RUNNERS.items():
+        run(ctx, db.v("select params from alert_rule_settings where rule_code = %s", code))
+
+
+class NoCommit:
+    """The runner commits its work; inside a test everything stays in the one transaction that is rolled back."""
+    def __init__(self, c):
+        self.c = c
+
+    def execute(self, *a):
+        return self.c.execute(*a)
+
+    def commit(self):
+        pass
+
+
+def draft(db, ent, start, end):
+    from ingest.settlements.runner import draft_run
+    r = draft_run(NoCommit(db.c), ent, start, end)
+    return {x["person"]: db.q("select * from settlements where id = %s", x["id"])[0] for x in r["drafts"]}, r
+
+
+W1, W2 = (date(2031, 3, 3), date(2031, 3, 9)), (date(2031, 3, 10), date(2031, 3, 16))
+
+
+def test_draft_pays_the_fill_in_and_not_the_regular_driver(db):
+    db.load(db.t1, db.bob, 200_000)
+    drafts, r = draft(db, db.ent, *W2)
+    assert list(drafts) == ["T24 Bob"] and drafts["T24 Bob"]["net_cents"] == 60_000
+    assert "Fill-in" in drafts["T24 Bob"]["review_notes"]
+    assert draft(db, db.ent, *W2)[0] == {}                                                  # running it again adds nothing
+
+
+def test_draft_holds_a_load_until_its_pod_then_pays_it_once(db):
+    lid = db.load(db.t1, db.anna, 100_000, date(2031, 3, 5), date(2031, 3, 6), pod_hold_pay=True)
+    drafts, r = draft(db, db.ent, *W1)
+    assert drafts == {} and any("Missing POD" in s["reason"] for s in r["skipped"])
+    db.c.execute("update loads set pod_verified = true where id = %s", (lid,))
+    drafts, _ = draft(db, db.ent, *W2)
+    assert drafts["T24 Anna"]["net_cents"] == 30_000
+    assert draft(db, db.ent, date(2031, 3, 17), date(2031, 3, 23))[0] == {}
+
+
+def test_two_companies_make_two_settlements_and_costs_stay_home(db):
+    other = db.v("insert into entities (name, short_name) values ('T24 Other LLC', 'T24B') returning id")
+    t3, carl = db.truck("T24-3", "owner_op"), db.person("T24 Carl", "owner")
+    db.assign(t3, carl, db.owner_tier)
+    db.c.execute("insert into recurring_costs (truck_id, type, amount_cents, frequency, charge_to, start_date) values (%s,'insurance',10000,'per_period','owner','2031-01-01')", (t3,))
+    db.load(t3, None, 100_000)
+    db.load(t3, None, 50_000, entity_id=other)
+    home, away = draft(db, db.ent, *W2)[0]["T24 Carl"], draft(db, other, *W2)[0]["T24 Carl"]
+    assert (home["gross_cents"], home["deductions_cents"], home["net_cents"]) == (100_000, 10_000, 78_000)
+    assert (away["gross_cents"], away["deductions_cents"], away["net_cents"]) == (50_000, 0, 44_000)
+    assert "Home company is T24" in away["review_notes"]
+
+
+def test_negative_week_is_collected_on_the_next_draft(db):
+    t3, carl = db.truck("T24-3", "owner_op"), db.person("T24 Carl", "owner")
+    db.assign(t3, carl, db.owner_tier)
+    db.c.execute("insert into recurring_costs (truck_id, type, amount_cents, frequency, charge_to, start_date) values (%s,'truck_payment',50000,'one_time','owner','2031-03-04')", (t3,))
+    first = draft(db, db.ent, *W1)[0]["T24 Carl"]
+    assert first["net_cents"] == -50_000
+    approve(db, first["id"])
+    db.load(t3, None, 100_000)
+    second = draft(db, db.ent, *W2)[0]["T24 Carl"]
+    assert second["net_cents"] == 88_000 - 50_000
+    db.c.execute("select app.recalc_settlement(%s)", (second["id"],))
+    assert db.v("select net_cents from settlements where id = %s", second["id"]) == 38_000  # the database and the engine agree
+    approve(db, second["id"])
+    assert balance(db, carl, "carryover") == 0
+
+
+def test_deposit_matching_query_runs(db):
+    from ingest.matching import run
+    inv = db.q("select invoice_id, customer_id, entity_id, balance_cents, issue_date from invoice_balances where status = 'sent' and balance_cents > 0 limit 1")[0]
+    tx = db.bank(inv["balance_cents"], "Revenue", posted_date=inv["issue_date"], entity_id=inv["entity_id"])
+    m = run(db.c, tx)["matches"][0]
+    assert any([i["invoice_id"] for i in p["invoices"]] == [inv["invoice_id"]] for p in m["proposals"])
+
+
+def test_heartbeat_is_for_the_worker_only(db):
+    assert "Only the worker" in db.fails("select app.heartbeat('worker', 'ok', null)")
+    db.c.execute("select set_config('app.worker', '1', true)")
+    db.c.execute("select app.heartbeat('worker', 'ok', '{\"pid\": 1}')")
+    assert db.v("select status from worker_heartbeats where worker = 'worker'") == "ok"

@@ -9,6 +9,7 @@ Jobs (each isolated: a failure is logged and retried next round, never stops the
   every 2 min  read Gmail (only when GMAIL_USER and GMAIL_APP_PASSWORD are set)
   every 10 min extract text from new documents
   daily        clear old notifications
+  every 60 s   heartbeat (worker_heartbeats), so the app can show when this process has stopped
   DEMO only    simulated truck movement (database must be abn_demo and marked demo)
 """
 from __future__ import annotations
@@ -63,6 +64,17 @@ def worker_conn(uid: int):
     return cm, conn
 
 
+def heartbeat(worker: str, status: str = "ok", **detail) -> None:
+    """Lets the app show that the worker is alive (worker_heartbeats). Never stops the worker itself."""
+    import json
+    try:
+        with plain() as c:
+            c.execute("select set_config('app.worker', '1', false)")
+            c.execute("select app.heartbeat(%s, %s, %s::jsonb)", (worker, status, json.dumps(detail)))
+    except Exception as e:  # noqa: BLE001
+        log(f"heartbeat failed: {type(e).__name__}: {e}")
+
+
 def per_org(fn):
     def run() -> dict:
         out = {}
@@ -111,7 +123,11 @@ def ai_job_once() -> dict | None:
 
 
 def ai_queue_loop() -> None:
+    beat = 0.0
     while True:
+        if time.monotonic() >= beat:
+            heartbeat("ai-queue")
+            beat = time.monotonic() + 60
         try:
             if ai_job_once() is None:
                 time.sleep(3)
@@ -166,8 +182,13 @@ def main() -> int:
     threading.Thread(target=ai_queue_loop, name="ai-queue", daemon=True).start()
     log("started: ai queue (one job at a time, chat first), " + ", ".join(f"{n} every {int(s)}s" for n, s, _ in jobs))
     next_run = {n: time.monotonic() + (5 if n in ("ontime", "demo-gps", "notifications") else 20) for n, _, _ in jobs}
+    failed: dict[str, str] = {}      # jobs whose last run failed
+    beat = 0.0
     while True:
         now = time.monotonic()
+        if now >= beat:
+            heartbeat("worker", "error" if failed else "ok", pid=os.getpid(), failing=failed)
+            beat = now + 60
         for name, every, fn in jobs:
             if now < next_run[name]:
                 continue
@@ -175,12 +196,14 @@ def main() -> int:
             t0 = time.monotonic()
             try:
                 out = fn()
+                failed.pop(name, None)
                 quiet = {"etas", "positions", "odometers"}          # happen every round: not worth a log line
                 busy = any(v for k, v in out.items() if k not in quiet and isinstance(v, (int, float)) and v) if isinstance(out, dict) else bool(out)
                 if busy or os.environ.get("ABN_WORKER_VERBOSE"):
                     log(f"{name}: {out} ({time.monotonic() - t0:.2f}s)")
             except Exception as e:  # noqa: BLE001 — keep the worker alive
                 log(f"{name} failed: {type(e).__name__}: {e}")
+                failed[name] = type(e).__name__
                 if os.environ.get("ABN_WORKER_VERBOSE"):
                     traceback.print_exc()
         time.sleep(1)

@@ -76,8 +76,10 @@ def mpg_drift(weeks: list[dict], min_weeks: int = 6, z_cut: float = -2.0, drop_c
 def card_clusters(fills: list[dict], window_min: int = 20) -> list[Finding]:
     """fills: id, ts, merchant, city, state, truck_id, unit_no, card_last4, gallons, amount_cents, far_miles (truck's GPS distance at that time, or None)."""
     fills = sorted(fills, key=lambda x: x["ts"])
-    out, seen = [], set()
+    out, seen = [], set()      # seen: fills already reported, so A+B+C isn't reported again as B+C
     for i, a in enumerate(fills):
+        if a["id"] in seen:
+            continue
         group = [a]
         for b in fills[i + 1:]:
             if (b["ts"] - a["ts"]).total_seconds() > window_min * 60:
@@ -88,9 +90,7 @@ def card_clusters(fills: list[dict], window_min: int = 20) -> list[Finding]:
         if len(trucks) < 2:
             continue
         key = f"cluster:{min(g['id'] for g in group)}"
-        if key in seen:
-            continue
-        seen.add(key)
+        seen.update(g["id"] for g in group)
         away = [g for g in group if g.get("far_miles") is not None and f(g["far_miles"]) > 30]
         out.append({
             "kind": "card_cluster", "category": "fuel", "severity": "high" if away else "warn",
@@ -178,18 +178,18 @@ def losing(loads: list[dict]) -> list[Finding]:
                     + ". Estimated until paid (fuel is shared by miles).",
             "amount_cents": int(-total), "is_estimate": any(x["revenue_status"] != "final" for x in bad),
             "evidence": {"loads": [{"load_id": x["load_id"], "load": x["load_number"], "profit_cents": int(f(x["profit_cents"]))} for x in worst]},
-            "link": "/reports?tab=loads", "key": f"losing:{date.today():%Y-%m-%d}"})
+            "link": "/reports?r=loads", "key": f"losing:{date.today():%Y-%m}"})
     lanes: dict[str, list[dict]] = {}
     for x in loads:
         lanes.setdefault(x["lane"], []).append(x)
     for lane, xs in lanes.items():
-        if len(xs) >= 3 and st.mean(f(x["profit_cents"]) for x in xs) < 0:
+        if len(xs) >= 3 and "?" not in lane and st.mean(f(x["profit_cents"]) for x in xs) < 0:
             out.append({
                 "kind": "losing_loads", "category": "profit", "severity": "warn",
                 "title": f"Lane {lane} loses money on average ({len(xs)} loads)",
                 "body": f"Average {money(st.mean(f(x['profit_cents']) for x in xs))} per load in the last 30 days. Ask for a better rate or avoid this lane.",
                 "amount_cents": int(-sum(f(x["profit_cents"]) for x in xs)), "is_estimate": True,
-                "evidence": {"loads": [x["load_number"] for x in xs]}, "link": "/reports?tab=lanes", "key": f"lane:{lane}:{date.today():%Y-%m}"})
+                "evidence": {"loads": [x["load_number"] for x in xs]}, "link": "/reports?r=lanes", "key": f"lane:{lane}:{date.today():%Y-%m}"})
     return out
 
 
@@ -217,7 +217,7 @@ def idle_trucks(rows: list[dict], min_util: float = 60.0) -> list[Finding]:
         "title": f"Truck {r['unit_no']} worked {r['busy_days']} of the last 30 days",
         "body": f"Utilization {f(r['utilization_pct']):.0f}%. Every idle day still costs the truck payment and insurance.",
         "amount_cents": None, "is_estimate": False, "evidence": {"utilization_pct": f(r["utilization_pct"])},
-        "link": f"/trucks/{r['truck_id']}", "key": f"idle:{r['truck_id']}:{date.today().isocalendar()[1]}"}
+        "link": f"/trucks/{r['truck_id']}", "key": f"idle:{r['truck_id']}:{date.today():%Y-%m}"}
         for r in rows if f(r["utilization_pct"]) < min_util and r["status"] not in ("maintenance", "out_of_service", "inactive")]
 
 
@@ -266,8 +266,9 @@ def _week_rows(conn) -> list[dict]:
             from valid_loads l cross join lateral generate_series(l.pu_date, coalesce(l.del_date, l.pu_date), interval '1 day') d
            where l.truck_id is not null and l.dispatch_status <> 'cancelled' and l.pu_date > current_date - 7 * 18 group by 1, 2),
         gal as (
-          select truck_id, date_trunc('week', (ts at time zone 'America/Chicago'))::date week, sum(gallons) gallons, avg(unit_price_cents) ppg
-            from fuel_tx where product = 'diesel' and truck_id is not null and ts > now() - interval '18 weeks' group by 1, 2)
+          select truck_id, date_trunc('week', (ts at time zone 'America/Chicago'))::date week, sum(tractor_gal) gallons, avg(unit_price_cents) ppg
+            from fuel_tx left join import_batches b on b.id = batch_id
+           where product = 'diesel' and truck_id is not null and b.voided_at is null and ts > now() - interval '18 weeks' group by 1, 2)
         select t.id truck_id, t.unit_no, wk.week, coalesce(m.miles, 0) miles, coalesce(g.gallons, 0) gallons, g.ppg ppg_cents
           from trucks t cross join wk left join miles m on m.truck_id = t.id and m.week = wk.week left join gal g on g.truck_id = t.id and g.week = wk.week
          where t.active order by t.id, wk.week""").fetchall()
@@ -281,8 +282,8 @@ def collect(conn) -> list[Finding]:
         select f.id, f.ts, coalesce(f.merchant, '?') merchant, coalesce(f.city, '?') city, coalesce(f.state, '') state, f.truck_id, t.unit_no, f.card_last4,
                f.gallons, f.amount_cents,
                (select round(app.miles(g.lat, g.lon, f.lat, f.lon), 0) from gps_positions g
-                 where g.truck_id = f.truck_id and f.lat is not null and g.ts between f.ts - interval '30 minutes' and f.ts + interval '30 minutes'
-                 order by abs(extract(epoch from g.ts - f.ts)) limit 1) far_miles
+                 where g.truck_id = f.truck_id and f.lat is not null and g.ts between f.ts - interval '2 hours' and f.ts + interval '30 minutes'
+                 order by app.miles(g.lat, g.lon, f.lat, f.lon) limit 1) far_miles
           from fuel_tx f join trucks t on t.id = f.truck_id where f.ts > now() - interval '45 days' order by f.ts"""))
     found += off_hours_fuel(q("""
         select f.id, (f.ts at time zone 'America/Chicago') local_ts, f.truck_id, t.unit_no, f.merchant, f.city, f.state, f.amount_cents, f.gallons,
@@ -291,8 +292,8 @@ def collect(conn) -> list[Finding]:
           from fuel_tx f join trucks t on t.id = f.truck_id where f.ts > now() - interval '45 days'"""))
     found += expense_spikes(q("""
         select c.id category_id, c.name category, date_trunc('month', b.posted_date)::date as month, sum(-b.amount_cents) as cents
-          from bank_tx b join categories c on c.id = b.category_id
-         where c.kind = 'cost' and b.amount_cents < 0 and b.posted_date >= date_trunc('month', current_date) - interval '7 months'
+          from bank_tx_lines b join categories c on c.id = b.category_id left join import_batches ib on ib.id = b.batch_id
+         where ib.voided_at is null and not b.is_personal and c.kind = 'cost' and b.amount_cents < 0 and b.posted_date >= date_trunc('month', current_date) - interval '7 months'
            and b.posted_date < date_trunc('month', current_date)
          group by 1, 2, 3 order by 1, 3"""))
     found += truck_cost_high(q("""
@@ -300,10 +301,10 @@ def collect(conn) -> list[Finding]:
           from truck_month_pnl_alloc p where p.month >= date_trunc('month', current_date) - interval '3 months' and p.month < date_trunc('month', current_date)
          group by 1, 2"""))
     found += losing(q("""
-        select lp.load_id, coalesce(lp.load_number, lp.load_id::text) load_number, lp.origin_state || '→' || lp.dest_state lane, t.unit_no, lp.truck_id,
+        select lp.load_id, coalesce(lp.load_number, lp.load_id::text) load_number, coalesce(lp.origin_state, '?') || '→' || coalesce(lp.dest_state, '?') lane, t.unit_no, lp.truck_id,
                (lp.revenue_cents - lp.pay_cents - lp.expense_cents - lp.fuel_share_cents) profit_cents, lp.revenue_status
           from load_profit lp left join trucks t on t.id = lp.truck_id
-         where lp.pu_date > current_date - 30 and lp.pu_date <= current_date and lp.origin_state is not null"""))
+         where lp.pu_date > current_date - 30 and lp.pu_date <= current_date"""))
     found += profit_change(q("""
         select c.truck_id, c.unit_no, c.month as month, coalesce(p.truck_net_cents - coalesce(p.overhead_share_cents, 0), 0) prev_cents,
                c.truck_net_cents - coalesce(c.overhead_share_cents, 0) cur_cents
@@ -338,6 +339,8 @@ def run(conn) -> dict:
     # findings that are no longer true close themselves (dismissed ones stay dismissed)
     gone = conn.execute("""update insights set status = 'resolved', closed_at = now()
                             where status = 'open' and not (dedupe_key = any(%s)) returning id""", (keys,)).fetchall()
+    # Dispatch suggestions read these instead of recomputing 90 days of history each time
+    conn.execute("select app.refresh_truck_performance(90)")
     conn.commit()
     by_kind: dict[str, int] = {}
     for x in found:

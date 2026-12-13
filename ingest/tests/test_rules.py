@@ -7,13 +7,14 @@ T0 = datetime(2026, 11, 3, 8, tzinfo=timezone.utc)
 
 
 def fill(i, gal=100, tank=150, ts=T0, product="diesel", truck=1):
-    return dict(id=i, ts=ts, product=product, gallons=gal, tank=tank, amount_cents=gal * 400, merchant="Stop", card_last4="1234",
+    return dict(id=i, ts=ts, product=product, gallons=gal, tractor_gal=gal if product == "diesel" else None, tank=tank, amount_cents=gal * 400, merchant="Stop", card_last4="1234",
                 truck_id=truck, person_id=None, provider="TCS", lost_on=None)
 
 
 def test_f1():
     assert len(f1_tank.detect([fill(1, 200)], {})) == 1
     assert f1_tank.detect([fill(1, 150)], {}) == []
+    assert f1_tank.detect([fill(1, 200) | {"tractor_gal": 150}], {}) == []          # the other 50 went into the reefer
 
 
 def test_f2():

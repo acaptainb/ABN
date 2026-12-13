@@ -1,4 +1,4 @@
-"""F2 — truck MPG well below its own trailing baseline (monthly ELD miles ÷ diesel gallons)."""
+"""F2 — truck MPG well below its own trailing baseline (monthly ELD miles ÷ tractor gallons; reefer fuel and DEF left out)."""
 from .base import Alert, RuleContext
 
 CODE = "F2"

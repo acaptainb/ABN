@@ -4,6 +4,7 @@
   python -m ingest rules --month YYYY-MM
   python -m ingest settlements --entity-id N --start YYYY-MM-DD --end YYYY-MM-DD
   python -m ingest resolve
+  python -m ingest match-deposits [--bank-tx-id N]
 """
 from __future__ import annotations
 
@@ -14,6 +15,25 @@ from datetime import date
 from pathlib import Path
 
 from .db import connect
+
+
+def check_email(conn, from_dir: str | None, days: int) -> dict:
+    """"Check email now". Mailbox passwords are readable only by the worker acting for the company's owner, so this does exactly
+    what the scheduled check does, for the company of the person who pressed the button. The password is never shown to them."""
+    from .mail import run as mail_run
+    if from_dir:
+        return mail_run(conn, from_dir, days)
+    me = conn.execute("select app.org_id() org, app.can('dispatch.edit', 'finance.edit', 'settings.manage') ok").fetchone()
+    if not me["ok"]:
+        return {"error": "Your role can't check email"}
+    auto = conn.execute("select user_id from app.automation_users() where org_id = %s", (me["org"],)).fetchone()
+    conn.commit()
+    if not auto:
+        return {"error": "This company has no active owner account to read its mailboxes"}
+    with connect(auto["user_id"]) as worker:
+        worker.execute("select set_config('app.worker', '1', false)")
+        worker.commit()
+        return mail_run(worker, None, days)
 
 
 def main(argv=None) -> int:
@@ -40,6 +60,8 @@ def main(argv=None) -> int:
     rd.add_argument("--id", type=int, required=True)
     dt = sub.add_parser("doctext")
     dt.add_argument("--id", type=int)
+    md = sub.add_parser("match-deposits")
+    md.add_argument("--bank-tx-id", type=int)
     sub.add_parser("worker")
     sub.add_parser("ai-queue")      # run queued AI jobs now
     a = p.parse_args(argv)
@@ -68,8 +90,10 @@ def main(argv=None) -> int:
                 from .settlements.runner import draft_run
                 out = draft_run(conn, a.entity_id, date.fromisoformat(a.start), date.fromisoformat(a.end))
             elif a.cmd == "email":
-                from .mail import run as mail_run
-                out = mail_run(conn, a.from_dir, a.days)
+                out = check_email(conn, a.from_dir, a.days)
+            elif a.cmd == "match-deposits":
+                from .matching import run as match_deposits
+                out = match_deposits(conn, a.bank_tx_id)
             elif a.cmd == "read-doc":       # queue it for the local AI (one job at a time)
                 row = conn.execute("insert into ai_jobs (kind, priority, payload) values ('read_doc', 1, jsonb_build_object('document_id', %s::bigint)) returning id",
                                    (a.id,)).fetchone()

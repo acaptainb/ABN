@@ -66,5 +66,5 @@ def load_known(ctx: RuleContext) -> list[str]:
 
 def load_b3(ctx: RuleContext, params: dict):
     return ctx.q("""select id, posted_date, description, amount_cents, entity_id from bank_tx
-                     where category_id is null and abs(amount_cents) >= %(min)s and posted_date < current_date - %(age)s::int
+                     where category_id is null and not exists (select 1 from bank_tx_splits s where s.bank_tx_id = bank_tx.id) and abs(amount_cents) >= %(min)s and posted_date < current_date - %(age)s::int
                        and posted_date <= %(end)s""", {"min": int(params.get("min_amount_cents", 100000)), "age": int(params.get("age_days", 7))})
