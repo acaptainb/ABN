@@ -159,6 +159,12 @@ def run(conn, invoice_id: int, out: str | None, draft: bool) -> dict:
         Path(out).write_bytes(packet["pdf"])
     if not draft:
         return result
+    r = to_drafts(conn, lambda sender: message(sender, packet))
+    return r if "error" in r else {**result, **r, "to": packet["invoice"]["c_email"]}
+
+
+def to_drafts(conn, make, mailbox: str | None = None) -> dict:
+    """Saves make(sender address) as a draft in the company's mailbox (this one, else the first). Never sends. → {draft, mailbox} or {error}"""
     from .db import connect
     org = conn.execute("select app.org_id() o").fetchone()["o"]
     auto = conn.execute("select user_id from app.automation_users() where org_id = %s", (org,)).fetchone()
@@ -167,14 +173,14 @@ def run(conn, invoice_id: int, out: str | None, draft: bool) -> dict:
         return {"error": "This company has no active owner account to use its mailbox"}
     with connect(auto["user_id"]) as w:         # the mailbox password is readable only by the worker
         w.execute("select set_config('app.worker', '1', false)")
-        box = w.execute("select id, address, imap_host from mailboxes where active order by id limit 1").fetchone()
+        box = w.execute("select id, address, imap_host from mailboxes where active order by address is not distinct from %s desc, id limit 1", (mailbox,)).fetchone()
         pw = box and w.execute("select app.mailbox_secret(%s) p", (box["id"],)).fetchone()["p"]
     if not pw:
         return {"error": "No mailbox is connected (Admin → Email)"}
     try:
         with imaplib.IMAP4_SSL(box["imap_host"], timeout=60) as imap:
             imap.login(box["address"], pw)
-            save_draft(imap, message(box["address"], packet))
+            save_draft(imap, make(box["address"]))
     except Exception as e:  # noqa: BLE001
         return {"error": f"The draft couldn't be saved: {str(e)[:200]}"}
-    return {**result, "draft": True, "mailbox": box["address"], "to": packet["invoice"]["c_email"]}
+    return {"draft": True, "mailbox": box["address"]}
