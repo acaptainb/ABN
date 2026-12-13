@@ -148,6 +148,7 @@ def week_money(conn, start: date, end: date):
                             where b.status not in ('void','draft') and b.balance_cents > 0 and b.days_overdue > 0 order by b.days_overdue desc limit 10""").fetchall()
     waiting = conn.execute("""select count(*) n, coalesce(sum(l.revenue_cents), 0) c from valid_loads l where l.source = 'dispatch' and l.dispatch_status in ('delivered','completed')
                                and not exists (select 1 from invoice_lines x join invoices i on i.id = x.invoice_id where x.load_id = l.id and i.status <> 'void')""").fetchone()
+    factor = conn.execute("select name, reserve_cents, fees_this_year_cents fees, open_invoices n from factoring_balances where active or open_invoices > 0 order by name").fetchall()
     out = [section("The week", rows, ["", "Last week", "Week before", "Change"],
                    note="Loads count in the week they were picked up. Truck payments, insurance and repairs are monthly and are not in this table. "
                         "Owner-operators' fuel comes back out of their settlement, so it is not a cost here."),
@@ -155,6 +156,9 @@ def week_money(conn, start: date, end: date):
                    ["Truck", "Loads", "Revenue", "Fuel", "Left"], [f"/trucks/{t['id']}" for t in trucks]),
            section("Money owed to you", [["All unpaid invoices", money(owed["total"])], [f"Overdue ({n_of(owed['n'], 'invoice')})", money(owed["late"])],
                                          [f"Delivered, not invoiced ({n_of(waiting['n'], 'load')})", money(waiting["c"])]], links=["/finance/invoices"] * 3),
+           *([section("Factoring", [[x["name"], x["n"], money(x["reserve_cents"]), money(x["fees"])] for x in factor],
+                      ["Company", "Invoices not paid by the broker yet", "Reserve coming to you", "Fees this year"],
+                      note="Unpaid invoices above include the ones you sold, until the broker pays the factoring company.")] if factor else []),
            section("Longest overdue", [[r["invoice_number"], r["name"], n_of(r["days_overdue"], "day"), money(r["balance_cents"])] for r in late],
                    ["Invoice", "Customer", "Overdue", "Amount"], [f"/finance/invoices/{r['invoice_id']}" for r in late])]
     if not (now["loads"] or now["fuel"] or now["owner_fuel"] or before["loads"] or owed["total"]):
