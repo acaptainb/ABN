@@ -1,5 +1,6 @@
 import "server-only";
 import type { Q } from "../db";
+import { checkSql, limited } from "./sql-check";
 
 // Every tool is read-only and runs as the person asking (row-level security applies),
 // so the AI can never see or change more than that person could.
@@ -36,18 +37,6 @@ export const TOOL_DEFS: ToolDef[] = [
 
 export type ToolOutcome = { content: string; rows: Record<string, unknown>[]; sources: { label: string; href: string }[]; error?: boolean };
 
-const FORBIDDEN = /\b(set_config|current_setting|pg_[a-z_]+|dblink|lo_[a-z]+|copy|vacuum|pg_sleep|txid|nextval|setval|currval|grant|revoke|alter|drop|insert|update|delete|truncate|create|call|do|lock|listen|notify|prepare|execute|declare|refresh|security|reset|set)\b/i;
-const ALLOWED_APP_FUNCS = /\bapp\.(month_of|pay_percent|assignment_on|pay_for_load)\s*\(/gi;
-
-export function checkSql(sql: string): string | null {
-  const s = sql.replace(/--[^\n]*/g, " ").replace(/\/\*[\s\S]*?\*\//g, " ").trim();
-  if (!/^(select|with)\b/i.test(s)) return "Only SELECT or WITH queries are allowed.";
-  if (s.includes(";")) return "One statement only — remove semicolons.";
-  if (FORBIDDEN.test(s.replace(/'[^']*'/g, "''"))) return "That query uses something not allowed (settings, system catalogs, or a write).";
-  if (/\bapp\./i.test(s.replace(ALLOWED_APP_FUNCS, ""))) return "Only app.month_of, app.pay_percent, app.assignment_on and app.pay_for_load may be called.";
-  return null;
-}
-
 /** Records the rows point at, so answers can link to them. */
 function sourcesFrom(rows: Record<string, unknown>[]): { label: string; href: string }[] {
   const out = new Map<string, string>();
@@ -79,9 +68,9 @@ async function runToolInner(qRead: Q, name: string, input: Record<string, unknow
   {
     if (name === "run_sql") {
       const sql = String(input.sql ?? "");
-      const problem = checkSql(sql);
+      const problem = await checkSql(sql);
       if (problem) return { content: `Query rejected: ${problem}`, rows: [], sources: [], error: true };
-      const rows = await qRead<Record<string, unknown>>(`select * from (${sql}) abn_ai_q limit 200`);
+      const rows = await qRead<Record<string, unknown>>(limited(sql, 200));
       return { content: JSON.stringify({ row_count: rows.length, rows }), rows, sources: sourcesFrom(rows) };
     }
     if (name === "search_documents") {
@@ -108,30 +97,51 @@ async function runToolInner(qRead: Q, name: string, input: Record<string, unknow
 
 /** What the AI is told about the database (views first: they already apply the business rules). */
 export const SCHEMA_GUIDE = `
+Rules of the data:
+- month columns are the first day of the month (date). Months follow the pickup date for loads, posted date for bank, US Central date for fuel.
+- Count and sum loads from valid_loads, not loads: it leaves out voided imports, corrected duplicates and loads that don't count.
+- entities.active = false means a retired company, kept for history.
+- Rows you can't see are simply missing: say "I don't see…", not "there is none", when it may be a permission.
+
 Key views (prefer these; they apply ABN's business rules):
-- truck_month_pnl(truck_id, unit_no, entity_id, ownership, month date, gross_cents, owner_pay_cents, driver_pay_cents, fuel_cents, truck_payment_cents, insurance_cents, repairs_cents, trailer_cents, other_cents, recovered_cents, company_revenue_cents, company_costs_cents, truck_net_cents, eld_miles, loaded_miles, miles, diesel_gallons, mpg, load_count)
+- truck_month_pnl(truck_id, unit_no, entity_id, ownership 'company'|'owner_op', month, gross_cents, owner_pay_cents, driver_pay_cents, fuel_cents, truck_payment_cents, insurance_cents, repairs_cents, trailer_cents, other_cents, recovered_cents, company_revenue_cents, company_costs_cents, truck_net_cents, eld_miles, loaded_miles, miles, diesel_gallons, mpg, loaded_pct, load_count, loads_without_driver) — diesel_gallons and mpg are tractor fuel only (no reefer fuel or DEF)
 - truck_month_pnl_alloc(... same + overhead_share_cents)  — net after overhead = truck_net_cents - overhead_share_cents
 - entity_month_pnl(entity_id, month, gross_cents, owner_pay_cents, driver_pay_cents, fuel_cents, truck_payment_cents, insurance_cents, repairs_cents, trailer_cents, other_cents, recovered_cents, overhead_cents, net_cents, miles, load_count)
-- load_profit(load_id, entity_id, truck_id, person_id, customer_id, pu_date, month, load_number, origin_city, origin_state, dest_city, dest_state, loaded_miles, revenue_cents, pay_cents, expense_cents, fuel_share_cents, revenue_status 'estimated'|'pending'|'final')
+- month_overhead(month, entity_id, overhead_cents) — costs not tied to a truck
+- valid_loads(same columns as loads)
+- load_profit(load_id, entity_id, truck_id, person_id, customer_id, pu_date, month, load_number, origin_city, origin_state, dest_city, dest_state, loaded_miles, revenue_cents, pay_cents, expense_cents, fuel_share_cents, revenue_status 'estimated'|'pending'|'final'|'none') — profit = revenue_cents - pay_cents - expense_cents - fuel_share_cents
+- load_pay(load_id, truck_id, entity_id, pu_date, revenue_cents, driver_pct, owner_pct, driver_pay_cents, owner_pay_cents, people_on_truck, has_fill_in) ; load_payees(load_id, person_id, role, seat, is_fill_in) — who is paid for each load
+- load_chain(load_id, truck_id, pu_date, del_date, loaded_miles, revenue_cents, deadhead_miles, truck_days) — empty miles before each load
+- month_in_transit_bridge(entity_id, month, booked_cents, in_transit_start_cents, in_transit_end_cents, in_transit_end_loads, delivered_cents, cash_cents, receivable_change_cents) — why booked revenue and cash differ: booked + start - end = delivered; delivered - cash = change in what customers owe
+- cash_vs_booked(entity_id, month, booked_cents, cash_cents, uncollected_cents)
 - invoice_balances(invoice_id, invoice_number, customer_id, entity_id, issue_date, due_date, status, total_cents, paid_cents, balance_cents, days_overdue, display_status 'draft'|'sent'|'partial'|'overdue'|'paid'|'void')
-- owner_recovery(truck_id, unit_no, month, paid_chargeable_cents, expected_recurring_cents, recovered_cents, short_cents, recovery_pct)
+- broker_scorecard(customer_id, name, mc, payment_terms_days, loads, revenue_cents, invoices, invoices_paid, avg_days_to_pay, avg_days_late, paid_on_time_pct, open_cents, overdue_cents, short_pay_loads, short_pay_cents) — last 365 days
+- owner_recovery(truck_id, unit_no, entity_id, month, paid_chargeable_cents, expected_recurring_cents, recovered_cents, short_cents, recovery_pct)
+- person_month_cost(person_id, month, gross_cents, pay_cents, deductions_cents, additions_cents, net_cents, ledger_balance_cents)
+- person_ledger_running(person_id, ts, type, amount_cents, origin, note, balance_cents)  — + means the person owes the company, - means the company owes them (origin 'escrow' = deposit held)
 - truck_status_now(truck_id, unit_no, status 'on_load'|'available'|'maintenance'|'out_of_service'|'inactive', active_load_id, load_number, dispatch_status, drivers)
+- truck_last_position(truck_id, unit_no, ts, lat, lon, speed_mph, heading)
+- maintenance_forecast(plan_id, truck_id, unit_no, kind, title, odometer, next_due_miles, miles_left, next_due_on, days_left, status, miles_per_day, est_due_on)
 - expirations(kind 'truck'|'person'|'document', ref_id, label, item, expires_on)
-- ifta_by_state(quarter, state, miles, gallons)
-- person_ledger_running(person_id, ts, type, amount_cents, balance_cents)  — + means the person owes the company
+- ifta_by_entity(quarter, entity_id, entity, usdot, state, miles, gallons) — IFTA is filed per company; ifta_by_truck adds truck_id, unit_no; ifta_by_state is the whole fleet
+- bank_tx_lines(bank_tx_id, split_id, posted_date, description, payee, amount_cents (negative = money out), category_id, entity_id, truck_id, person_id, load_id, is_personal) — use this, not bank_tx, for money by category or truck: split payments are already divided
+- data_freshness(source, latest_date, last_import) — how current each source is
 Key tables:
-- trucks(id, unit_no, entity_id, ownership, status, make, model, year, vin, registration_expires, insurance_expires, inspection_expires, odometer, active)
-- people(id, full_name, aliases, role 'driver'|'owner', status, entity_id, phone, license_expires, medical_card_expires, active)
-- truck_assignments(truck_id, person_id, seat, pay_tier_id, start_date, end_date)
-- entities(id, name, short_name) — the LLCs
-- customers(id, name, kind, mc, payment_terms_days)
-- loads(id, load_number, trip_id, source, customer_id, entity_id, truck_id, person_id, pu_date, del_date, origin_city, origin_state, dest_city, dest_state, loaded_miles, revenue_cents, status, dispatch_status, delivered_at)
-- load_stops(load_id, seq, kind, city, state, appt_start, appt_end, arrived_at, departed_at)
+- trucks(id, unit_no, entity_id, ownership, status, make, model, year, vin, plate, registration_expires, insurance_expires, inspection_expires, odometer, active) ; trailers(id, number, type, truck_id)
+- people(id, full_name, aliases, role 'driver'|'owner', status, entity_id, phone, hire_date, license_expires, medical_card_expires, active)
+- truck_assignments(truck_id, person_id, seat, pay_tier_id, start_date, end_date) ; pay_tiers(id, label, role, percent, basis, rate_cents)
+- entities(id, name, short_name, usdot, mc, active) — the LLCs
+- customers(id, name, kind, mc, payment_terms_days, fmcsa_status)
+- loads(id, load_number, trip_id, source, customer_id, entity_id, truck_id, person_id, pu_date, del_date, origin_city, origin_state, dest_city, dest_state, loaded_miles, revenue_cents, rate_con_cents, short_pay_reason, status, dispatch_status, delivered_at, reefer_temp_f, pod_verified, pod_hold_pay)
+- load_stops(load_id, seq, kind 'pickup'|'delivery', facility, city, state, appt_start, appt_end, arrived_at, departed_at, eta, risk, result, late_min)
 - load_expenses(load_id, kind, amount_cents, paid_by, billable, reimburse)
-- fuel_tx(truck_id, person_id, ts, merchant, city, state, product, gallons, amount_cents, card_last4)
-- bank_tx(posted_date, description, payee, amount_cents (negative = money out), category_id, truck_id, entity_id, is_personal) ; categories(id, name, kind, pnl_bucket)
-- settlements(id, person_id, truck_id, period_start, period_end, gross_cents, pay_cents, deductions_cents, net_cents, status) ; settlement_lines
-- alerts(id, rule_code, severity, title, status 'open'|'explained'|'confirmed', amount_cents, truck_id, person_id, created_at)
+- fuel_tx(truck_id, person_id, ts, merchant, city, state, product, gallons, tractor_gal, reefer_gal, def_gal, unit_price_cents, amount_cents, card_last4)
+- toll_tx(truck_id, ts, agency, plaza, state, amount_cents) — detail only; the cost itself is already in the bank numbers
+- categories(id, name, kind 'revenue'|'cost'|'transfer', pnl_bucket) ; recurring_costs(id, truck_id, person_id, type, amount_cents, frequency, charge_to, start_date, end_date, target_cap_cents) ; recurring_cost_taken(recurring_cost_id, taken_cents)
+- settlements(id, person_id, truck_id, entity_id, period_start, period_end, gross_cents, pay_cents, additions_cents, deductions_cents, net_cents, status 'draft'|'reviewed'|'approved'|'paid'|'void', team_split) ; settlement_lines(settlement_id, type, label, load_id, amount_cents, pay_cents, confirm_state, origin)
+- service_records(truck_id, kind, title, opened_on, closed_on, odometer, shop_id, cost_cents) ; shops(id, name, city, state)
+- alerts(id, rule_code, severity, title, status 'open'|'explained'|'confirmed', amount_cents, truck_id, person_id, created_at) ; insights(kind, severity, title, body, amount_cents, is_estimate, status)
 - documents(id, title, category, doc_type, truck_id, person_id, load_id, expires_on)
-Allowed helper functions: app.month_of(date) → first of month.
+Helper functions: app.month_of(date) → first of month; app.truck_performance_cached(days) → (truck_id, unit_no, loads, revenue_cents, profit_cents, loaded_miles, deadhead_miles, deadhead_pct, busy_days, utilization_pct, profit_per_day_cents, revenue_per_mile_cents, on_time_pct).
+Ordinary SQL functions (sum, avg, round, date_trunc, to_char, string_agg, window functions…) work; system tables and settings don't.
 `;
