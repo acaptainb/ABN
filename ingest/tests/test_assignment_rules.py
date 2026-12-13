@@ -93,3 +93,12 @@ def test_suggestions_put_expired_trucks_with_the_blocked_ones(db):  # noqa: F811
     assert got[db.t2]["blockers"] == [] and len(got[db.t2]["warnings"]) == 1
     order = list(got)
     assert order.index(db.t2) < order.index(db.t1)
+
+
+def test_suggestions_name_the_owner_operator_as_driver(db):  # noqa: F811
+    db.c.execute("update truck_assignments set start_date = %s where truck_id = %s", (T - timedelta(days=100), db.t1))
+    load = new_load(db)
+    for role in ("owner", "driver"):
+        db.c.execute("update people set role = %s where id in (select person_id from truck_assignments where truck_id = %s)", (role, db.t1))
+        row = db.q("select drivers, person_id from app.suggest_trucks(%s) where truck_id = %s", load, db.t1)[0]
+        assert row["drivers"] and row["person_id"], role

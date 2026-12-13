@@ -5,6 +5,7 @@ import { allowAndAssignLoad, assignTruck } from "../../actions";
 export type Suggestion = {
   truck_id: number; unit_no: string; drivers: string | null; person_id: number | null; from_where: string; from_source: string | null;
   empty_miles: number | null; eta_pickup: Date | null; can_make_it: boolean | null; blockers: string[]; warnings: string[]; profit_per_day_cents: number | null;
+  expired: boolean;   // a paper is expired by pickup: only the owner can allow it. Other blockers (busy on another load) are the dispatcher's call
 };
 
 /** Ranked trucks for this load (plain rules — distance, conflicts, expiring papers; the dispatcher decides). */
@@ -45,7 +46,7 @@ export function Suggestions({
             </td>
             <td style={{ verticalAlign: "top" }}>
               {canEdit && s.truck_id !== currentTruck && (
-                s.blockers.length > 0 ? (
+                s.expired ? (
                   isOwner ? (
                     <form action={allowAndAssignLoad} className="stack" style={{ gap: 4, minWidth: 180 }}>
                       <input type="hidden" name="load_id" value={loadId} />
@@ -60,7 +61,7 @@ export function Suggestions({
                   )
                 ) : (
                   <form action={assignTruck.bind(null, loadId, s.truck_id, s.person_id)}>
-                    <button className="small" title="Assign this truck and its driver">Assign</button>
+                    <button className="small" title={s.blockers.length ? "Has a conflict: check before assigning" : "Assign this truck and its driver"}>Assign</button>
                   </form>
                 )
               )}
