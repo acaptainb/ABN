@@ -105,3 +105,14 @@ def test_lane_below_break_even():
     out = lane_floor([lane], 200.0)
     assert out[0]["amount_cents"] == 80_000 and "$1.80/mile" in out[0]["title"] and "$2.00" in out[0]["title"]
     assert lane_floor([lane], 180.0) == [] and lane_floor([{**lane, "loads": 2}], 200.0) == [] and lane_floor([lane], None) == []
+
+
+def test_fuel_files_without_times_say_nothing_about_hours():
+    from datetime import datetime, timezone
+
+    from ingest.insights import card_clusters, off_hours_fuel
+    midnight = datetime(2026, 11, 3, 6, tzinfo=timezone.utc)          # 00:00 company time
+    fills = [dict(id=i, ts=midnight, merchant="TA", city="Joliet", state="IL", truck_id=i, unit_no=str(i), card_last4="1", gallons=100, amount_cents=1, far_miles=None) for i in (1, 2)]
+    assert card_clusters(fills) == []
+    fill = dict(id=1, local_ts=datetime(2026, 11, 3), truck_id=1, unit_no="1", merchant="TA", city="Joliet", state="IL", amount_cents=1, gallons=100, on_load=False)
+    assert off_hours_fuel([fill]) == [] and len(off_hours_fuel([{**fill, "local_ts": datetime(2026, 11, 3, 1, 30)}])) == 1

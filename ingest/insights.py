@@ -26,6 +26,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from . import names
+from .rules.visits import date_only
 
 Finding = dict  # kind, category, severity, title, body, evidence, amount_cents, is_estimate, link, truck_id, person_id, key
 
@@ -148,7 +149,7 @@ def mpg_drift(weeks: list[dict], min_weeks: int = 6, z_cut: float = -2.0, drop_c
 
 def card_clusters(fills: list[dict], window_min: int = 20) -> list[Finding]:
     """fills: id, ts, merchant, city, state, truck_id, unit_no, card_last4, gallons, amount_cents, far_miles (truck's GPS distance at that time, or None)."""
-    fills = sorted(fills, key=lambda x: x["ts"])
+    fills = sorted((x for x in fills if not date_only(x)), key=lambda x: x["ts"])      # without a time, "within minutes" means nothing
     out, seen = [], set()      # seen: fills already reported, so A+B+C isn't reported again as B+C
     for i, a in enumerate(fills):
         if a["id"] in seen:
@@ -182,7 +183,7 @@ def off_hours_fuel(fills: list[dict]) -> list[Finding]:
     out = []
     for x in fills:
         t: datetime = x["local_ts"]
-        night = t.hour < 4
+        night = t.hour < 4 and (t.hour, t.minute, t.second) != (0, 0, 0)       # midnight sharp: the file had no time
         weekend = t.weekday() >= 5
         if (night or weekend) and not x["on_load"]:
             out.append({
@@ -377,7 +378,10 @@ def collect(conn) -> list[Finding]:
         select f.id, (f.ts at time zone 'America/Chicago') local_ts, f.truck_id, t.unit_no, f.merchant, f.city, f.state, f.amount_cents, f.gallons,
                exists (select 1 from loads l where l.truck_id = f.truck_id and l.dispatch_status <> 'cancelled'
                         and (f.ts at time zone 'America/Chicago')::date between l.pu_date - 1 and coalesce(l.del_date, l.pu_date) + 1) on_load
-          from fuel_tx f join trucks t on t.id = f.truck_id where f.ts > now() - interval '45 days'"""))
+          from fuel_tx f join trucks t on t.id = f.truck_id where f.ts > now() - interval '45 days'
+           -- "no load" means something only when this truck's loads are being entered
+           and exists (select 1 from valid_loads l where l.truck_id = f.truck_id and l.pu_date < f.ts::date)
+           and exists (select 1 from valid_loads l where l.truck_id = f.truck_id and l.pu_date > f.ts::date)"""))
     found += expense_spikes(q("""
         select c.id category_id, c.name category, date_trunc('month', b.posted_date)::date as month, sum(-b.amount_cents) as cents
           from bank_tx_lines b join categories c on c.id = b.category_id left join import_batches ib on ib.id = b.batch_id
@@ -398,13 +402,15 @@ def collect(conn) -> list[Finding]:
         select c.truck_id, c.unit_no, c.month as month, coalesce(p.truck_net_cents - coalesce(p.overhead_share_cents, 0), 0) prev_cents,
                c.truck_net_cents - coalesce(c.overhead_share_cents, 0) cur_cents
           from truck_month_pnl_alloc c left join truck_month_pnl_alloc p on p.truck_id = c.truck_id and p.month = c.month - interval '1 month'
-         where c.month = date_trunc('month', current_date) - interval '1 month'
+         where c.month = date_trunc('month', current_date) - interval '1 month' and c.load_count > 0 and p.load_count > 0       -- not a month that wasn't entered
            -- an owner-operator's costs come back when the settlement is approved: until both months are, the two can't be compared
            and (c.ownership <> 'owner_op' or (c.recovered_cents > 0 and p.recovered_cents > 0))"""))
     found += idle_trucks(q("""
         select tp.truck_id, tp.unit_no, tp.utilization_pct, tp.busy_days, t.status
           from app.truck_performance(30) tp join trucks t on t.id = tp.truck_id
-         where t.in_service_date is null or t.in_service_date < current_date - 30"""))
+         where (t.in_service_date is null or t.in_service_date < current_date - 30)
+           and exists (select 1 from valid_loads l where l.entity_id = t.entity_id and l.pu_date < current_date - 30)       -- loads haven't been entered that long
+        """))
     found += repairs(q("""
         select r.id, r.truck_id, t.unit_no, r.kind, r.title, r.opened_on, r.cost_cents
           from service_records r join trucks t on t.id = r.truck_id where r.opened_on > current_date - 180"""))
