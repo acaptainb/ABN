@@ -16,7 +16,7 @@ function parseValue(f: Field, raw: FormDataEntryValue | null, all: FormData): un
   if (f.type === "bool") return all.get(f.name) === "on";
   if (f.type === "perms") return all.getAll(f.name).map(String).filter((x) => /^[a-z_]+\.(view|create|edit|approve|manage)$/.test(x));
   const v = raw == null ? "" : String(raw).trim();
-  if (v === "") return null;
+  if (v === "") return f.type === "tags" ? [] : null;
   switch (f.type) {
     case "number": case "percent": {
       const n = Number(v.replace(/[,%\s]/g, ""));
@@ -82,6 +82,7 @@ export async function saveRecord(key: string, id: string | null, fd: FormData) {
         if (!id && f.editOnly) continue;
         const v = parseValue(f, fd.get(f.name), fd);
         if (f.required && (v == null || v === "")) throw new UserError(`${f.label} is required`);
+        if (!id && v === null) continue;
         cols.push(f.name);
         vals.push(v);
       }

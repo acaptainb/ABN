@@ -177,7 +177,7 @@ export default async function InboxItem(props: PageProps<"/inbox/[id]">) {
               ) : canAct && d.opts ? (
                 <div>
                   <p className="small muted">Check and correct anything below, then create the load. The document is attached to it automatically.</p>
-                  <LoadForm action={saveLoad.bind(null, null)} submit="Approve — create load" {...d.opts}
+                  <LoadForm key={`customer-${it.suggestions.customer_id ?? "none"}`} action={saveLoad.bind(null, null)} submit="Approve — create load" {...d.opts}
                     hidden={{ inbox_id: String(id), document_id: it.document_id ? String(it.document_id) : "" }}
                     initial={{
                       load_number: x.load_number ?? "", customer_id: it.suggestions.customer_id ?? null, entity_id: d.opts.entities.length === 1 ? d.opts.entities[0].id : null,

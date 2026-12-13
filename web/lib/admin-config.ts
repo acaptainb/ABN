@@ -124,7 +124,6 @@ export const SECTIONS: Section[] = [
       { name: "entity_id", label: "Company", type: "ref", ref: ENTITY, required: true, list: true },
       { name: "phone", label: "Phone", type: "text" },
       { name: "email", label: "Email", type: "text" },
-      { name: "verified_domains", label: "Verified email domains", type: "tags", hint: "Comma-separated broker domains (e.g. tql.com) for anti-spoofing" },
       { name: "hire_date", label: "Hire date", type: "date", required: true },
       { name: "license_number", label: "CDL number", type: "text" },
       { name: "license_state", label: "CDL state", type: "text" },

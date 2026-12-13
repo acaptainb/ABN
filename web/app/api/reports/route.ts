@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getUser } from "@/lib/auth";
+import { getUser, has } from "@/lib/auth";
 import { withUser } from "@/lib/db";
 
 const csv = (rows: Record<string, unknown>[]) => {
@@ -17,6 +17,7 @@ const csv = (rows: Record<string, unknown>[]) => {
 export async function GET(req: NextRequest) {
   const u = await getUser();
   if (!u) return NextResponse.json({ error: "sign in" }, { status: 401 });
+  if (!has(u, "reports.view", "finance.view")) return NextResponse.json({ error: "You don't have access to reports" }, { status: 403 });
   const p = req.nextUrl.searchParams;
   const co = p.get("co") ? Number(p.get("co")) : null;
   let rows: Record<string, unknown>[] = [], name = "report";
