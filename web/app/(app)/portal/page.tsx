@@ -3,7 +3,7 @@ import { date, dateTime, moneyExact, timeOnly } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
 import { LiveRefresh } from "@/components/Live";
 import { STATUS_LABEL, type LoadStatus } from "@/lib/dispatch";
-import { StopButtons, UploadPaper } from "./DriverTools";
+import { OutboxBanner, StopButtons, UploadPaper } from "./DriverTools";
 import { driverNote } from "./actions";
 
 export const metadata = { title: "My work" };
@@ -61,6 +61,7 @@ export default async function Portal() {
     <div className="portal">
       <LiveRefresh topics={["loads", "documents"]} wait={1500} />
       <PageHeader title={`Hi, ${u.name.split(" ")[0]}`} showFilters={false} />
+      <OutboxBanner />
 
       {missingPod.length > 0 && (
         <div className="notice" style={{ marginBottom: 12 }}>Please send the signed BOL/POD for: {missingPod.map((r) => r.ref).join(", ")}</div>

@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Weekly automated scratch-DB restore drill for ABN encrypted restic backups.
+# Restores the latest snapshot's pg_dump into a temporary database, verifies core
+# table row counts, drops the scratch DB, and alerts the owner on Telegram if anything fails.
+#
+# Required env:
+#   RESTIC_REPOSITORY      restic repo URL
+#   RESTIC_PASSWORD_FILE   path to restic passphrase file (or RESTIC_PASSWORD)
+#   PGADMIN_URL            superuser/createdb connection URL to local Postgres (default: postgres://localhost:5432/postgres)
+# Optional env:
+#   TELEGRAM_BOT_TOKEN / TELEGRAM_OWNER_CHAT_ID
+#   NOTIFY_ON_OK=1         also send a Telegram confirmation on success
+
+PGADMIN_URL="${PGADMIN_URL:-postgres://localhost:5432/postgres}"
+SCRATCH_DB="abn_restore_drill_$(date '+%Y%m%d_%H%M%S')"
+TMP_DIR="$(mktemp -d)"
+
+notify_telegram() {
+  local text="$1"
+  if [ -n "${TELEGRAM_BOT_TOKEN:-}" ] && [ -n "${TELEGRAM_OWNER_CHAT_ID:-}" ]; then
+    curl -fsS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+      -d "chat_id=${TELEGRAM_OWNER_CHAT_ID}" \
+      --data-urlencode "text=${text}" >/dev/null || true
+  fi
+}
+
+cleanup() {
+  local rc=$?
+  psql "$PGADMIN_URL" -v ON_ERROR_STOP=0 -c "DROP DATABASE IF EXISTS \"$SCRATCH_DB\" WITH (FORCE);" >/dev/null 2>&1 || true
+  rm -rf "$TMP_DIR"
+  if [ "$rc" -ne 0 ]; then
+    notify_telegram "ABN WEEKLY RESTORE DRILL FAILED (exit $rc) on $(hostname) at $(date -u '+%Y-%m-%d %H:%M UTC'). Verify backups now!"
+  fi
+}
+trap cleanup EXIT
+
+command -v restic >/dev/null 2>&1 || { echo "error: restic is required" >&2; exit 1; }
+command -v pg_restore >/dev/null 2>&1 || { echo "error: pg_restore is required" >&2; exit 1; }
+command -v psql >/dev/null 2>&1 || { echo "error: psql is required" >&2; exit 1; }
+
+if [ -z "${RESTIC_REPOSITORY:-}" ]; then
+  echo "error: RESTIC_REPOSITORY is not set" >&2
+  exit 1
+fi
+
+echo "[$(date -Is)] Checking restic repository integrity (subset)..."
+restic check --read-data-subset=5%
+
+echo "[$(date -Is)] Restoring latest abn.pgdump from restic into $TMP_DIR..."
+restic restore latest --tag abn-nightly --include "*abn.pgdump" --target "$TMP_DIR"
+
+DUMP_PATH="$(find "$TMP_DIR" -name 'abn.pgdump' -type f | head -n 1)"
+if [ -z "$DUMP_PATH" ]; then
+  echo "error: abn.pgdump not found inside latest restic snapshot" >&2
+  exit 1
+fi
+
+echo "[$(date -Is)] Creating scratch DB $SCRATCH_DB..."
+psql "$PGADMIN_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"$SCRATCH_DB\";"
+
+SCRATCH_URL="${PGADMIN_URL%/*}/$SCRATCH_DB"
+echo "[$(date -Is)] Running pg_restore into $SCRATCH_DB..."
+pg_restore --no-owner --no-privileges --exit-on-error --dbname="$SCRATCH_URL" "$DUMP_PATH"
+
+echo "[$(date -Is)] Verifying core tables..."
+COUNTS="$(psql "$SCRATCH_URL" -t -A -v ON_ERROR_STOP=1 -c "
+  SELECT format('orgs=%s entities=%s trucks=%s people=%s loads=%s docs=%s settlements=%s',
+    (SELECT count(*) FROM orgs),
+    (SELECT count(*) FROM entities),
+    (SELECT count(*) FROM trucks),
+    (SELECT count(*) FROM people),
+    (SELECT count(*) FROM loads),
+    (SELECT count(*) FROM documents),
+    (SELECT count(*) FROM settlements));
+")"
+echo "[$(date -Is)] Verified scratch restore: $COUNTS"
+
+if [ "${NOTIFY_ON_OK:-0}" = "1" ]; then
+  notify_telegram "ABN weekly restore drill PASSED on $(hostname): $COUNTS"
+fi
