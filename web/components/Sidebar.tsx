@@ -28,7 +28,7 @@ const SECTIONS: { label: string; items: Item[] }[] = [
     { href: "/finance/invoices", label: "Invoices", icon: IconFileInvoice, perms: ["finance.view"] },
     { href: "/expenses", label: "Expenses", icon: IconReceipt, perms: ["finance.view"] },
     { href: "/settlements", label: "Settlements", icon: IconCash, perms: ["settlements.view"] },
-    { href: "/reports", label: "Reports", icon: IconChartBar, perms: ["reports.view"] },
+    { href: "/reports", label: "Reports", icon: IconChartBar, perms: ["reports.view", "dispatch.view", "finance.view"] },
     { href: "/imports", label: "Imports", icon: IconFileImport, perms: ["imports.view", "imports.create"] },
   ]},
   { label: "Company", items: [

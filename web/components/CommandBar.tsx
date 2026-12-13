@@ -41,6 +41,8 @@ const ITEMS: CmdItem[] = [
   { label: "Executive Dashboard", href: "/", group: "Operations", keywords: "overview home kpi profit", perms: ["dashboard.view"], icon: LayoutDashboard },
   { label: "Dispatch Board", href: "/dispatch", group: "Operations", keywords: "loads active board", perms: ["dispatch.view"], icon: Route },
   { label: "All Loads", href: "/dispatch/loads", group: "Operations", keywords: "freight shipments history", perms: ["dispatch.view", "finance.view"], icon: ClipboardList },
+  { label: "Facilities & Geofences", href: "/dispatch/facilities", group: "Operations", keywords: "pins shippers receivers docks", perms: ["dispatch.view", "fleet.view"], icon: Map },
+  { label: "Dispatch & Billing Reconciliation", href: "/dispatch/reconcile", group: "Operations", keywords: "unbilled mismatches unmatched", perms: ["dispatch.view", "finance.view"], icon: ClipboardList },
   { label: "Live Fleet Map", href: "/map", group: "Operations", keywords: "gps tracking maplibre", perms: ["fleet.view", "dispatch.view"], icon: Map },
   { label: "AI Inbox", href: "/inbox", group: "Operations", keywords: "rate con email ocr review", perms: ["dispatch.view", "finance.view"], icon: Inbox },
   { label: "Fleet & Trucks", href: "/trucks", group: "Operations", keywords: "units tractor equipment", perms: ["fleet.view", "dispatch.view"], icon: Truck },
@@ -49,6 +51,7 @@ const ITEMS: CmdItem[] = [
   { label: "Document Center", href: "/documents", group: "Operations", keywords: "bol pod insurance files", perms: ["documents.view"], icon: FileText },
   { label: "Alerts & Fraud Rules", href: "/alerts", group: "Operations", keywords: "f5 fuel fraud leaks", perms: ["alerts.view"], icon: AlertTriangle },
   { label: "Insights & Scorecards", href: "/insights", group: "Operations", keywords: "mpg drift performance", perms: ["dashboard.view", "reports.view", "finance.view", "maintenance.view"], icon: Lightbulb },
+  { label: "Keep vs. Replace Truck ROI", href: "/insights?tab=roi", group: "Operations", keywords: "repairs downtime replacement roi", perms: ["dashboard.view", "reports.view", "finance.view", "maintenance.view"], icon: Lightbulb },
   { label: "ABN AI Assistant", href: "/ai", group: "Operations", keywords: "ask sql local ollama", perms: ["ai.view"], icon: Bot },
 
   { label: "Fuel & Cards", href: "/fuel", group: "Money", keywords: "tcs mudflap mpg diesel", perms: ["fleet.view", "finance.view"], icon: Fuel },
@@ -56,13 +59,15 @@ const ITEMS: CmdItem[] = [
   { label: "Payments Received", href: "/finance/payments", group: "Money", keywords: "deposits remittances", perms: ["finance.view"], icon: DollarSign },
   { label: "Expenses & Bank", href: "/expenses", group: "Money", keywords: "categorize transactions", perms: ["finance.view"], icon: DollarSign },
   { label: "Settlements", href: "/settlements", group: "Money", keywords: "driver pay statements", perms: ["settlements.view"], icon: DollarSign },
-  { label: "Reports & IFTA", href: "/reports", group: "Money", keywords: "cpa export pnl lanes", perms: ["reports.view"], icon: BarChart3 },
+  { label: "Reports & IFTA", href: "/reports", group: "Money", keywords: "cpa export pnl lanes", perms: ["reports.view", "dispatch.view", "finance.view"], icon: BarChart3 },
+  { label: "Scheduled Reports", href: "/reports?r=scheduled", group: "Money", keywords: "daily ops weekly money month close ifta pdf", perms: ["reports.view", "dispatch.view", "finance.view"], icon: BarChart3 },
   { label: "Imports", href: "/imports", group: "Money", keywords: "csv upload tcs mudflap bank", perms: ["imports.view", "imports.create"], icon: FileSpreadsheet },
 
   { label: "New Load", href: "/dispatch/loads/new", group: "Actions", keywords: "create dispatch rate con", perms: ["dispatch.create", "dispatch.edit"], icon: Plus },
   { label: "New Invoice", href: "/finance/invoices/new", group: "Actions", keywords: "bill broker customer", perms: ["finance.create", "finance.edit"], icon: Plus },
   { label: "Notifications", href: "/notifications", group: "Company", keywords: "bell unread", icon: AlertTriangle },
   { label: "Company Admin", href: "/admin", group: "Company", keywords: "settings users roles email", perms: ["settings.view", "settings.edit", "fleet.edit", "drivers.edit", "finance.edit", "settlements.manage", "employees.view", "employees.manage"], icon: Settings },
+  { label: "Preferences & Thresholds", href: "/admin/preferences", group: "Company", keywords: "timezone detention geofence reports schedule", perms: ["settings.view", "settings.edit"], icon: Settings },
   { label: "Account & Security", href: "/account", group: "Company", keywords: "password 2fa sessions", icon: Building2 },
 ];
 
