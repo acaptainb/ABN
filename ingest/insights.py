@@ -13,6 +13,8 @@ one a person dismissed stays dismissed.
   profit_change      a truck's month profit moved a lot from the month before
   idle_truck         a truck that sat without loads most of the last 30 days
   repeat_repair      the same repair on the same truck within 90 days
+  broker_slow_pay    a broker paying clearly later than it used to, or paying loads short
+  lane_rate_floor    a lane whose rate per mile (empty miles included) is below what a mile costs
   repair_cost_rising repairs on a truck costing far more than the 90 days before
 """
 from __future__ import annotations
@@ -34,6 +36,57 @@ def money(c) -> str:
 
 
 # ───────────── detectors (pure) ─────────────
+def broker_drift(invoices: list[dict], shorts: list[dict], later_by: int = 7, min_each: int = 3) -> list[Finding]:
+    """invoices: customer_id, name, terms, days_to_pay, recent (paid in the last 60 days?) — paid ones only.
+    shorts: customer_id, name, loads, short_cents (last 90 days)."""
+    out = []
+    by: dict[int, list[dict]] = {}
+    for x in invoices:
+        by.setdefault(x["customer_id"], []).append(x)
+    for cid, xs in by.items():
+        new, old = ([f(x["days_to_pay"]) for x in xs if bool(x["recent"]) is want] for want in (True, False))
+        if len(new) < min_each or len(old) < min_each:
+            continue
+        now, before, terms = st.median(new), st.median(old), f(xs[0]["terms"])      # the middle one: a single stuck invoice isn't a trend
+        if now >= before + later_by and now > terms:
+            out.append({
+                "kind": "broker_slow_pay", "category": "profit", "severity": "high" if now >= terms + 30 else "warn",
+                "title": f"{xs[0]['name']} now pays in {now:.0f} days (was {before:.0f}, terms {terms:.0f})",
+                "body": f"Middle of {len(new)} invoices paid in the last 60 days, against {len(old)} before that. Call them before booking more loads.",
+                "amount_cents": None, "is_estimate": False, "evidence": {"customer_id": cid, "days_now": now, "days_before": before, "terms": terms},
+                "link": "/reports?r=brokers", "key": f"slowpay:{cid}"})
+    for x in shorts:
+        if x["loads"] >= 2:
+            out.append({
+                "kind": "broker_slow_pay", "category": "profit", "severity": "warn",
+                "title": f"{x['name']} paid {x['loads']} loads short in 90 days ({money(x['short_cents'])})",
+                "body": "The final pay was below the rate confirmation. Check the reason on each load and dispute what isn't right.",
+                "amount_cents": int(f(x["short_cents"])), "is_estimate": False, "evidence": {"customer_id": x["customer_id"], "loads": x["loads"]},
+                "link": "/reports?r=brokers", "key": f"shortpay:{x['customer_id']}"})
+    return out
+
+
+def lane_floor(lanes: list[dict], cost_cents, miles, min_loads: int = 3, min_miles: int = 5000) -> list[Finding]:
+    """lanes: lane, loads, revenue_cents, miles (loaded + empty before) on company trucks. cost and miles: the same trucks, last 3 full months."""
+    if f(miles) < min_miles or f(cost_cents) <= 0:
+        return []
+    floor = f(cost_cents) / f(miles)
+    out = []
+    for x in lanes:
+        if x["loads"] < min_loads or "?" in x["lane"] or f(x["miles"]) <= 0:
+            continue
+        rate = f(x["revenue_cents"]) / f(x["miles"])
+        if rate < floor * 0.98:                       # within 2%: too close to call
+            out.append({
+                "kind": "lane_rate_floor", "category": "profit", "severity": "warn",
+                "title": f"Lane {x['lane']} pays ${rate / 100:.2f}/mile; a mile costs ${floor / 100:.2f}",
+                "body": f"{x['loads']} loads in the last 90 days, empty miles included. Ask at least ${floor / 100:.2f} per total mile on this lane.",
+                "amount_cents": int((floor - rate) * f(x["miles"])), "is_estimate": True,
+                "evidence": {"rate_per_mile_cents": round(rate, 1), "cost_per_mile_cents": round(floor, 1), "loads": x["loads"], "miles": f(x["miles"])},
+                "link": "/reports?r=lanes", "key": f"lanefloor:{x['lane']}"})
+    return out
+
+
 def ewma(xs: list[float], alpha: float = 0.3) -> float:
     m = xs[0]
     for x in xs[1:]:
@@ -317,6 +370,22 @@ def collect(conn) -> list[Finding]:
     found += repairs(q("""
         select r.id, r.truck_id, t.unit_no, r.kind, r.title, r.opened_on, r.cost_cents
           from service_records r join trucks t on t.id = r.truck_id where r.opened_on > current_date - 180"""))
+    found += broker_drift(q("""
+        select b.customer_id, c.name, c.payment_terms_days terms, paid.on_date - b.issue_date days_to_pay, paid.on_date > current_date - 60 recent
+          from invoice_balances b join customers c on c.id = b.customer_id
+          join lateral (select max(p.received_on) on_date from payment_allocations a join customer_payments p on p.id = a.payment_id where a.invoice_id = b.invoice_id) paid on true
+         where b.display_status = 'paid' and paid.on_date > current_date - 240"""), q("""
+        select c.id customer_id, c.name, count(*)::int loads, sum(l.rate_con_cents - l.revenue_cents)::bigint short_cents
+          from valid_loads l join customers c on c.id = l.customer_id
+         where l.pu_date > current_date - 90 and l.rate_con_cents > l.revenue_cents group by 1, 2"""))
+    fleet = q("""select sum(company_costs_cents + coalesce(overhead_share_cents, 0)) cost, sum(miles) miles from truck_month_pnl_alloc
+                  where ownership = 'company' and month >= date_trunc('month', current_date) - interval '3 months' and month < date_trunc('month', current_date)""")[0]
+    found += lane_floor(q("""
+        select coalesce(l.origin_state, '?') || '→' || coalesce(l.dest_state, '?') lane, count(*)::int loads, sum(l.revenue_cents)::bigint revenue_cents,
+               sum(l.loaded_miles + coalesce(ch.deadhead_miles, 0)) miles
+          from valid_loads l join trucks t on t.id = l.truck_id and t.ownership = 'company' left join load_chain ch on ch.load_id = l.id
+         where l.pu_date > current_date - 90 and l.pu_date <= current_date and l.loaded_miles > 0 and l.revenue_cents > 0 and l.dispatch_status <> 'cancelled'
+         group by 1"""), fleet["cost"], fleet["miles"])
     return found
 
 

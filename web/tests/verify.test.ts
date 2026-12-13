@@ -40,3 +40,14 @@ test("dates as printed on papers count as data", () => {
   assert.equal(verify("It runs from Mar 1, 2026 to 2027-03-01 with a $100,000 limit.", papers).ok, true);
   assert.equal(verify("It ends on Apr 1, 2027.", papers).ok, false);
 });
+test("a month with its year isn't a day", () => {
+  assert.equal(verify("November 2026 revenue was $2,450.00.", rows).ok, true);
+  assert.equal(verify("Delivery is on November 20.", rows).ok, false);
+  assert.equal(verify("Delivery is on November 20, 2026.", rows).ok, false);
+});
+test("a time window from the question isn't a claim, a measured one is", () => {
+  const q = "Which trucks expire in the next 30 days?";
+  assert.equal(verify("Truck 101 expires within the next 30 days, inside the 30-day window.", rows, undefined, q).ok, true);
+  assert.equal(verify("Truck 101 is 30 days overdue.", rows, undefined, q).ok, false);
+  assert.equal(verify("Truck 101 expires in the next 45 days.", rows, undefined, q).ok, false);
+});
