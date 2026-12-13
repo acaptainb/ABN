@@ -243,7 +243,9 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
               {lp && <>
                 <tr><td className="muted">Driver/owner pay</td><td className="num">−{moneyExact(lp.pay_cents)}</td></tr>
                 <tr><td className="muted">Load expenses</td><td className="num">−{moneyExact(lp.expense_cents)}</td></tr>
-                <tr><td className="muted">Fuel share (truck&apos;s month)</td><td className="num">−{moneyExact(lp.fuel_share_cents)}</td></tr>
+                {lp.fuel_share_cents !== 0 && (
+                  <tr><td className="muted">Fuel share (truck&apos;s month)</td><td className="num">−{moneyExact(lp.fuel_share_cents)}</td></tr>
+                )}
                 <tr><td><b>Load profit</b></td><td className={`num ${profit != null && profit < 0 ? "neg" : "pos"}`}><b>{moneyExact(profit)}</b></td></tr>
               </>}
               <tr><td className="muted">Revenue status</td><td className="num"><span className={`badge ${lp?.revenue_status === "final" ? "ok" : lp?.revenue_status === "pending" ? "med" : "info"}`}>{lp?.revenue_status ?? "—"}</span></td></tr>

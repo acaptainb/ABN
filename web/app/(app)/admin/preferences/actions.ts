@@ -14,6 +14,7 @@ export async function savePreferences(fd: FormData) {
   const detHours = Math.min(24, Math.max(0.5, Number(fd.get("detention_free_hours") || 2)));
   const notMovingMin = Math.min(240, Math.max(10, Number(fd.get("not_moving_minutes") || 45)));
   const gpsSilentMin = Math.min(240, Math.max(5, Number(fd.get("gps_silent_minutes") || 30)));
+  const reportsHour = Math.min(23, Math.max(0, Math.round(Number(fd.get("reports_hour") ?? 7))));
 
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: tz });
@@ -31,6 +32,11 @@ export async function savePreferences(fd: FormData) {
     ["detention_free_hours", detHours],
     ["not_moving_minutes", notMovingMin],
     ["gps_silent_minutes", gpsSilentMin],
+    ["reports_hour", reportsHour],
+    ["report_off:ops_daily", fd.get("report_ops_daily") !== "on"],
+    ["report_off:week_money", fd.get("report_week_money") !== "on"],
+    ["report_off:month_close", fd.get("report_month_close") !== "on"],
+    ["report_off:ifta", fd.get("report_ifta") !== "on"],
   ];
 
   try {

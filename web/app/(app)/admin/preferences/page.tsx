@@ -96,6 +96,20 @@ export default async function PreferencesPage(props: PageProps<"/admin/preferenc
             <label htmlFor="gps_silent_minutes">Silent GPS warning (minutes)</label>
             <input id="gps_silent_minutes" name="gps_silent_minutes" type="number" min={5} max={240} defaultValue={num("gps_silent_minutes", 30)} />
           </div>
+          <div className="field" style={{ borderTop: "1px solid var(--line)", paddingTop: 12 }}>
+            <label htmlFor="reports_hour">Scheduled reports hour (local time, 0–23)</label>
+            <input id="reports_hour" name="reports_hour" type="number" min={0} max={23} defaultValue={num("reports_hour", 7)} />
+            <span className="hint">Default 7 (7:00 AM company time)</span>
+          </div>
+          <div className="field">
+            <label>Enabled scheduled reports</label>
+            <div className="stack" style={{ gap: 6, marginTop: 4 }}>
+              <label className="check small"><input type="checkbox" name="report_ops_daily" defaultChecked={map.get("report_off:ops_daily") !== true} /> Daily operations (loads, late stops, missing PODs)</label>
+              <label className="check small"><input type="checkbox" name="report_week_money" defaultChecked={map.get("report_off:week_money") !== true} /> Weekly money (Monday revenue, driver pay, fuel)</label>
+              <label className="check small"><input type="checkbox" name="report_month_close" defaultChecked={map.get("report_off:month_close") !== true} /> Monthly closing checklist (1st of month)</label>
+              <label className="check small"><input type="checkbox" name="report_ifta" defaultChecked={map.get("report_off:ifta") !== true} /> Quarterly IFTA miles &amp; gallons summary</label>
+            </div>
+          </div>
         </div>
 
         <div className="full">

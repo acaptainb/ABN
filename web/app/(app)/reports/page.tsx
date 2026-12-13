@@ -27,39 +27,45 @@ import {
   type UnmatchedLoadRow,
   type YtdPayRow,
 } from "./ReportsTables";
+import { ScheduledReportsPanel, type ScheduledReportRow } from "./ScheduledReportsPanel";
 
 export const metadata = { title: "Reports" };
 
 export default async function Reports(props: PageProps<"/reports">) {
   const sp = await props.searchParams;
   const f = readFilters(sp);
-  const r = typeof sp.r === "string" ? sp.r : "pnl";
+  const rawR = typeof sp.r === "string" ? sp.r : "";
   const year = f.month.slice(0, 4);
-  const d = await db(async (q, u) => ({
+  const d = await db(async (q, u) => {
+    const canMoneyReports = has(u, "reports.view", "finance.view");
+    const r = rawR || (canMoneyReports ? "pnl" : "scheduled");
+    return {
     u,
+    canMoneyReports,
+    r,
     entities: await entitiesQ(q),
-    pnl: await q<PnlReportRow>(
+    pnl: canMoneyReports && r === "pnl" ? await q<PnlReportRow>(
       `select e.short_name, p.month::text, p.gross_cents, p.net_cents, p.overhead_cents from entity_month_pnl p join entities e on e.id = p.entity_id
-        where extract(year from p.month) = $1 and ${entityCond("p.entity_id", 2)} order by p.month desc, e.id`, [Number(year), f.entityId]),
-    cash: await q<{ short_name: string; booked_cents: number; cash_cents: number; uncollected_cents: number }>(
+        where extract(year from p.month) = $1 and ${entityCond("p.entity_id", 2)} order by p.month desc, e.id`, [Number(year), f.entityId]) : [],
+    cash: canMoneyReports && r === "cash" ? await q<{ short_name: string; booked_cents: number; cash_cents: number; uncollected_cents: number }>(
       `select e.short_name, c.booked_cents, c.cash_cents, c.uncollected_cents from cash_vs_booked c join entities e on e.id = c.entity_id
-        where c.month = $1 and ${entityCond("c.entity_id", 2)}`, [f.month, f.entityId]),
-    bridge: r === "bridge" ? await q<BridgeRow>(
+        where c.month = $1 and ${entityCond("c.entity_id", 2)}`, [f.month, f.entityId]) : [],
+    bridge: canMoneyReports && r === "bridge" ? await q<BridgeRow>(
       `select e.short_name, b.month::text, b.booked_cents, b.in_transit_start_cents, b.in_transit_end_cents, b.in_transit_end_loads,
               b.delivered_cents, b.cash_cents, b.receivable_change_cents
          from month_in_transit_bridge b join entities e on e.id = b.entity_id
         where extract(year from b.month) = $1 and ${entityCond("b.entity_id", 2)}
         order by b.month desc, e.id`, [Number(year), f.entityId]) : [],
-    brokers: r === "brokers" ? await q<BrokerScoreRow>(
+    brokers: canMoneyReports && r === "brokers" ? await q<BrokerScoreRow>(
       `select customer_id, name, mc, payment_terms_days, fmcsa_status, loads, revenue_cents, invoices, invoices_paid,
               avg_days_to_pay::float8, avg_days_late::float8, paid_on_time_pct::float8, open_cents, overdue_cents,
               short_pay_loads, short_pay_cents
          from broker_scorecard order by revenue_cents desc`) : [],
-    ytd: has(u, "settlements.view") ? await q<YtdPayRow>(
+    ytd: canMoneyReports && has(u, "settlements.view") ? await q<YtdPayRow>(
       `select p.full_name, p.role, sum(s.net_cents)::bigint net_cents, count(*)::int n from settlements s join people p on p.id = s.person_id
         where s.status in ('approved','paid') and extract(year from s.period_end) = $1 and ${entityCond("s.entity_id", 2)}
         group by 1, 2 order by 1`, [Number(year), f.entityId]) : [],
-    profit: ["loads", "drivers", "customers", "lanes"].includes(r) ? await q<ProfitReportRow>(
+    profit: canMoneyReports && ["loads", "drivers", "customers", "lanes"].includes(r) ? await q<ProfitReportRow>(
       r === "loads" ? `select lp.load_id::text key, lp.load_number || ' · ' || coalesce(lp.origin_city,'') || ' → ' || coalesce(lp.dest_city,'') label, '/dispatch/loads/' || lp.load_id href,
                               1 n, lp.revenue_cents revenue, lp.pay_cents pay, lp.expense_cents expenses, lp.fuel_share_cents fuel, lp.loaded_miles::float8 miles,
                               (lp.revenue_status = 'estimated')::int est
@@ -72,14 +78,14 @@ export default async function Reports(props: PageProps<"/reports">) {
            from load_profit lp left join people p on p.id = lp.person_id left join customers c on c.id = lp.customer_id
           where lp.month = $1 and ${entityCond("lp.entity_id", 2)} group by 1, 2, 3
           order by sum(lp.revenue_cents - lp.pay_cents - lp.expense_cents - lp.fuel_share_cents) limit 300`, [f.month, f.entityId]) : [],
-    ifta: r === "ifta" ? await q<IftaRow>(
+    ifta: canMoneyReports && r === "ifta" ? await q<IftaRow>(
       "select state, miles::float8, gallons::float8 from ifta_by_state where quarter = date_trunc('quarter', $1::date)::date order by state", [f.month]) : [],
-    iftaEntity: r === "ifta" ? await q<IftaEntityRow>(
+    iftaEntity: canMoneyReports && r === "ifta" ? await q<IftaEntityRow>(
       `select entity, usdot, state, miles::float8, gallons::float8 from ifta_by_entity
         where quarter = date_trunc('quarter', $1::date)::date and ${entityCond("entity_id", 2)}
         order by entity nulls last, state`, [f.month, f.entityId]) : [],
-    unmatched: await q<UnmatchedLoadRow>(
-      `select l.id, l.trip_id, l.pu_date::text, l.dispatched_name, l.revenue_cents, t.unit_no from q_unmatched_loads l left join trucks t on t.id = l.truck_id order by l.pu_date desc limit 200`),
+    unmatched: canMoneyReports ? await q<UnmatchedLoadRow>(
+      `select l.id, l.trip_id, l.pu_date::text, l.dispatched_name, l.revenue_cents, t.unit_no from q_unmatched_loads l left join trucks t on t.id = l.truck_id order by l.pu_date desc limit 200`) : [],
     ontime: r === "ontime" ? await q<OnTimeReportRow>(
       `select coalesce(f.name || ' (' || f.city || ', ' || f.state || ')', nullif(s.facility,'') || ' (' || s.city || ', ' || s.state || ')', s.city || ', ' || s.state) key,
               coalesce(f.name || ' (' || f.city || ', ' || f.state || ')', nullif(s.facility,'') || ' (' || s.city || ', ' || s.state || ')', s.city || ', ' || s.state) label,
@@ -96,7 +102,7 @@ export default async function Reports(props: PageProps<"/reports">) {
         where l.pu_date between $1 and $2 and s.arrived_at is not null and ${entityCond("l.entity_id", 3)}
         group by 1, 2
         order by stops desc limit 200`, [f.month, f.monthEnd, f.entityId]) : [],
-    scorecard: r === "scorecard" ? await q<DriverScoreRow>(
+    scorecard: canMoneyReports && r === "scorecard" ? await q<DriverScoreRow>(
       `select p.id person_id, p.full_name, p.role,
               count(distinct l.id)::int loads,
               coalesce(sum(l.revenue_cents), 0)::bigint revenue_cents,
@@ -113,14 +119,21 @@ export default async function Reports(props: PageProps<"/reports">) {
         where p.active and p.role in ('driver','owner') and ${entityCond("p.entity_id", 3)}
         group by p.id, p.full_name, p.role
         order by revenue_cents desc, loads desc`, [f.month, f.monthEnd, f.entityId]) : [],
-  }), "reports.view");
-  const tabs: [string, string][] = [
-    ["pnl", "Monthly P&L"], ["bridge", "In-Transit Bridge"], ["brokers", "Broker Scorecard"],
-    ["ontime", "On-Time & Dwell"], ["scorecard", "Driver Scorecard"],
-    ["loads", "Profit by load"], ["drivers", "By driver"], ["customers", "By customer"], ["lanes", "By lane"],
-    ["ifta", "IFTA"], ["qb", "QuickBooks"], ["cash", "Cash vs. booked"], ["ytd", "YTD pay (1099)"],
-    ["cpa", "CPA export"], ["unmatched", `Unmatched loads (${d.unmatched.length})`],
-  ];
+    scheduled: r === "scheduled" ? await q<Omit<ScheduledReportRow, "created_at"> & { created_at: Date }>(
+      `select id, kind, period_start::text, period_end::text, title, summary, content, created_at
+         from scheduled_reports order by created_at desc, id desc limit 100`) : [],
+    };
+  }, "reports.view", "dispatch.view", "finance.view");
+  const { r } = d;
+  const tabs: [string, string][] = d.canMoneyReports
+    ? [
+        ["pnl", "Monthly P&L"], ["scheduled", "Scheduled"], ["bridge", "In-Transit Bridge"], ["brokers", "Broker Scorecard"],
+        ["ontime", "On-Time & Dwell"], ["scorecard", "Driver Scorecard"],
+        ["loads", "Profit by load"], ["drivers", "By driver"], ["customers", "By customer"], ["lanes", "By lane"],
+        ["ifta", "IFTA"], ["qb", "QuickBooks"], ["cash", "Cash vs. booked"], ["ytd", "YTD pay (1099)"],
+        ["cpa", "CPA export"], ["unmatched", `Unmatched loads (${d.unmatched.length})`],
+      ]
+    : [["scheduled", "Scheduled"], ["ontime", "On-Time & Dwell"]];
 
   const iftaMiles = d.ifta.reduce((a, x) => a + Number(x.miles), 0);
   const iftaGal = d.ifta.reduce((a, x) => a + Number(x.gallons), 0);
@@ -134,6 +147,15 @@ export default async function Reports(props: PageProps<"/reports">) {
         <div className="panel">
           <div className="panel-head"><h2>P&amp;L by company, {year}</h2><a className="btn small" href={`/api/reports?type=pnl&year=${year}${f.entityId ? `&co=${f.entityId}` : ""}`}>Download CSV</a></div>
           <PnlTable rows={d.pnl} />
+        </div>
+      )}
+      {r === "scheduled" && (
+        <div className="panel">
+          <div className="panel-head">
+            <h2>Scheduled Reports</h2>
+            <span className="muted small">Daily ops, weekly money, month close checklist, and quarterly IFTA</span>
+          </div>
+          <ScheduledReportsPanel rows={d.scheduled.map((s) => ({ ...s, created_at: s.created_at.toISOString() }))} />
         </div>
       )}
       {r === "bridge" && (
