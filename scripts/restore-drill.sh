@@ -21,6 +21,7 @@ set -euo pipefail
 PGADMIN_URL="${PGADMIN_URL:-postgres://localhost:5432/postgres}"
 SCRATCH_DB="abn_restore_drill_$(date '+%Y%m%d_%H%M%S')"
 TMP_DIR="$(mktemp -d)"
+now() { date '+%Y-%m-%dT%H:%M:%S%z'; }   # `date -Is` is Linux only
 
 notify_telegram() {
   local text="$1"
@@ -50,10 +51,10 @@ if [ -z "${RESTIC_REPOSITORY:-}" ]; then
   exit 1
 fi
 
-echo "[$(date -Is)] Checking restic repository integrity (subset)..."
+echo "[$(now)] Checking restic repository integrity (subset)..."
 restic check --read-data-subset=5%
 
-echo "[$(date -Is)] Restoring latest abn.pgdump from restic into $TMP_DIR..."
+echo "[$(now)] Restoring latest abn.pgdump from restic into $TMP_DIR..."
 restic restore latest --tag abn-nightly --include "*abn.pgdump" --target "$TMP_DIR"
 
 DUMP_PATH="$(find "$TMP_DIR" -name 'abn.pgdump' -type f | head -n 1)"
@@ -62,7 +63,7 @@ if [ -z "$DUMP_PATH" ]; then
   exit 1
 fi
 
-echo "[$(date -Is)] Ensuring abn_app and abn_ai roles exist..."
+echo "[$(now)] Ensuring abn_app and abn_ai roles exist..."
 psql "$PGADMIN_URL" -v ON_ERROR_STOP=1 -c "
   DO \$\$
   BEGIN
@@ -76,21 +77,23 @@ psql "$PGADMIN_URL" -v ON_ERROR_STOP=1 -c "
   GRANT abn_ai TO abn_app WITH INHERIT FALSE, SET TRUE;
 "
 
-echo "[$(date -Is)] Creating scratch DB $SCRATCH_DB..."
+echo "[$(now)] Creating scratch DB $SCRATCH_DB..."
 psql "$PGADMIN_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"$SCRATCH_DB\";"
 
 SCRATCH_URL="${PGADMIN_URL%/*}/$SCRATCH_DB"
-echo "[$(date -Is)] Running pg_restore into $SCRATCH_DB..."
+echo "[$(now)] Running pg_restore into $SCRATCH_DB..."
 pg_restore --no-owner --exit-on-error --dbname="$SCRATCH_URL" "$DUMP_PATH"
 
-echo "[$(date -Is)] Verifying abn_app privileges (app.needs_setup = false)..."
+echo "[$(now)] Verifying that the app's own user can read the restored database..."
 NEEDS_SETUP="$(psql "$SCRATCH_URL" -X -q -t -A -v ON_ERROR_STOP=1 -c "SET ROLE abn_app" -c "SELECT app.needs_setup()")"
-if [ "$NEEDS_SETUP" != "f" ]; then
-  echo "error: app.needs_setup() as abn_app returned '$NEEDS_SETUP' (expected 'f')" >&2
+EXPECTED="$(psql "$SCRATCH_URL" -X -q -t -A -v ON_ERROR_STOP=1 -c "SELECT NOT EXISTS (SELECT 1 FROM users)")"   # true before the first user exists
+psql "$SCRATCH_URL" -X -q -v ON_ERROR_STOP=1 -c "SET ROLE abn_app" -c "SELECT count(*) FROM loads" >/dev/null
+if [ "$NEEDS_SETUP" != "$EXPECTED" ]; then
+  echo "error: app.needs_setup() as abn_app returned '$NEEDS_SETUP' (expected '$EXPECTED')" >&2
   exit 1
 fi
 
-echo "[$(date -Is)] Verifying core tables..."
+echo "[$(now)] Verifying core tables..."
 COUNTS="$(psql "$SCRATCH_URL" -t -A -v ON_ERROR_STOP=1 -c "
   SELECT format('orgs=%s entities=%s trucks=%s people=%s loads=%s docs=%s settlements=%s',
     (SELECT count(*) FROM orgs),
@@ -101,7 +104,14 @@ COUNTS="$(psql "$SCRATCH_URL" -t -A -v ON_ERROR_STOP=1 -c "
     (SELECT count(*) FROM documents),
     (SELECT count(*) FROM settlements));
 ")"
-echo "[$(date -Is)] Verified scratch restore: $COUNTS"
+DOC_ROWS="$(psql "$SCRATCH_URL" -X -t -A -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM documents")"
+DOC_FILES="$(restic ls latest --tag abn-nightly --json | grep '"type":"file"' | grep -vc 'abn\.pgdump' || true)"
+if [ "$DOC_ROWS" -gt 0 ] && [ "$DOC_FILES" -eq 0 ]; then
+  echo "error: the database lists $DOC_ROWS documents but the backup holds no document files" >&2
+  exit 1
+fi
+COUNTS="$COUNTS doc_files=$DOC_FILES"
+echo "[$(now)] Verified scratch restore: $COUNTS"
 
 if [ "${NOTIFY_ON_OK:-0}" = "1" ]; then
   notify_telegram "ABN weekly restore drill PASSED on $(hostname): $COUNTS"

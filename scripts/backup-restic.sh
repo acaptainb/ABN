@@ -11,14 +11,17 @@ set -euo pipefail
 #                           cannot read restricted tables like login_attempts); defaults to ABN_DB=abn
 # Optional env:
 #   ABN_DB                  database name when ABN_BACKUP_DATABASE_URL is unset (default: abn)
-#   ABN_BACKUP_STAGE_DIR    fixed dump staging directory (default: /tmp/abn-backup-stage)
+#   ABN_BACKUP_STAGE_DIR    fixed dump staging directory (default: data/backup-stage; the dump is deleted after each run)
+#   ABN_DOCS_DIR            uploaded documents (default: data/documents)
 #   AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (for R2/S3)
 #   B2_ACCOUNT_ID / B2_ACCOUNT_KEY             (for Backblaze B2)
 #   TELEGRAM_BOT_TOKEN / TELEGRAM_OWNER_CHAT_ID (for failure alerts)
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DOCS_DIR="${ABN_DOCS_DIR:-$ROOT/data/documents}"
-STAGE_DIR="${ABN_BACKUP_STAGE_DIR:-/tmp/abn-backup-stage}"
+STAGE_DIR="${ABN_BACKUP_STAGE_DIR:-$ROOT/data/backup-stage}"
+umask 077
+now() { date '+%Y-%m-%dT%H:%M:%S%z'; }   # `date -Is` is Linux only
 mkdir -p "$STAGE_DIR"
 chmod 700 "$STAGE_DIR"
 DUMP_FILE="$STAGE_DIR/abn.pgdump"
@@ -49,8 +52,7 @@ if [ -z "${RESTIC_REPOSITORY:-}" ]; then
   exit 1
 fi
 
-umask 077
-echo "[$(date -Is)] Dumping Postgres database..."
+echo "[$(now)] Dumping Postgres database..."
 if [ -n "${ABN_BACKUP_DATABASE_URL:-}" ]; then
   pg_dump --format=custom --no-owner --file="$DUMP_FILE" "$ABN_BACKUP_DATABASE_URL"
 else
@@ -59,19 +61,21 @@ fi
 
 # Ensure repo is initialized on first run
 if ! restic cat config >/dev/null 2>&1; then
-  echo "[$(date -Is)] Initializing restic repository..."
+  echo "[$(now)] Initializing restic repository..."
   restic init
 fi
 
 TARGETS=("$DUMP_FILE")
 if [ -d "$DOCS_DIR" ]; then
   TARGETS+=("$DOCS_DIR")
+else
+  echo "warning: $DOCS_DIR does not exist, so only the database is backed up (set ABN_DOCS_DIR if documents are elsewhere)" >&2
 fi
 
-echo "[$(date -Is)] Running restic backup..."
+echo "[$(now)] Running restic backup..."
 restic backup --tag abn-nightly "${TARGETS[@]}"
 
-echo "[$(date -Is)] Applying retention policy..."
+echo "[$(now)] Applying retention policy..."
 restic forget --prune --tag abn-nightly --group-by host,tags --keep-daily 14 --keep-weekly 8 --keep-monthly 6
 
-echo "[$(date -Is)] Backup completed cleanly."
+echo "[$(now)] Backup completed cleanly."
