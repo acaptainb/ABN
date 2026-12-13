@@ -8,6 +8,7 @@ const SOURCES = [
   { v: "loads_manual", l: "Broker / ABN loads — CSV (template)", needs: "entity" },
   { v: "tcs", l: "TCS fuel transactions — CSV/XLSX", needs: "" },
   { v: "mudflap", l: "Mudflap fuel — CSV/XLSX", needs: "" },
+  { v: "toll", l: "Tolls (PrePass / Bestpass / E-ZPass / I-PASS) — CSV/XLSX", needs: "" },
   { v: "bank", l: "Bank or credit card statement — CSV", needs: "account" },
   { v: "eld", l: "Panda ELD — IFTA / mileage by state CSV", needs: "" },
 ];

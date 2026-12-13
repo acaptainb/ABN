@@ -86,6 +86,7 @@ export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
               <dt>Driver(s) now</dt><dd>{t.drivers ?? <span className="neg">nobody assigned</span>}</dd>
               <dt>Odometer</dt><dd>{t.odometer ? `${num(t.odometer)} mi` : "—"}{t.odometer_at ? <span className="faint"> on {date(t.odometer_at)}</span> : null}</dd>
               <dt>Tank</dt><dd>{t.tank_capacity_gal} gal</dd>
+              <dt>Toll transponder</dt><dd className="mono">{t.toll_transponder ?? "—"}</dd>
             </dl>
           </div>
           <div className="panel">

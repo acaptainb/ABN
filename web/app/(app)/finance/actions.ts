@@ -132,3 +132,45 @@ export async function recordPayment(fd: FormData) {
   revalidatePath("/finance");
   back(backTo, "Payment recorded.");
 }
+
+/** Confirm a suggested bank deposit → invoice match and link customer_payments.bank_tx_id. */
+export async function confirmDepositMatch(fd: FormData) {
+  const bankTxId = Number(s(fd.get("bank_tx_id")));
+  const customerId = Number(s(fd.get("customer_id")));
+  const receivedOn = s(fd.get("received_on"));
+  const amountCents = Number(s(fd.get("amount_cents")));
+  const invoiceIds = s(fd.get("invoice_ids")).split(",").map(Number).filter(Boolean);
+  const diffCents = Number(s(fd.get("difference_cents")) || 0);
+  try {
+    if (!bankTxId || !customerId || !Number.isFinite(amountCents) || amountCents <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(receivedOn) || !invoiceIds.length) {
+      throw new Error("Missing deposit match fields.");
+    }
+    await db(async (q) => {
+      const [existing] = await q<{ id: number }>("select id from customer_payments where bank_tx_id = $1", [bankTxId]);
+      if (existing) throw new Error("This bank deposit is already linked to a payment.");
+      const notes = diffCents !== 0 ? `Matched deposit #${bankTxId} (fee/variance ${(diffCents / 100).toFixed(2)})` : `Matched deposit #${bankTxId}`;
+      const [p] = await q<{ id: number }>(
+        "insert into customer_payments (customer_id, received_on, amount_cents, method, reference, bank_tx_id, notes) values ($1,$2,$3,$4,$5,$6,$7) returning id",
+        [customerId, receivedOn, amountCents, "Bank deposit", `Bank #${bankTxId}`, bankTxId, notes],
+      );
+      const open = await q<{ invoice_id: number; balance_cents: number }>(
+        `select invoice_id, balance_cents from invoice_balances where customer_id = $1 and status = 'sent' and balance_cents > 0 and invoice_id = any($2) order by due_date, invoice_id`,
+        [customerId, invoiceIds],
+      );
+      let left = amountCents;
+      for (const o of open) {
+        if (left <= 0) break;
+        const apply = Math.min(left, Number(o.balance_cents));
+        await q("insert into payment_allocations (payment_id, invoice_id, amount_cents) values ($1, $2, $3)", [p.id, o.invoice_id, apply]);
+        left -= apply;
+      }
+    }, "finance.create", "finance.edit");
+  } catch (e) {
+    back("/finance/payments", (e as Error).message, true);
+  }
+  revalidatePath("/finance");
+  revalidatePath("/finance/payments");
+  revalidatePath("/finance/invoices");
+  revalidatePath("/expenses");
+  back("/finance/payments", "Deposit matched and applied.");
+}

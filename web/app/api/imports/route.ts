@@ -5,7 +5,7 @@ import path from "node:path";
 import { getUser, has } from "@/lib/auth";
 import { runPython } from "@/lib/python";
 
-const SOURCES = new Set(["relay", "relay_invoice", "tcs", "mudflap", "bank", "eld", "loads_manual"]);
+const SOURCES = new Set(["relay", "relay_invoice", "tcs", "mudflap", "toll", "bank", "eld", "loads_manual"]);
 // Raw files stay outside git: <repo>/data/uploads (gitignored)
 const UPLOADS = path.resolve(process.cwd(), "..", "data", "uploads");
 

@@ -21,10 +21,10 @@ export default async function SettlementReview(props: PageProps<"/settlements/[i
     if (!s) return null;
     return {
       u, s,
-      lines: await q<{ id: number; type: string; label: string; amount_cents: number; tier_percent: number | null; pay_cents: number | null; confirm_state: string | null; note: string | null; recurring_cost_id: number | null;
-        trip_id: string | null; pu_date: string | null; rate_verified: boolean | null; load_count_in_trip: number | null; status: string | null }>(
-        `select sl.id, sl.type, sl.label, sl.amount_cents, sl.tier_percent::float8 tier_percent, sl.pay_cents, sl.confirm_state, sl.note, sl.recurring_cost_id,
-                l.trip_id, l.pu_date, l.rate_verified, l.load_count_in_trip, l.status from settlement_lines sl left join loads l on l.id = sl.load_id
+      lines: await q<{ id: number; type: string; label: string; amount_cents: number; tier_percent: number | null; pay_cents: number | null; confirm_state: string | null; note: string | null; recurring_cost_id: number | null; origin: string | null;
+        trip_id: string | null; pu_date: string | null; rate_verified: boolean | null; load_count_in_trip: number | null; status: string | null; pod_hold_pay: boolean | null; pod_verified: boolean | null }>(
+        `select sl.id, sl.type, sl.label, sl.amount_cents, sl.tier_percent::float8 tier_percent, sl.pay_cents, sl.confirm_state, sl.note, sl.recurring_cost_id, sl.origin,
+                l.trip_id, l.pu_date, l.rate_verified, l.load_count_in_trip, l.status, l.pod_hold_pay, l.pod_verified from settlement_lines sl left join loads l on l.id = sl.load_id
           where sl.settlement_id = $1 order by sl.type <> 'load', l.pu_date, sl.id`, [id]),
       balance: (await q<{ b: number }>("select coalesce(sum(amount_cents),0)::bigint b from person_ledger where person_id = $1", [s.person_id]))[0].b,
     };
@@ -59,7 +59,7 @@ export default async function SettlementReview(props: PageProps<"/settlements/[i
               <thead><tr><th>Pickup</th><th>Trip</th><th>Route</th><th className="num">Rate</th><th className="num">Pay terms</th><th className="num">Pay</th><th>Flags</th></tr></thead>
               <tbody>{loads.map((l) => (
                 <tr key={l.id}><td className="small">{date(l.pu_date)}</td><td className="mono">{l.trip_id}</td><td>{l.label}</td><td className="num">{moneyExact(l.amount_cents)}</td><td className="num small">{l.tier_percent != null ? `${Number(l.tier_percent)}%` : l.note}</td><td className="num">{l.pay_cents != null ? moneyExact(l.pay_cents) : "—"}</td>
-                  <td>{(l.load_count_in_trip ?? 1) > 1 && !l.rate_verified && <span className="badge high">rate unverified</span>}{l.status === "tonu" && <span className="badge med">TONU</span>}</td></tr>))}
+                  <td>{(l.load_count_in_trip ?? 1) > 1 && !l.rate_verified && <span className="badge high">rate unverified</span>}{l.status === "tonu" && <span className="badge med">TONU</span>}{l.pod_hold_pay && !l.pod_verified && <span className="badge high">POD hold</span>}</td></tr>))}
                 {loads.length === 0 && <tr><td colSpan={7} className="muted">No loads this period.</td></tr>}
               </tbody>
             </table></div>
@@ -75,7 +75,7 @@ export default async function SettlementReview(props: PageProps<"/settlements/[i
             {deds.length === 0 ? <p className="muted">None{s.role === "driver" ? " — company drivers usually have no deductions" : ""}.</p> : (
               <table className="mt"><tbody>{deds.map((l) => (
                 <tr key={l.id} style={l.confirm_state === "waived" ? { opacity: 0.5 } : undefined}>
-                  <td>{l.label}{l.note && <div className="small muted">{l.note}</div>}</td>
+                  <td>{l.label}{l.origin === "carryover" && <> <span className="badge warn">carryover</span></>}{l.note && <div className="small muted">{l.note}</div>}</td>
                   <td className="num">{l.confirm_state === "waived" ? <s>{moneyExact(l.amount_cents)}</s> : moneyExact(l.amount_cents)}</td>
                   <td>{l.confirm_state === "pending" ? <span className="badge warn">confirm?</span> : <span className={`badge ${l.confirm_state === "waived" ? "" : "ok"}`}>{l.confirm_state ?? "confirmed"}</span>}</td>
                   <td>{editable && (
