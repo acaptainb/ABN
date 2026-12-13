@@ -15,6 +15,7 @@ one a person dismissed stays dismissed.
   repeat_repair      the same repair on the same truck within 90 days
   broker_slow_pay    a broker paying clearly later than it used to, or paying loads short
   lane_rate_floor    a lane whose rate per mile (empty miles included) is below break-even (driver pay included)
+  over_budget        a cost type over its monthly budget, or heading there
   duplicate_customer one broker probably saved twice under two spellings
   repair_cost_rising repairs on a truck costing far more than the 90 days before
 """
@@ -97,6 +98,23 @@ def lane_floor(lanes: list[dict], floor: float | None, min_loads: int = 3) -> li
                 "amount_cents": int((floor - rate) * f(x["miles"])), "is_estimate": True,
                 "evidence": {"rate_per_mile_cents": round(rate, 1), "break_even_cents": round(floor, 1), "loads": x["loads"], "miles": f(x["miles"])},
                 "link": "/reports?r=lanes", "key": f"lanefloor:{x['lane']}"})
+    return out
+
+
+def over_budget(rows: list[dict], slack: float = 1.05) -> list[Finding]:
+    """rows: month, entity_id, company, bucket, budget_cents, actual_cents, expected_cents — this month and the last, costs only."""
+    out = []
+    for r in rows:
+        plan, now, end = f(r["budget_cents"]), f(r["actual_cents"]), f(r["expected_cents"])
+        if plan <= 0 or max(now, end) <= plan * slack:
+            continue
+        name, over = r["bucket"].replace("_", " "), now > plan * slack
+        out.append({
+            "kind": "over_budget", "category": "cost", "severity": "warn" if over else "info",
+            "title": f"{r['company']}: {name} {'is over' if over else 'is heading over'} budget for {r['month']:%B}",
+            "body": f"{money(now)} of {money(plan)} planned ({now / plan:.0%})." + ("" if over else f" At this pace the month ends near {money(end)}."),
+            "amount_cents": int((now if over else end) - plan), "is_estimate": not over, "evidence": {k: int(f(r[k])) for k in ("budget_cents", "actual_cents", "expected_cents")},
+            "link": "/reports?r=pnl", "key": f"budget:{r['entity_id']}:{r['bucket']}:{r['month']}"})
     return out
 
 
@@ -388,6 +406,7 @@ def collect(conn) -> list[Finding]:
          where ib.voided_at is null and not b.is_personal and c.kind = 'cost' and b.amount_cents < 0 and b.posted_date >= date_trunc('month', current_date) - interval '7 months'
            and b.posted_date < date_trunc('month', current_date)
          group by 1, 2, 3 order by 1, 3"""))
+    found += over_budget(q("""select * from budget_vs_actual where bucket <> 'revenue' and month >= date_trunc('month', current_date) - interval '1 month'"""))
     found += duplicate_customers(q("select id, name, mc from customers where active and merged_into is null"))
     found += truck_cost_high(q("""
         select p.truck_id, p.unit_no, sum(p.miles) miles, sum(p.company_costs_cents + coalesce(p.overhead_share_cents, 0)) cost_cents
