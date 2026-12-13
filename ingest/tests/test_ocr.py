@@ -86,6 +86,23 @@ def test_cut_off_answer_is_retried_once_with_more_room(monkeypatch):
     assert ai_client._ollama("m", "s", "p", {}, []) == {"ok": 1} and limits == [2048, 6144]
 
 
+def test_model_that_only_thinks_is_named_at_once(monkeypatch):
+    import json
+    calls = []
+
+    class Reply(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return None
+
+    def fake(req, timeout):
+        calls.append(1)
+        return Reply(json.dumps({"done_reason": "length", "message": {"content": "", "thinking": "Let me think"}}).encode())
+    monkeypatch.setattr(ai_client.urllib.request, "urlopen", fake)
+    with pytest.raises(RuntimeError, match="instruct"):
+        ai_client._ollama("m", "s", "p", {}, [])
+    assert calls == [1]
+
+
 class NoRows:
     def execute(self, *a):
         return self
