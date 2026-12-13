@@ -30,6 +30,13 @@ export async function GET(req: NextRequest) {
     const r = await runPython(["report", "--id", id, "--out", out], u.id);
     if (!r.ok) return NextResponse.json({ error: r.error ?? "failed" }, { status: r.error === "Report not found" ? 404 : 400 });
     const name = String((r.json as { title: string }).title).replace(/[^\w.-]+/g, "_");
+    await withUser(u.id, (q) =>
+      q("select app.log_export($1, $2::bigint, $3::jsonb)", [
+        "download_report_pdf",
+        Number(id),
+        JSON.stringify({ title: (r.json as { title: string }).title }),
+      ]),
+    ).catch(() => {});
     return new NextResponse(new Uint8Array(await readFile(out)), {
       headers: { "content-type": "application/pdf", "cache-control": "private, no-store", "content-disposition": `inline; filename="${name}.pdf"` },
     });

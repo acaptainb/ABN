@@ -13,6 +13,13 @@ export async function GET(req: NextRequest, ctx: RouteContext<"/api/documents/[i
   if (!doc) return NextResponse.json({ error: "not found" }, { status: 404 });
   const body = await readFile(doc.stored_path);
   const inline = req.nextUrl.searchParams.get("download") !== "1" && /^(application\/pdf|image\/)/.test(doc.mime);
+  await withUser(u.id, (q) =>
+    q("select app.log_export($1, $2::bigint, $3::jsonb)", [
+      inline ? "view_document" : "download_document",
+      Number(id),
+      JSON.stringify({ file_name: doc.file_name, mime: doc.mime }),
+    ]),
+  ).catch(() => {});
   return new NextResponse(body, {
     headers: {
       "content-type": doc.mime,

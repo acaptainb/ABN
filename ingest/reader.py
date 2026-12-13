@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
+from datetime import date, datetime
 
 from . import names
 from .ai_client import Attachment, structured
@@ -18,12 +18,14 @@ NULLABLE = lambda t: {"anyOf": [{"type": t}, {"type": "null"}]}  # noqa: E731
 SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["doc_kind", "summary", "broker", "load_number", "reference_numbers", "rate_total", "line_items",
+    "required": ["doc_kind", "summary", "expires_on", "broker", "load_number", "reference_numbers", "rate_total", "line_items",
                  "equipment", "commodity", "weight_lbs", "loaded_miles", "reefer", "seal_number", "lumper", "pod", "stops", "payments", "evidence", "uncertain"],
     "properties": {
         "doc_kind": {"type": "string", "enum": ["rate_confirmation", "load_tender", "bol", "pod", "invoice", "remittance",
-                                                 "lumper_receipt", "fuel_receipt", "other"]},
+                                                 "lumper_receipt", "fuel_receipt", "insurance", "registration", "license",
+                                                 "medical_card", "permit", "other"]},
         "summary": {"type": "string"},
+        "expires_on": NULLABLE("string"),
         "broker": {"type": "object", "additionalProperties": False, "required": ["name", "mc", "email", "phone"],
                    "properties": {"name": NULLABLE("string"), "mc": NULLABLE("string"), "email": NULLABLE("string"), "phone": NULLABLE("string")}},
         "load_number": NULLABLE("string"),
@@ -63,6 +65,7 @@ SYSTEM = """You read trucking documents for a carrier and copy facts into a fixe
 Rules:
 - Copy values exactly as written. If something isn't in the document, use null — never fill it from general knowledge.
 - Appointment times: "YYYY-MM-DDTHH:MM" in the facility's local time as written; date only → "YYYY-MM-DDT00:00"; missing → null.
+- expires_on: "YYYY-MM-DD" expiration/valid-until date on insurance certificates, registrations, licenses, medical cards or permits; null if none or unclear.
 - Money in dollars as plain numbers (2450.00). rate_total is the total the carrier is paid; line_items lists linehaul, fuel surcharge, detention etc. if shown.
 - State as a 2-letter code.
 - evidence: for load_number, rate_total, every stop city and every appointment, add {"field", "quote"} where quote is the shortest exact text copied character-for-character from the document that shows it.
@@ -80,6 +83,44 @@ US_STATES = set("AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA 
 
 def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9.$]", "", s.lower())
+
+
+EXPIRY_RE = re.compile(
+    r"(?:expir(?:es|ation)?(?:\s+date)?|exp\.?\s*date|valid\s*(?:thru|until)|policy\s+exp(?:iration)?)\s*[:#-]?\s*"
+    r"(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})",
+    re.I,
+)
+COMPLIANCE_KINDS = {"insurance", "registration", "license", "medical_card", "permit"}
+
+
+def _parse_iso_date(raw: str | None) -> str | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    s = raw.strip()[:10]
+    try:
+        return date.fromisoformat(s).isoformat()
+    except ValueError:
+        pass
+    m = re.fullmatch(r"(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})", raw.strip())
+    if not m:
+        return None
+    mo, dy, yr = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if yr < 100:
+        yr += 2000
+    try:
+        return date(yr, mo, dy).isoformat()
+    except ValueError:
+        return None
+
+
+def extract_expiry_date(x: dict, doc_text: str) -> str | None:
+    if d := _parse_iso_date(x.get("expires_on")):
+        return d
+    if doc_text:
+        m = EXPIRY_RE.search(doc_text)
+        if m:
+            return _parse_iso_date(m.group(1))
+    return None
 
 
 def run_checks(x: dict, doc_text: str, conn) -> tuple[list[dict], dict]:
@@ -191,6 +232,11 @@ def run_checks(x: dict, doc_text: str, conn) -> tuple[list[dict], dict]:
                           "amount_cents": round(p["amount"] * 100), "balance_cents": int(inv["balance_cents"]) if inv else None})
         add("Every payment matched to an invoice", all(f["invoice_id"] for f in found) and found != [], f"{sum(1 for f in found if f['invoice_id'])}/{len(found)} matched")
         sugg["payments"] = found
+    exp = extract_expiry_date(x, doc_text)
+    if exp or kind in COMPLIANCE_KINDS:
+        add("Expiration date found", exp is not None, exp or "not printed cleanly — set on the document")
+        if exp:
+            sugg["expires_on"] = exp
     return checks, sugg
 
 

@@ -89,7 +89,7 @@ def test_finds_by_meaning_by_number_and_by_truck(db):  # noqa: F811
     assert {r["title"] for r in chunks.search(db.c, "total", truck="T24-1")} == {"T25 rate"}
     assert chunks.search(db.c, "   ") == [] and chunks.search(db.c, "&|!:* '") is not None      # odd characters don't break it
     db.c.execute("update documents set archived = true where id = %s", (pol,))
-    assert pol not in {r["document_id"] for r in chunks.search(db.c, "spoilage of frozen food")}
+    assert pol not in {r.get("document_id") for r in chunks.search(db.c, "spoilage of frozen food")}
 
 
 @needs_db
@@ -121,10 +121,10 @@ def test_passages_follow_the_documents_own_permissions(db):  # noqa: F811
     role = db.v("insert into roles (key, name, perms) values ('t25_driver', 'T25 driver', '{portal.view}') returning id")
     drv = db.v("insert into users (email, name, password_hash, role_id, person_id) values ('t25@x.test', 'T25', 'x', %s, %s) returning id", role, db.anna)
     nobody = db.v("insert into users (email, name, password_hash, role_id) values ('t25b@x.test', 'T25b', 'x', (select id from roles where key = 't25_driver')) returning id")
-    seen = lambda: {r["document_id"] for r in chunks.search(db.c, "zebra")}  # noqa: E731
+    seen = lambda: {r.get("document_id") for r in chunks.search(db.c, "zebra") if r.get("document_id")}  # noqa: E731
     assert seen() >= {own, other}
     be(db, drv)
-    assert seen() == {own} == {r["document_id"] for r in db.q("select document_id from document_chunks")}
+    assert seen() == {own} == {r["document_id"] for r in db.q("select document_id from document_chunks where source_kind = 'document'")}
     be(db, nobody)
     assert db.q("select 1 from document_chunks") == []
     db.c.execute("select set_config('app.user_id', '', true)")
@@ -143,3 +143,38 @@ def test_missing_file_does_not_erase_the_text(db):  # noqa: F811
     d = add(db, "T25 gone", "Still here")
     doctext.run(Conn(db.c), d)
     assert db.v("select text_content from documents where id = %s", d) == "Still here"
+
+
+@needs_db
+def test_emails_and_load_notes_index_and_follow_rls(db):  # noqa: F811
+    l1 = db.load(db.t1, db.anna, 150_000)
+    l2 = db.load(db.t2, db.bob, 180_000)
+    em_id = db.v(
+        "insert into email_messages (mailbox, message_id, from_addr, subject, body_text, status, processed_at) "
+        "values ('ops@t24.test', '<m1@t24.test>', 'broker@example.com', 'Gate code Laredo 8842', 'Please use gate 4 for frozen berries at Laredo dock.', 'read', now()) returning id",
+    )
+    ev1 = db.v(
+        "insert into load_events (load_id, kind, body, source) values (%s, 'note', 'Reefer pre-cool set to -10F for berry trailer.', 'dispatch') returning id",
+        l1,
+    )
+    ev2 = db.v(
+        "insert into load_events (load_id, kind, body, source) values (%s, 'note', 'Secret gate 9999 note for Bob truck only.', 'dispatch') returning id",
+        l2,
+    )
+    res = index(db)
+    assert res["emails"] >= 1 and res["load_notes"] >= 2
+
+    em_hits = chunks.search(db.c, "Laredo frozen berries gate", source_kind="email")
+    assert em_hits and em_hits[0]["source_kind"] == "email" and em_hits[0]["email_id"] == em_id
+
+    note_hits = chunks.search(db.c, "pre-cool berry trailer", truck="T24-1", source_kind="load_note")
+    assert note_hits and note_hits[0]["source_kind"] == "load_note" and note_hits[0]["load_event_id"] == ev1
+
+    # Driver role sees only own load's notes, never another driver's notes and never office emails.
+    role = db.v("insert into roles (key, name, perms) values ('t34_driver', 'T34 driver', '{portal.view}') returning id")
+    drv = db.v("insert into users (email, name, password_hash, role_id, person_id) values ('t34@x.test', 'T34', 'x', %s, %s) returning id", role, db.anna)
+    be(db, drv)
+    assert chunks.search(db.c, "Laredo frozen berries gate", source_kind="email") == []
+    assert em_id not in {r.get("email_id") for r in chunks.search(db.c, "Laredo frozen berries gate")}
+    assert ev1 in {r.get("load_event_id") for r in chunks.search(db.c, "berry trailer pre-cool")}
+    assert ev2 not in {r.get("load_event_id") for r in chunks.search(db.c, "Secret gate 9999")}

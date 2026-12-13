@@ -3,7 +3,8 @@ import { date, dateTime, moneyExact, timeOnly } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
 import { LiveRefresh } from "@/components/Live";
 import { STATUS_LABEL, type LoadStatus } from "@/lib/dispatch";
-import { StopButtons, UploadPaper } from "./DriverTools";
+import { OutboxBanner, StopButtons, UploadPaper } from "./DriverTools";
+import { TelegramPairCard, type TelegramLinkRow } from "@/components/TelegramPairCard";
 import { driverNote } from "./actions";
 
 export const metadata = { title: "My work" };
@@ -30,8 +31,8 @@ export default async function Portal() {
   }
   const d = await db(async (q) => {
     const loads = await q<Load>(
-      `select l.id, coalesce(l.load_number, l.trip_id) ref, l.dispatch_status, l.pu_date, t.unit_no, l.equipment, l.commodity, l.weight_lbs, l.instructions,
-              l.reference_numbers, l.origin_city, l.origin_state, l.dest_city, l.dest_state, l.loaded_miles
+      `select l.id, coalesce(l.load_number, l.trip_id) ref, l.dispatch_status, l.pu_date, t.unit_no, l.equipment, l.commodity, l.weight_lbs::float8 weight_lbs, l.instructions,
+              l.reference_numbers, l.origin_city, l.origin_state, l.dest_city, l.dest_state, l.loaded_miles::float8 loaded_miles
          from loads l left join trucks t on t.id = l.truck_id
         where l.dispatch_status = any($1) order by case when l.dispatch_status = 'assigned' then 1 else 0 end, l.pu_date, l.id limit 10`, [ACTIVE]);
     const ids = loads.map((l) => l.id);
@@ -49,8 +50,16 @@ export default async function Portal() {
         "select id, period_start, period_end, net_cents, status, paid_at from settlements order by period_end desc limit 12"),
       ledger: await q<{ ts: Date; type: string; amount_cents: number; note: string | null }>("select ts, type, amount_cents, note from person_ledger order by ts desc limit 10"),
       balance: (await q<{ b: number }>("select coalesce(sum(amount_cents), 0)::bigint b from person_ledger"))[0].b,
+      telegramLinks: await q<{ id: number; username: string | null; first_name: string | null; language: string; linked_at: Date; last_seen_at: Date | null }>(
+        "select id, username, first_name, language, linked_at, last_seen_at from telegram_links where active and (person_id = app.person_id() or user_id = app.uid()) order by linked_at desc",
+      ),
     };
   }, "portal.view");
+  const tgLinks: TelegramLinkRow[] = d.telegramLinks.map((l) => ({
+    ...l,
+    linked_at: l.linked_at.toISOString(),
+    last_seen_at: l.last_seen_at ? l.last_seen_at.toISOString() : null,
+  }));
   const current = d.loads.find((l) => l.dispatch_status !== "assigned") ?? d.loads[0] ?? null;
   const upcoming = d.loads.filter((l) => l !== current);
   const stopsOf = (id: number) => d.stops.filter((s) => s.load_id === id);
@@ -61,6 +70,7 @@ export default async function Portal() {
     <div className="portal">
       <LiveRefresh topics={["loads", "documents"]} wait={1500} />
       <PageHeader title={`Hi, ${u.name.split(" ")[0]}`} showFilters={false} />
+      <OutboxBanner />
 
       {missingPod.length > 0 && (
         <div className="notice" style={{ marginBottom: 12 }}>Please send the signed BOL/POD for: {missingPod.map((r) => r.ref).join(", ")}</div>
@@ -157,6 +167,8 @@ export default async function Portal() {
           ))}
         </div>
       )}
+
+      <TelegramPairCard links={tgLinks} />
     </div>
   );
 }

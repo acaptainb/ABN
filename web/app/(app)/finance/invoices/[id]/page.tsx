@@ -4,6 +4,7 @@ import { db, has } from "@/lib/auth";
 import { date, moneyExact } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
 import { addInvoiceLine, dropInvoiceLine, recordPayment, setInvoiceStatus } from "../../actions";
+import { BillingPacketCard } from "./BillingPacketCard";
 
 export default async function InvoicePage(props: PageProps<"/finance/invoices/[id]">) {
   const { id: raw } = await props.params;
@@ -20,6 +21,8 @@ export default async function InvoicePage(props: PageProps<"/finance/invoices/[i
       lines: await q<{ id: number; load_id: number | null; description: string; amount_cents: number }>("select id, load_id, description, amount_cents from invoice_lines where invoice_id = $1 order by id", [id]),
       payments: await q<{ received_on: string; method: string | null; reference: string | null; amount_cents: number }>(
         "select p.received_on, p.method, p.reference, a.amount_cents from payment_allocations a join customer_payments p on p.id = a.payment_id where a.invoice_id = $1 order by p.received_on", [id]),
+      factoring: (await q<{ status: string; company: string; submitted_on: string; funded_on: string | null }>(
+        "select status, company, submitted_on::text, funded_on::text from factoring_items where invoice_id = $1 order by id desc limit 1", [id]))[0] ?? null,
     };
   }, "finance.view");
   if (!d) notFound();
@@ -30,6 +33,11 @@ export default async function InvoicePage(props: PageProps<"/finance/invoices/[i
     <>
       <PageHeader title={`Invoice ${i.invoice_number}`} showFilters={false}>
         <span className="badge" style={{ fontSize: 13, padding: "4px 12px" }}>{i.display_status}</span>
+        {d.factoring && (
+          <Link className="badge" href="/finance/factoring" style={{ fontSize: 13, padding: "4px 12px" }}>
+            Factored: {d.factoring.company} ({d.factoring.status.replace("_", " ")})
+          </Link>
+        )}
         <Link className="btn" href={`/invoice/${id}`} target="_blank">Print / PDF</Link>
       </PageHeader>
       <p className="muted" style={{ marginTop: -8 }}><Link href="/finance/invoices">Invoices</Link> / {i.customer} · from {i.entity} · issued {date(i.issue_date)} · due {date(i.due_date)}{i.void_reason ? ` · void: ${i.void_reason}` : ""}</p>
@@ -58,6 +66,7 @@ export default async function InvoicePage(props: PageProps<"/finance/invoices/[i
           )}
         </div>
         <div className="stack">
+          <BillingPacketCard invoiceId={id} invoiceNumber={i.invoice_number} canEdit={canEdit} />
           {canEdit && i.status === "draft" && (
             <div className="panel">
               <h2>Send</h2>

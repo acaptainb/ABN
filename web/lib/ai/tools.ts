@@ -26,8 +26,8 @@ export const TOOL_DEFS: ToolDef[] = [
   },
   {
     name: "search_chunks",
-    description: "Find what documents SAY: the best matching passages from contracts, insurance policies, rate confirmations, repair invoices and other papers, with page numbers. " +
-      "Use it for questions about terms, coverage, instructions or anything written in a paper. Write the query in English, as a question or key words; include exact numbers (load, MC, VIN, policy) if you have them. " +
+    description: "Find what documents, emails, and load notes SAY: the best matching passages from contracts, insurance policies, rate confirmations, broker emails, dispatch/driver load notes, and repair invoices. " +
+      "Use it for questions about terms, coverage, instructions, email exchanges, or load notes. Write the query in English, as a question or key words; include exact numbers (load, MC, VIN, policy) if you have them. " +
       "Money totals for the business come from run_sql, not from here.",
     input_schema: { type: "object", properties: { query: { ...str, description: "What to find, in English" }, truck_unit: optStr("Only this truck's documents"), person_name: optStr("Only this person's documents") }, required: ["query", "truck_unit", "person_name"], additionalProperties: false },
   },

@@ -1,0 +1,18 @@
+[Unit]
+Description=ABN Next.js Production Server
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=abn
+WorkingDirectory=/opt/abn/web
+Environment=NODE_ENV=production
+Environment=ABN_WORKER=external
+EnvironmentFile=/opt/abn/web/.env.local
+ExecStart=/usr/bin/npx next start -H 127.0.0.1 -p 3000
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

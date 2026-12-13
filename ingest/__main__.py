@@ -62,6 +62,7 @@ def main(argv=None) -> int:
     sc.add_argument("--query", required=True)
     sc.add_argument("--truck")
     sc.add_argument("--person")
+    sc.add_argument("--kind", choices=["document", "email", "load_note"])
     dt = sub.add_parser("doctext")
     dt.add_argument("--id", type=int)
     md = sub.add_parser("match-deposits")
@@ -129,7 +130,7 @@ def main(argv=None) -> int:
                 out = {"queued": row["id"]}
             elif a.cmd == "search-chunks":
                 from .chunks import search
-                out = {"passages": search(conn, a.query, a.truck or None, a.person or None)}
+                out = {"passages": search(conn, a.query, a.truck or None, a.person or None, source_kind=a.kind or None)}
             elif a.cmd == "doctext":
                 from .doctext import run as doctext
                 out = doctext(conn, a.id)

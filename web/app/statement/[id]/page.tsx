@@ -10,11 +10,13 @@ export default async function Statement(props: PageProps<"/statement/[id]">) {
   const d = await db(async (q) => {
     const [s] = await q<{ full_name: string; unit_no: string; period_start: string; period_end: string; gross_cents: number; tier_percent: number; pay_cents: number;
       additions_cents: number; deductions_cents: number; net_cents: number; status: string; team_split: boolean; name: string; usdot: string | null; mc: string | null; address: string | null; phone: string | null }>(
-      `select s.*, p.full_name, t.unit_no, e.name, e.usdot, e.mc, e.address, e.phone from settlements s join people p on p.id = s.person_id
+      `select s.gross_cents, s.tier_percent::float8 tier_percent, s.pay_cents, s.additions_cents, s.deductions_cents, s.net_cents,
+              s.status, s.team_split, s.period_start, s.period_end,
+              p.full_name, t.unit_no, e.name, e.usdot, e.mc, e.address, e.phone from settlements s join people p on p.id = s.person_id
          join trucks t on t.id = s.truck_id join entities e on e.id = s.entity_id where s.id = $1`, [id]);
     if (!s) return null;
     const lines = await q<{ type: string; label: string; amount_cents: number; confirm_state: string | null; pu_date: string | null; pay_cents: number | null; tier_percent: number | null; note: string | null }>(
-      `select sl.type, sl.label, sl.amount_cents, sl.confirm_state, l.pu_date, sl.pay_cents, sl.tier_percent, sl.note from settlement_lines sl left join loads l on l.id = sl.load_id
+      `select sl.type, sl.label, sl.amount_cents, sl.confirm_state, l.pu_date, sl.pay_cents, sl.tier_percent::float8 tier_percent, sl.note from settlement_lines sl left join loads l on l.id = sl.load_id
         where sl.settlement_id = $1 and coalesce(sl.confirm_state,'confirmed') <> 'waived' order by sl.type <> 'load', l.pu_date, sl.id`, [id]);
     return { s, lines };
   }, "settlements.view", "portal.view");

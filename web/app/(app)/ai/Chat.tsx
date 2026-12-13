@@ -59,9 +59,9 @@ export function Chat({ conversationId, initial }: { conversationId: number | nul
         {msgs.map((m, i) => (
           <div key={i} style={{ alignSelf: m.role === "user" ? "flex-end" : "stretch", maxWidth: m.role === "user" ? "80%" : "100%" }}>
             {m.role === "user" ? (
-              <div style={{ background: "var(--accent-soft)", border: "1px solid rgba(61,139,255,.25)", borderRadius: 12, padding: "8px 12px" }}>{m.content}</div>
+              <div className="rounded-md border border-[#27272A] bg-[#18181B] px-3 py-2 text-zinc-100">{m.content}</div>
             ) : (
-              <div style={{ border: "1px solid var(--line)", borderRadius: 12, padding: 12, background: "rgba(8,18,38,.5)" }}>
+              <div className="rounded-md border border-[#27272A] bg-[#09090B] p-3">
                 <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.55 }}>{m.content}</div>
                 <div className="row small mt" style={{ gap: 8 }}>
                   {m.verified ? <span className="badge ok"><IconShieldCheck size={13} /> numbers checked against your data</span>

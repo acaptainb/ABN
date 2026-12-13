@@ -186,6 +186,11 @@ def job_reports(conn) -> dict:
     return run(conn)
 
 
+def job_proposals(conn) -> dict:
+    from .proposals import run
+    return run(conn)
+
+
 def job_alert_mail(conn) -> dict:
     from .alert_mail import run
     return run(conn)
@@ -218,7 +223,8 @@ def is_demo() -> bool:
 def main() -> int:
     jobs: list[tuple[str, float, object]] = [("ontime", 30, job_ontime), ("notifications", 60, job_notifications), ("prune", 86400, job_prune),
                                              ("doctext", 600, per_org(job_doctext)), ("chunks", 60, per_org(job_chunks)), ("insights", 1800, per_org(job_insights)),
-                                             ("reports", 300, per_org(job_reports)), ("rules", 6 * 3600, per_org(job_rules))]
+                                             ("reports", 300, per_org(job_reports)), ("rules", 6 * 3600, per_org(job_rules)),
+                                             ("proposals", 300, per_org(job_proposals))]
     jobs.append(("email", 120, per_org(job_email)))      # every company's mailboxes (Admin → Email); nothing to do until one is added
     if os.environ.get("ABN_GEOCODER") == "census":
         jobs.append(("geocode", 60, per_org(job_geocode)))

@@ -86,24 +86,57 @@ def _unit(vectors):
     return m / np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-9)
 
 
+def _index_batch(conn, items: list[dict], source_kind: str, col: str, with_model: bool) -> int:
+    """Split, embed (if model is present), and replace passages for one source table."""
+    made = 0
+    for item in items:
+        parts = split(item["text"]) or [{"page_no": 1, "section_title": None, "text": item["title"]}]
+        vectors = (
+            _unit(_model().passage_embed(["\n".join(x for x in (item["title"], p["section_title"], p["text"]) if x) for p in parts]))
+            if with_model else None
+        )
+        conn.execute(f"delete from document_chunks where {col} = %s", (item["id"],))
+        for i, p in enumerate(parts):
+            conn.execute(
+                f"insert into document_chunks (source_kind, {col}, seq, page_no, section_title, text, embedding, model, text_at) values (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (source_kind, item["id"], i, p["page_no"], p["section_title"], p["text"],
+                 vectors[i].tobytes() if with_model else None, MODEL if with_model else None, item["text_at"]),
+            )
+        conn.commit()
+        made += len(parts)
+    return made
+
+
 def run(conn, limit: int = 50) -> dict:
-    """Worker job: (re)make passages for documents whose text is new, and add the model's description where it's missing."""
+    """Worker job: (re)make passages for documents, emails, and load notes whose text is new."""
     with_model = ready()
-    docs = conn.execute("""select d.id, d.title, d.text_content, d.text_extracted_at from documents d
+    docs = conn.execute("""select d.id, d.title, d.text_content text, d.text_extracted_at text_at from documents d
                             where d.text_extracted_at is not null and d.text_content is not null and not d.archived
                               and not exists (select 1 from document_chunks c where c.document_id = d.id and c.text_at = d.text_extracted_at and (c.model = %s or not %s))
                             order by d.id desc limit %s""", (MODEL, with_model, limit)).fetchall()
-    made = 0
-    for d in docs:
-        parts = split(d["text_content"]) or [{"page_no": 1, "section_title": None, "text": d["title"]}]
-        vectors = _unit(_model().passage_embed(["\n".join(x for x in (d["title"], p["section_title"], p["text"]) if x) for p in parts])) if with_model else None
-        conn.execute("delete from document_chunks where document_id = %s", (d["id"],))
-        for i, p in enumerate(parts):
-            conn.execute("insert into document_chunks (document_id, seq, page_no, section_title, text, embedding, model, text_at) values (%s,%s,%s,%s,%s,%s,%s,%s)",
-                         (d["id"], i, p["page_no"], p["section_title"], p["text"], vectors[i].tobytes() if with_model else None, MODEL if with_model else None, d["text_extracted_at"]))
-        conn.commit()
-        made += len(parts)
-    return {"documents": len(docs), "passages": made, "by_meaning": with_model}
+    emails = conn.execute("""select e.id, coalesce(nullif(btrim(e.subject), ''), '(no subject)') title,
+                                    concat_ws(E'\n', nullif(btrim(e.subject), ''), nullif(concat('From: ', coalesce(nullif(btrim(e.from_name), ''), e.from_addr)), 'From: '), e.body_text) text,
+                                    coalesce(e.processed_at, e.received_at, e.created_at) text_at
+                               from email_messages e
+                              where e.status in ('new', 'read') and e.body_text is not null and btrim(e.body_text) <> ''
+                                and not exists (select 1 from document_chunks c where c.email_id = e.id and c.text_at = coalesce(e.processed_at, e.received_at, e.created_at) and (c.model = %s or not %s))
+                              order by e.id desc limit %s""", (MODEL, with_model, limit)).fetchall()
+    notes = conn.execute("""select ev.id,
+                                   'Load note · ' || coalesce(l.load_number, l.trip_id, '#' || l.id::text) || coalesce(' · ' || t.unit_no, '') title,
+                                   ev.body text,
+                                   ev.ts text_at
+                              from load_events ev
+                              join loads l on l.id = ev.load_id
+                              left join trucks t on t.id = l.truck_id
+                             where ev.kind = 'note' and ev.body is not null and btrim(ev.body) <> ''
+                               and not exists (select 1 from document_chunks c where c.load_event_id = ev.id and c.text_at = ev.ts and (c.model = %s or not %s))
+                             order by ev.id desc limit %s""", (MODEL, with_model, limit)).fetchall()
+    made = (
+        _index_batch(conn, docs, "document", "document_id", with_model)
+        + _index_batch(conn, emails, "email", "email_id", with_model)
+        + _index_batch(conn, notes, "load_note", "load_event_id", with_model)
+    )
+    return {"documents": len(docs), "emails": len(emails), "load_notes": len(notes), "passages": made, "by_meaning": with_model}
 
 
 def fuse(rankings: list[tuple[float, list[int]]]) -> list[int]:
@@ -121,20 +154,30 @@ def numbers_in(query: str) -> list[str]:
     return list(dict.fromkeys(t for t in found if len(t) >= 4 and not re.fullmatch(r"(19|20)\d\d", t)))[:8]
 
 
-def search(conn, query: str, truck: str | None = None, person: str | None = None, limit: int = 6) -> list[dict]:
+def search(conn, query: str, truck: str | None = None, person: str | None = None, limit: int = 6, source_kind: str | None = None) -> list[dict]:
     """Runs as the person asking, so row security decides what can be found."""
     query = query.strip()[:500]
     if not query:
         return []
-    scope = """from document_chunks c join documents d on d.id = c.document_id left join trucks t on t.id = d.truck_id left join people p on p.id = d.person_id
-               where not d.archived and (%(truck)s::text is null or t.unit_no = %(truck)s)
+    scope = """from document_chunks c
+               left join documents d on d.id = c.document_id
+               left join email_messages e on e.id = c.email_id
+               left join load_events ev on ev.id = c.load_event_id
+               left join loads l on l.id = coalesce(d.load_id, ev.load_id)
+               left join trucks t on t.id = coalesce(d.truck_id, l.truck_id)
+               left join people p on p.id = coalesce(d.person_id, l.person_id)
+               where (c.source_kind <> 'document' or (d.id is not null and not d.archived))
+                 and (c.source_kind <> 'email' or (e.id is not null and e.status <> 'ignored'))
+                 and (c.source_kind <> 'load_note' or ev.id is not null)
+                 and (%(kind)s::text is null or c.source_kind = %(kind)s)
+                 and (%(truck)s::text is null or t.unit_no = %(truck)s)
                  and (%(person)s::text is null or strpos(lower(p.full_name), lower(%(person)s)) > 0)"""
-    args = {"truck": truck, "person": person, "q": query, "pool": POOL, "model": MODEL}
+    args = {"truck": truck, "person": person, "kind": source_kind, "q": query, "pool": POOL, "model": MODEL}
     ids = lambda sql, **more: [r["id"] for r in conn.execute(sql, {**args, **more}).fetchall()]  # noqa: E731
     rankings = []
     if refs := numbers_in(query):
         rankings.append((2.0, ids(f"""select id from (select c.id, (select count(*) from unnest(%(refs)s::text[]) r
-                                        where strpos(regexp_replace(lower(d.title || ' ' || c.text), '[^a-z0-9]', '', 'g'), r) > 0) hits {scope}) x
+                                        where strpos(regexp_replace(lower(coalesce(d.title, e.subject, l.load_number, l.trip_id, '') || ' ' || c.text), '[^a-z0-9]', '', 'g'), r) > 0) hits {scope}) x
                                       where hits > 0 order by hits desc, id desc limit %(pool)s""", refs=refs)))
     # Words: order by how many of the question's words a passage has. One shared common word says little, so when the meaning
     # search is there too, at least half of the words must match (otherwise that one word would outrank a clear match in meaning).
@@ -152,15 +195,30 @@ def search(conn, query: str, truck: str | None = None, person: str | None = None
             near = np.frombuffer(b"".join(r["embedding"] for r in rows), dtype="<f4").reshape(len(rows), -1) @ _unit(_model().query_embed(query))[0]
             rankings.append((1.0, [rows[i]["id"] for i in np.argsort(-near, kind="stable")[:POOL]]))
     best = fuse(rankings)
-    found = {r["id"]: r for r in conn.execute("""select c.id, d.id document_id, d.title, d.doc_type, d.expires_on, c.page_no, c.section_title, c.text, d.mime,
+    found = {r["id"]: r for r in conn.execute("""select c.id, c.source_kind, d.id document_id, e.id email_id, ev.id load_event_id,
+                                                        coalesce(d.load_id, ev.load_id) load_id,
+                                                        case c.source_kind
+                                                          when 'email' then coalesce(nullif(btrim(e.subject), ''), '(no subject)')
+                                                          when 'load_note' then 'Load note · ' || coalesce(l.load_number, l.trip_id, '#' || l.id::text)
+                                                          else d.title
+                                                        end title,
+                                                        d.doc_type, d.expires_on, c.page_no, coalesce(c.section_title, ev.source) section_title, c.text, d.mime,
+                                                        e.from_addr, e.received_at,
                                                         t.unit_no, p.full_name, coalesce(l.load_number, l.trip_id) load_number
-                                                   from document_chunks c join documents d on d.id = c.document_id left join trucks t on t.id = d.truck_id
-                                                   left join people p on p.id = d.person_id left join loads l on l.id = d.load_id where c.id = any(%s)""", (best,)).fetchall()}
+                                                   from document_chunks c
+                                                   left join documents d on d.id = c.document_id
+                                                   left join email_messages e on e.id = c.email_id
+                                                   left join load_events ev on ev.id = c.load_event_id
+                                                   left join loads l on l.id = coalesce(d.load_id, ev.load_id)
+                                                   left join trucks t on t.id = coalesce(d.truck_id, l.truck_id)
+                                                   left join people p on p.id = coalesce(d.person_id, l.person_id)
+                                                  where c.id = any(%s)""", (best,)).fetchall()}
     out, per = [], {}
     for i in best:
         r = found[i]
-        if per.get(r["document_id"], 0) < PER_DOCUMENT and len(out) < limit:
-            per[r["document_id"]] = per.get(r["document_id"], 0) + 1
+        src_key = (r["source_kind"], r.get("document_id") or r.get("email_id") or r.get("load_event_id"))
+        if per.get(src_key, 0) < PER_DOCUMENT and len(out) < limit:
+            per[src_key] = per.get(src_key, 0) + 1
             out.append({k: v for k, v in r.items() if k != "id" and v is not None})
     return out
 

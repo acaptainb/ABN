@@ -8,8 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "True profit per truck, per month.",
     start_url: "/",
     display: "standalone",
-    background_color: "#060C18",
-    theme_color: "#060C18",
+    background_color: "#09090B",
+    theme_color: "#09090B",
     icons: [
       { src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
       { src: "/icon-192.png", sizes: "192x192", type: "image/png" },

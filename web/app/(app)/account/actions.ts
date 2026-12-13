@@ -47,3 +47,22 @@ export async function stopTwoStep(fd: FormData) {
   if (!ok) back("Enter the current code from your authenticator app to turn two-step off.", true);
   back("Two-step sign-in is off.");
 }
+
+export async function revokeDeviceSession(fd: FormData) {
+  const sessionId = Number(fd.get("session_id") ?? 0);
+  if (!Number.isInteger(sessionId) || sessionId <= 0) back("Invalid device session.", true);
+  await db(async (q) => {
+    await q("select app.revoke_session($1::bigint)", [sessionId]);
+  });
+  revalidatePath("/account");
+  back("Device signed out.");
+}
+
+export async function revokeOtherDevices() {
+  const count = await db(async (q, u) => {
+    const [row] = await q<{ n: number }>("select app.revoke_other_sessions($1) as n", [u.sessionJti ?? null]);
+    return row?.n ?? 0;
+  });
+  revalidatePath("/account");
+  back(count > 0 ? `Signed out ${count} other device${count === 1 ? "" : "s"}.` : "No other active devices found.");
+}

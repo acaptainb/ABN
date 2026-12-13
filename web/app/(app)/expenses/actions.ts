@@ -32,3 +32,36 @@ export async function rerunRules(back: string) {
   revalidatePath("/", "layout");
   redirect(`${back}${back.includes("?") ? "&" : "?"}ran=${r}`);
 }
+
+export type SplitInput = {
+  amount_cents: number;
+  category_id: number | null;
+  entity_id: number | null;
+  truck_id: number | null;
+  note: string | null;
+};
+
+/** Atomically replace all split parts for a bank transaction (checked at commit by bank_tx_splits_total). */
+export async function saveBankSplits(txId: number, parts: SplitInput[]): Promise<{ error?: string }> {
+  try {
+    await db(async (q) => {
+      await q("delete from bank_tx_splits where bank_tx_id = $1", [txId]);
+      for (const p of parts) {
+        if (!p.amount_cents) throw new Error("Each split line needs a non-zero amount.");
+        await q(
+          `insert into bank_tx_splits (bank_tx_id, amount_cents, category_id, entity_id, truck_id, note)
+           values ($1, $2, $3, $4, $5, $6)`,
+          [txId, p.amount_cents, p.category_id, p.entity_id, p.truck_id, p.note || null],
+        );
+      }
+      if (parts.length > 0) {
+        await q("update bank_tx set categorized_by = 'human' where id = $1", [txId]);
+      }
+    }, "finance.edit");
+    revalidatePath("/expenses");
+    revalidatePath("/", "layout");
+    return {};
+  } catch (e) {
+    return { error: (e as Error).message.split("\n")[0] };
+  }
+}

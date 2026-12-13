@@ -16,7 +16,7 @@ function parseValue(f: Field, raw: FormDataEntryValue | null, all: FormData): un
   if (f.type === "bool") return all.get(f.name) === "on";
   if (f.type === "perms") return all.getAll(f.name).map(String).filter((x) => /^[a-z_]+\.(view|create|edit|approve|manage)$/.test(x));
   const v = raw == null ? "" : String(raw).trim();
-  if (v === "") return null;
+  if (v === "") return f.type === "tags" ? [] : null;
   switch (f.type) {
     case "number": case "percent": {
       const n = Number(v.replace(/[,%\s]/g, ""));
@@ -51,7 +51,10 @@ function friendly(e: unknown): string {
     }
     case "23P01": return "That overlaps an existing record for the same dates (e.g. a person already assigned, or the card already active).";
     case "23503": return "It's still referenced by other records. Archive it instead of deleting.";
-    case "23514": return `A value isn't allowed (${err.constraint}).`;
+    case "23514":
+      if (err.constraint === "fuel_cards_last4_check") return "Last 4 must be exactly 4 letters or digits.";
+      if (err.constraint === "pay_tiers_amount" || err.constraint === "overrides_amount") return "Enter a percent, or a rate in cents for per-load and per-mile pay.";
+      return `A value isn't allowed (${err.constraint}).`;
     case "23502": return "A required field is missing.";
     case "42501": return "Your role can't make this change.";
     case "P0001": return err.message ?? "Rejected by a database rule.";
@@ -82,6 +85,7 @@ export async function saveRecord(key: string, id: string | null, fd: FormData) {
         if (!id && f.editOnly) continue;
         const v = parseValue(f, fd.get(f.name), fd);
         if (f.required && (v == null || v === "")) throw new UserError(`${f.label} is required`);
+        if (!id && v === null) continue;
         cols.push(f.name);
         vals.push(v);
       }

@@ -5,13 +5,14 @@ import { db } from "@/lib/auth";
 import type { Q } from "@/lib/db";
 import { STATUSES, type LoadStatus } from "@/lib/dispatch";
 import { TZ } from "@/lib/format";
+import { decodePolyline6, encodePolyline6 } from "../map/polyline";
 
 const s = (v: FormDataEntryValue | null) => (v == null ? "" : String(v).trim());
 const n = (v: FormDataEntryValue | null) => (s(v) === "" ? null : Number(s(v)));
 function cents(v: FormDataEntryValue | null): number | null {
   const m = s(v).replace(/[$,\s]/g, "");
   if (!m) return null;
-  if (!/^\d+(\.\d{1,2})?$/.test(m)) throw new Error("Rate must be a dollar amount like 2450.00");
+  if (!/^\d+(\.\d{1,2})?$/.test(m)) throw new Error("Amount must be a dollar amount like 2450.00");
   const [w, f = ""] = m.split(".");
   return Number(w) * 100 + Number((f + "00").slice(0, 2));
 }
@@ -35,8 +36,6 @@ function readStops(fd: FormData): Stop[] {
 }
 
 async function saveStops(q: Q, loadId: number, stops: Stop[]) {
-  // Update stops in place (by position) so arrival/departure times and GPS locations survive an edit;
-  // a stop whose place changed loses its old coordinates and gets located again.
   for (const [i, x] of stops.entries()) {
     await q(
       `insert into load_stops (load_id, seq, kind, facility, address, city, state, zip, appt_start, appt_end, notes)
@@ -56,7 +55,6 @@ async function saveStops(q: Q, loadId: number, stops: Stop[]) {
     );
   }
   await q("delete from load_stops where load_id = $1 and seq > $2", [loadId, stops.length]);
-  // pickup / delivery dates on the load follow the first pickup and last delivery appointments
   await q(
     `update loads l set
         pu_date = coalesce((select (appt_start at time zone $2)::date from load_stops where load_id = l.id and kind = 'pickup' order by seq limit 1), l.pu_date, current_date),
@@ -68,6 +66,46 @@ async function saveStops(q: Q, loadId: number, stops: Stop[]) {
       where l.id = $1`, [loadId, TZ]);
 }
 
+/** Cache truck-legal route polyline & miles once per load create/stop-update via Valhalla Lite. */
+async function cacheValhallaRoute(q: Q, loadId: number) {
+  const pts = await q<{ lat: number; lon: number }>(
+    "select lat::float8 lat, lon::float8 lon from load_stops where load_id = $1 and lat is not null and lon is not null order by seq",
+    [loadId],
+  );
+  if (pts.length < 2) return;
+  const endpoint = process.env.VALHALLA_URL || "http://127.0.0.1:8002/route";
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        locations: pts.map((p) => ({ lat: p.lat, lon: p.lon })),
+        costing: "truck",
+        directions_options: { units: "miles" },
+      }),
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as {
+      trip?: { legs?: { shape?: string }[]; summary?: { length?: number } };
+    };
+    const legs = data.trip?.legs ?? [];
+    const merged: [number, number][] = [];
+    for (const leg of legs) {
+      if (!leg.shape) continue;
+      const decoded = decodePolyline6(leg.shape);
+      if (merged.length && decoded.length) merged.push(...decoded.slice(1));
+      else merged.push(...decoded);
+    }
+    if (merged.length < 2) return;
+    const polyline = encodePolyline6(merged);
+    const miles = data.trip?.summary?.length != null ? Math.round(data.trip.summary.length * 10) / 10 : null;
+    await q("update loads set route_polyline = $2, route_miles = coalesce($3, route_miles) where id = $1", [loadId, polyline, miles]);
+  } catch {
+    // Valhalla Lite is optional / local; never block load dispatch if offline
+  }
+}
+
 function back(path: string, msg: string, err = false): never {
   redirect(`${path}${path.includes("?") ? "&" : "?"}${err ? "error" : "saved"}=${encodeURIComponent(msg)}`);
 }
@@ -77,34 +115,53 @@ export async function saveLoad(id: number | null, fd: FormData) {
   try {
     const stops = readStops(fd);
     const rate = cents(fd.get("rate"));
+    const rateCon = cents(fd.get("rate_con"));
     const loadNumber = s(fd.get("load_number"));
     if (!loadNumber) throw new Error("Enter a load number (broker reference or your own).");
     const entity = n(fd.get("entity_id"));
     if (!entity) throw new Error("Choose which company (LLC) runs this load.");
     const truck = n(fd.get("truck_id")), person = n(fd.get("person_id"));
+    const reeferTempRaw = n(fd.get("reefer_temp_f"));
+    const reeferTemp = reeferTempRaw != null && Number.isFinite(reeferTempRaw) ? Math.round(reeferTempRaw) : null;
+    const reeferModeRaw = s(fd.get("reefer_mode"));
+    const reeferMode = reeferModeRaw === "continuous" || reeferModeRaw === "cycle" ? reeferModeRaw : null;
+    const precool = fd.get("precool_required") === "on";
+    const sealNumber = s(fd.get("seal_number")) || null;
+    const shortPayReason = s(fd.get("short_pay_reason")) || null;
+    const podHoldPay = fd.get("pod_hold_pay") === "on";
+    const podVerified = fd.get("pod_verified") === "on";
+
     loadId = await db(async (q) => {
-      const vals = [loadNumber, n(fd.get("customer_id")), entity, truck, person, rate ?? 0, s(fd.get("equipment")) || null,
+      const vals = [
+        loadNumber, n(fd.get("customer_id")), entity, truck, person, rate ?? 0, s(fd.get("equipment")) || null,
         n(fd.get("weight_lbs")), s(fd.get("commodity")) || null, s(fd.get("instructions")) || null,
-        s(fd.get("reference_numbers")) || null, n(fd.get("loaded_miles"))];
+        s(fd.get("reference_numbers")) || null, n(fd.get("loaded_miles")),
+        reeferTemp, reeferMode, precool, sealNumber, rateCon, shortPayReason, podHoldPay, podVerified,
+      ];
       let lid = id;
       if (!lid) {
         const status: LoadStatus = truck || person ? "assigned" : "new";
         const [r] = await q<{ id: number }>(
           `insert into loads (source, trip_id, load_id, load_number, customer_id, entity_id, truck_id, person_id, revenue_cents, equipment,
-                              weight_lbs, commodity, instructions, reference_numbers, loaded_miles, status, dispatch_status, rate_verified, dispatcher_id, pu_date)
-           values ('dispatch', $1, '', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'completed', $13, true, app.uid(), current_date) returning id`,
+                              weight_lbs, commodity, instructions, reference_numbers, loaded_miles,
+                              reefer_temp_f, reefer_mode, precool_required, seal_number, rate_con_cents, short_pay_reason, pod_hold_pay, pod_verified,
+                              status, dispatch_status, rate_verified, dispatcher_id, pu_date)
+           values ('dispatch', $1, '', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, 'completed', $21, true, app.uid(), current_date) returning id`,
           [...vals, status]);
         lid = r.id;
         await q("insert into load_events (load_id, kind, to_status, body) values ($1, 'status', $2, 'Load created')", [lid, status]);
       } else {
         await q(
           `update loads set trip_id = $1, load_number = $1, customer_id = $2, entity_id = $3, truck_id = $4, person_id = $5, revenue_cents = $6,
-                  equipment = $7, weight_lbs = $8, commodity = $9, instructions = $10, reference_numbers = $11, loaded_miles = $12
-            where id = $13 and batch_id is null`, [...vals, lid]);
+                  equipment = $7, weight_lbs = $8, commodity = $9, instructions = $10, reference_numbers = $11, loaded_miles = $12,
+                  reefer_temp_f = $13, reefer_mode = $14, precool_required = $15, seal_number = $16, rate_con_cents = $17,
+                  short_pay_reason = $18, pod_hold_pay = $19, pod_verified = $20
+            where id = $21 and batch_id is null`, [...vals, lid]);
         if ((truck || person)) await q("update loads set dispatch_status = 'assigned' where id = $1 and dispatch_status in ('new','available')", [lid]);
       }
       await saveStops(q, lid!, stops);
-      // Approved from the AI inbox: link the rate con and close the inbox item
+      await cacheValhallaRoute(q, lid!);
+
       const inboxId = n(fd.get("inbox_id")), docId = n(fd.get("document_id"));
       if (inboxId && !id) {
         if (docId) await q("update documents set load_id = $2, category = 'load', doc_type = 'rate_con' where id = $1", [docId, lid]);
@@ -142,6 +199,27 @@ export async function setLoadStatus(id: number, fd: FormData) {
   redirect(`/dispatch/loads/${id}`);
 }
 
+export async function togglePodFlags(loadId: number, fd: FormData) {
+  const field = s(fd.get("field"));
+  const nextVal = s(fd.get("value")) === "true";
+  if (field !== "pod_verified" && field !== "pod_hold_pay") return;
+  await db(async (q) => {
+    await q(`update loads set ${field} = $2 where id = $1`, [loadId, nextVal]);
+    await q("insert into load_events (load_id, kind, body) values ($1, 'note', $2)", [
+      loadId,
+      field === "pod_verified"
+        ? nextVal
+          ? "Signed POD marked verified"
+          : "Signed POD verification cleared"
+        : nextVal
+          ? "Driver pay held pending POD verification"
+          : "POD pay hold released",
+    ]);
+  }, "dispatch.edit", "finance.edit");
+  revalidatePath(`/dispatch/loads/${loadId}`);
+  redirect(`/dispatch/loads/${loadId}`);
+}
+
 export async function stopTime(loadId: number, stopId: number, which: "arrived" | "departed") {
   await db(async (q) => {
     await q(`update load_stops set ${which === "arrived" ? "arrived_at" : "departed_at"} = now(), arrival_source = coalesce(arrival_source, 'dispatch')
@@ -149,7 +227,6 @@ export async function stopTime(loadId: number, stopId: number, which: "arrived" 
     const [st] = await q<{ kind: string; city: string; seq: number }>("select kind, city, seq from load_stops where id = $1", [stopId]);
     await q("insert into load_events (load_id, kind, body) values ($1, 'stop', $2)",
       [loadId, `${which === "arrived" ? "Arrived at" : "Left"} ${st.kind} #${st.seq} (${st.city})`]);
-    // move the load along with the stop
     const next = which === "arrived" ? (st.kind === "pickup" ? "at_pickup" : st.kind === "delivery" ? "at_delivery" : null)
                                      : (st.kind === "pickup" ? "picked_up" : st.kind === "delivery" ? "delivered" : null);
     if (next) await q("update loads set dispatch_status = $2 where id = $1 and dispatch_status not in ('completed','cancelled')", [loadId, next]);
@@ -175,7 +252,6 @@ export async function addLoadExpense(loadId: number, fd: FormData) {
   redirect(`/dispatch/loads/${loadId}`);
 }
 
-/** Takes an expense off a load (it was entered by mistake). */
 export async function dropLoadExpense(loadId: number, expenseId: number) {
   await db(async (q) => { await q("delete from load_expenses where id = $1 and load_id = $2", [expenseId, loadId]); }, "dispatch.edit", "finance.edit");
   revalidatePath(`/dispatch/loads/${loadId}`);
@@ -189,7 +265,6 @@ export async function addLoadNote(loadId: number, fd: FormData) {
   redirect(`/dispatch/loads/${loadId}`);
 }
 
-/** Assign a suggested truck (and its driver) to a load. */
 export async function assignTruck(loadId: number, truckId: number, personId: number | null) {
   try {
     await db(async (q) => {
@@ -202,4 +277,99 @@ export async function assignTruck(loadId: number, truckId: number, personId: num
   }
   revalidatePath("/dispatch");
   redirect(`/dispatch/loads/${loadId}?saved=${encodeURIComponent("Truck assigned.")}`);
+}
+
+export async function quickAssignTruck(fd: FormData) {
+  const loadId = Number(fd.get("load_id"));
+  const truckId = n(fd.get("truck_id"));
+  const personId = n(fd.get("person_id"));
+  if (!loadId) redirect("/dispatch");
+  try {
+    await db(async (q) => {
+      await q(
+        `update loads
+            set truck_id = $2,
+                person_id = $3,
+                updated_note = 'Quick-assigned from dispatch board',
+                dispatch_status = case when $2::bigint is not null and dispatch_status in ('new','available') then 'assigned' else dispatch_status end
+          where id = $1 and batch_id is null`,
+        [loadId, truckId, personId],
+      );
+    }, "dispatch.edit");
+  } catch (e) {
+    redirect(`/dispatch?error=${encodeURIComponent((e as Error).message)}`);
+  }
+  revalidatePath("/dispatch");
+  revalidatePath(`/dispatch/loads/${loadId}`);
+  redirect(`/dispatch?saved=${encodeURIComponent(truckId ? "Truck assigned." : "Assignment cleared.")}`);
+}
+
+export async function createTrackingLink(loadId: number) {
+  try {
+    const token = await db(async (q) => {
+      const [r] = await q<{ token: string }>("select app.create_tracking_link($1) token", [loadId]);
+      return r.token;
+    }, "dispatch.edit");
+    revalidatePath(`/dispatch/loads/${loadId}`);
+    return { token };
+  } catch (e) {
+    return { error: (e as Error).message.split("\n")[0] };
+  }
+}
+
+export async function revokeTrackingLink(loadId: number) {
+  try {
+    await db(async (q) => {
+      await q("update load_tracking_links set revoked_at = now() where load_id = $1 and revoked_at is null", [loadId]);
+    }, "dispatch.edit");
+    revalidatePath(`/dispatch/loads/${loadId}`);
+    return {};
+  } catch (e) {
+    return { error: (e as Error).message.split("\n")[0] };
+  }
+}
+
+export async function checkLoadRate(input: {
+  rate_cents: number;
+  miles: number | null;
+  from_city: string;
+  from_state: string;
+  to_city: string;
+  to_state: string;
+}): Promise<{
+  miles: number;
+  miles_from: string;
+  rate_per_mile_cents: number;
+  floor_per_mile_cents: number;
+  short_cents: number;
+  covers_costs: boolean;
+} | null> {
+  if (!input.rate_cents || input.rate_cents <= 0) return null;
+  try {
+    return await db(async (q) => {
+      const [r] = await q<{
+        miles: number;
+        miles_from: string;
+        rate_per_mile_cents: number;
+        floor_per_mile_cents: number;
+        short_cents: number;
+        covers_costs: boolean;
+      }>(
+        `select miles::float8, miles_from, rate_per_mile_cents::float8, floor_per_mile_cents::float8,
+                short_cents, covers_costs
+           from app.rate_check($1, $2, $3, $4, $5, $6)`,
+        [
+          Math.round(input.rate_cents),
+          input.miles && input.miles > 0 ? input.miles : null,
+          input.from_city.trim() || null,
+          input.from_state.trim().toUpperCase() || null,
+          input.to_city.trim() || null,
+          input.to_state.trim().toUpperCase() || null,
+        ],
+      );
+      return r ?? null;
+    }, "dispatch.view", "finance.view");
+  } catch {
+    return null;
+  }
 }

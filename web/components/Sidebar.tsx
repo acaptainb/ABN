@@ -26,9 +26,10 @@ const SECTIONS: { label: string; items: Item[] }[] = [
   { label: "Money", items: [
     { href: "/fuel", label: "Fuel", icon: IconGasStation, perms: ["fleet.view", "finance.view"] },
     { href: "/finance/invoices", label: "Invoices", icon: IconFileInvoice, perms: ["finance.view"] },
+    { href: "/finance/factoring", label: "Factoring", icon: IconCash, perms: ["finance.view"] },
     { href: "/expenses", label: "Expenses", icon: IconReceipt, perms: ["finance.view"] },
     { href: "/settlements", label: "Settlements", icon: IconCash, perms: ["settlements.view"] },
-    { href: "/reports", label: "Reports", icon: IconChartBar, perms: ["reports.view"] },
+    { href: "/reports", label: "Reports", icon: IconChartBar, perms: ["reports.view", "dispatch.view", "finance.view"] },
     { href: "/imports", label: "Imports", icon: IconFileImport, perms: ["imports.view", "imports.create"] },
   ]},
   { label: "Company", items: [
@@ -37,16 +38,16 @@ const SECTIONS: { label: string; items: Item[] }[] = [
 ];
 
 export function Sidebar({
-  perms, roleName, orgName, name, counts, freshness, logout,
+  perms, roleName, orgName, name, counts, freshness, showOffice = true, logout,
 }: {
   perms: string[]; roleName: string; orgName: string; name: string;
   counts: Record<string, number>;
   freshness: { source: string; latest: string | null; stale: boolean }[];
+  showOffice?: boolean;
   logout: () => Promise<void>;
 }) {
   const path = usePathname();
   const sp = useSearchParams();
-  // The menu stays open only on the page where it was opened, so navigating closes it.
   const [openOn, setOpenOn] = useState<string | null>(null);
   const open = openOn === path;
   useEffect(() => {
@@ -61,7 +62,13 @@ export function Sidebar({
 
   return (
     <aside className={`sidebar${open ? " open" : ""}`}>
-      <div className="brand"><div className="brand-mark">A</div><div><b>ABN</b><span>{orgName}</span></div></div>
+      <div className="brand">
+        <div className="brand-mark">A</div>
+        <div>
+          <b>ABN</b>
+          <span>{orgName}</span>
+        </div>
+      </div>
       <nav className="nav">
         {SECTIONS.map((s) => {
           const items = s.items.filter((i) => (all ? i.href !== "/portal" : !i.perms || i.perms.some((p) => perms.includes(p))));
@@ -74,8 +81,13 @@ export function Sidebar({
                 const c = counts[i.href];
                 const Icon = i.icon;
                 return (
-                  <Link key={i.href} href={i.href + (["/admin", "/documents", "/dispatch", "/ai", "/inbox"].includes(i.href) ? "" : qs)} className={active ? "active" : ""} title={i.label}>
-                    <Icon size={19} stroke={1.6} />
+                  <Link
+                    key={i.href}
+                    href={i.href + (["/admin", "/documents", "/dispatch", "/ai", "/inbox"].includes(i.href) ? "" : qs)}
+                    className={active ? "active" : ""}
+                    title={i.label}
+                  >
+                    <Icon size={17} stroke={1.65} />
                     <span className="label">{i.label}</span>
                     {c ? <span className="count">{c}</span> : null}
                   </Link>
@@ -85,15 +97,24 @@ export function Sidebar({
           );
         })}
       </nav>
-      <div className="freshness">
-        <div className="nav-label" style={{ padding: "0 0 6px" }}>Data freshness</div>
-        {freshness.map((f) => (
-          <div key={f.source}><span>{f.source}</span><span className={f.stale ? "stale" : ""}>{f.latest ?? "none yet"}</span></div>
-        ))}
-      </div>
+      {showOffice && freshness.length > 0 && (
+        <div className="freshness">
+          <div className="nav-label" style={{ padding: "0 0 4px" }}>Data freshness</div>
+          {freshness.map((f) => (
+            <div key={f.source}>
+              <span>{f.source}</span>
+              <span className={f.stale ? "stale" : ""}>{f.latest ?? "none"}</span>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="user-box">
-        <span title={roleName}>{name}</span>
-        <form action={logout}><button className="small" title="Sign out" aria-label="Sign out"><IconLogout size={15} /></button></form>
+        <span title={roleName} className="truncate">{name}</span>
+        <form action={logout}>
+          <button className="small" title="Sign out" aria-label="Sign out">
+            <IconLogout size={14} />
+          </button>
+        </form>
       </div>
     </aside>
   );

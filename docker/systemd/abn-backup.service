@@ -1,0 +1,10 @@
+[Unit]
+Description=ABN Nightly Encrypted Backup (restic)
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=abn
+WorkingDirectory=/opt/abn
+EnvironmentFile=/opt/abn/web/.env.local
+ExecStart=/opt/abn/scripts/backup-restic.sh
