@@ -5,7 +5,7 @@ from calendar import monthrange
 from datetime import date
 
 from . import b_bank, d_deductions, f1_tank, f2_mpg, f3_frequency, f4_nondiesel, f5_location, f6_card, l1_lumper, m1_unloaded, p1_payouts, r_loads, t1_tolls
-from .base import RuleContext, close_gone, save
+from .base import RuleContext, close_gone, excepted, save
 
 # Pay-related rules only use loads/settlements; B1 is limited to driver-pay style transfers.
 RUNNERS = {
@@ -38,17 +38,20 @@ def run_rules(conn, month: str) -> dict:
     y, m = int(month[:4]), int(month[5:7])
     ctx = RuleContext(conn, date(y, m, 1), date(y, m, monthrange(y, m)[1]))
     settings = {r["rule_code"]: r for r in conn.execute("select * from alert_rule_settings").fetchall()}
-    created, closed, by_rule, skipped = 0, 0, {}, []
+    exceptions = conn.execute("select * from alert_exceptions where active").fetchall()
+    created, closed, excused, by_rule, skipped = 0, 0, 0, {}, []
     for code, runner in RUNNERS.items():
         s = settings.get(code)
         if not s or not s["enabled"]:
             skipped.append(code)
             continue
-        alerts = runner(ctx, s["params"] or {})
+        found = runner(ctx, s["params"] or {})
+        alerts = [a for a in found if not excepted(a, exceptions, date.today())]
+        excused += len(found) - len(alerts)
         n = sum(save(conn, a, s["severity"]) for a in alerts)
         if code in MISSING:
-            closed += close_gone(conn, code, alerts, ctx.start, ctx.end)
+            closed += close_gone(conn, code, found, ctx.start, ctx.end)
         by_rule[code] = n
         created += n
     conn.commit()
-    return {"month": month, "created": created, "closed": closed, "by_rule": by_rule, "skipped": skipped}
+    return {"month": month, "created": created, "closed": closed, "excused": excused, "by_rule": by_rule, "skipped": skipped}

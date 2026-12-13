@@ -55,7 +55,8 @@ def job_ontime() -> dict:
 def job_notifications() -> dict:
     with plain() as c:
         r = c.execute("select app.make_notifications() r").fetchone()["r"]
-        return {**r, "factoring": c.execute("select app.run_factoring() n").fetchone()["n"]}
+        return {**r, "factoring": c.execute("select app.run_factoring() n").fetchone()["n"],
+                "alert_reminders": c.execute("select app.run_alert_reminders() n").fetchone()["n"]}
 
 
 def job_prune() -> dict:

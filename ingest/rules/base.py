@@ -38,6 +38,15 @@ class RuleContext:
         return rows
 
 
+def excepted(a: Alert, exceptions: list[dict], today: date) -> bool:
+    """A person said this is fine: every condition they set must fit. Above the amount, or after the date, it's an alert again."""
+    text = f"{a.title} {json.dumps(a.evidence, default=str, ensure_ascii=False)}".lower()
+    return any(e["rule_code"] == a.rule_code and (e["until"] is None or e["until"] >= today)
+               and (e["truck_id"] is None or e["truck_id"] == a.truck_id) and (e["person_id"] is None or e["person_id"] == a.person_id)
+               and (not e["text_contains"] or e["text_contains"].strip().lower() in text)
+               and (e["max_cents"] is None or abs(a.amount_cents or 0) <= e["max_cents"]) for e in exceptions)
+
+
 CLOSED = "Closed by itself: this is no longer the case."
 
 
