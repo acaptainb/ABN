@@ -30,6 +30,7 @@ const KIND_META: Record<string, { label: string; variant: "sky" | "emerald" | "a
   load_draft: { label: "New load", variant: "sky" },
   document: { label: "Paperwork", variant: "emerald" },
   payment: { label: "Payment", variant: "amber" },
+  proposal: { label: "Proposal", variant: "amber" },
   other: { label: "Other", variant: "neutral" },
 };
 
@@ -56,6 +57,8 @@ export function InboxTable({ items }: { items: InboxRow[] }) {
             <div className="flex items-center gap-1">
               <Badge variant={m.variant}>{m.label}</Badge>
               {row.original.proposal_type === "load_revision" && <Badge variant="amber">revision</Badge>}
+              {row.original.proposal_type === "invoice_draft" && <Badge variant="emerald">invoice draft</Badge>}
+              {row.original.proposal_type === "detention_charge" && <Badge variant="amber">detention</Badge>}
               {row.original.fmcsa_status && (
                 <Badge variant={row.original.fmcsa_status === "active" ? "emerald" : "rose"}>
                   FMCSA: {row.original.fmcsa_status}

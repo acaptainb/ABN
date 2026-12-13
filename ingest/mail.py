@@ -115,8 +115,47 @@ def process_message(conn, raw: bytes, mailbox: str) -> dict:
     return {"queued": 1}
 
 
-DOC_TYPES = {"rate_confirmation": "rate_con", "load_tender": "rate_con", "bol": "bol", "pod": "pod", "invoice": "invoice",
-             "lumper_receipt": "lumper", "remittance": "payment"}
+DOC_TYPES = {
+    "rate_confirmation": "rate_con",
+    "load_tender": "rate_con",
+    "bol": "bol",
+    "pod": "pod",
+    "invoice": "invoice",
+    "lumper_receipt": "lumper",
+    "remittance": "payment",
+    "insurance": "insurance",
+    "registration": "registration",
+    "license": "license",
+    "medical_card": "medical_card",
+    "permit": "permit",
+}
+DOC_CATEGORIES = {
+    "payment": "financial",
+    "invoice": "financial",
+    "insurance": "company",
+    "registration": "truck",
+    "permit": "truck",
+    "license": "driver",
+    "medical_card": "driver",
+}
+
+
+def _apply_doc_metadata(conn, doc_id: int, inbox_id: int, default_category: str | None = None) -> None:
+    row = conn.execute("select doc_kind, suggestions->>'expires_on' as expires_on from ai_inbox where id = %s", (inbox_id,)).fetchone()
+    if not row:
+        return
+    doc_type = DOC_TYPES.get(row["doc_kind"] or "", "other")
+    cat = DOC_CATEGORIES.get(doc_type, default_category)
+    if cat:
+        conn.execute(
+            "update documents set doc_type = %s, category = %s, expires_on = coalesce(expires_on, %s::date) where id = %s",
+            (doc_type, cat, row["expires_on"], doc_id),
+        )
+    else:
+        conn.execute(
+            "update documents set doc_type = case when doc_type = 'other' then %s else doc_type end, expires_on = coalesce(expires_on, %s::date) where id = %s",
+            (doc_type, row["expires_on"], doc_id),
+        )
 
 
 def read_email(conn, email_id: int) -> dict:
@@ -131,12 +170,9 @@ def read_email(conn, email_id: int) -> dict:
         if docs:
             for d in docs:
                 a = Attachment(name=d["file_name"], mime=d["mime"], data=Path(d["stored_path"]).read_bytes(), text=d["text_content"] or "")
-                item = read_into_inbox(conn, source="email", attachments=[a], email_id=email_id, document_id=d["id"], context=context, sender=e["from_addr"])
+                kind_item = read_into_inbox(conn, source="email", attachments=[a], email_id=email_id, document_id=d["id"], context=context, sender=e["from_addr"])
                 made += 1
-                kind = conn.execute("select doc_kind from ai_inbox where id = %s", (item,)).fetchone()["doc_kind"]
-                doc_type = DOC_TYPES.get(kind or "", "other")
-                conn.execute("update documents set doc_type = %s, category = %s where id = %s",
-                             (doc_type, "financial" if doc_type == "payment" else "load", d["id"]))
+                _apply_doc_metadata(conn, d["id"], kind_item, default_category="load")
         else:
             read_into_inbox(conn, source="email", attachments=[], email_id=email_id, document_id=None, context=context, sender=e["from_addr"])
             made += 1
@@ -229,9 +265,7 @@ def read_document(conn, doc_id: int) -> dict:
         return {"error": "document not found"}
     att = Attachment(name=d["file_name"], mime=d["mime"], data=Path(d["stored_path"]).read_bytes(), text=d["text_content"] or "")
     item = read_into_inbox(conn, source="telegram" if d["source"] == "telegram" else "upload", attachments=[att], email_id=None, document_id=doc_id)
-    if d["doc_type"] == "other":      # nobody said what it is: use what the AI saw
-        kind = conn.execute("select doc_kind from ai_inbox where id = %s", (item,)).fetchone()["doc_kind"]
-        conn.execute("update documents set doc_type = %s where id = %s and doc_type = 'other'", (DOC_TYPES.get(kind or "", "other"), doc_id))
+    _apply_doc_metadata(conn, doc_id, item)
     conn.commit()
     return {"inbox_item": item}
 

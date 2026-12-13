@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { LoadForm, type StopIn } from "../../dispatch/LoadForm";
 import { loadFormOptions } from "../../dispatch/options";
 import { saveLoad } from "../../dispatch/actions";
-import { approveDocument, approvePayment, createCustomerFromItem, dismissItem, rejectItem } from "../actions";
+import { approveDetentionCharge, approveDocument, approveInvoiceDraft, approvePayment, createCustomerFromItem, dismissItem, rejectItem } from "../actions";
 import { RevisionPanel, type RevisionDiffRow } from "./RevisionPanel";
 
 type Extracted = {
@@ -39,7 +39,15 @@ export default async function InboxItem(props: PageProps<"/inbox/[id]">) {
   const sp = await props.searchParams;
   const d = await db(async (q, u) => {
     const [it] = await q<{ id: number; kind: string; doc_kind: string | null; title: string; status: string; extracted: Extracted; checks: { name: string; ok: boolean; detail: string }[];
-      suggestions: { customer_id?: number; load_id?: number; existing_load_id?: number; stops_central?: { appt_start?: string | null; appt_end?: string | null }[]; payments?: { invoice_id: number | null; invoice_number: string | null; amount_cents: number; balance_cents: number | null }[] };
+      suggestions: {
+        customer_id?: number; load_id?: number; existing_load_id?: number; expires_on?: string;
+        customer?: string; load_number?: string; payment_terms_days?: number; linehaul_description?: string;
+        rate_cents?: number; total_cents?: number; expenses?: { description: string; amount_cents: number }[];
+        place?: string; dwell_hours?: number; free_hours?: number; billable_hours?: number; rate_cents_per_hour?: number;
+        suggested_cents?: number; description?: string;
+        stops_central?: { appt_start?: string | null; appt_end?: string | null }[];
+        payments?: { invoice_id: number | null; invoice_number: string | null; amount_cents: number; balance_cents: number | null }[];
+      };
       document_id: number | null; email_id: number | null; provider: string | null; model: string | null; created_at: Date; result_load_id: number | null; result_note: string | null;
       proposal_type: string | null; diff_json: RevisionDiffRow[] | null; fmcsa_check: FmcsaCheck | null; ocr_engine: string | null; blur_score: number | null;
       from_addr: string | null; from_name: string | null; subject: string | null; body_text: string | null; mime: string | null }>(
@@ -63,6 +71,10 @@ export default async function InboxItem(props: PageProps<"/inbox/[id]">) {
   const failed = it.checks.filter((c) => !c.ok);
   const canAct = it.status === "new" && has(d.u, "dispatch.edit", "finance.edit");
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+  const defaultDueDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(
+    // eslint-disable-next-line react-hooks/purity
+    new Date(Date.now() + (it.suggestions.payment_terms_days ?? 30) * 86_400_000),
+  );
   const stops: StopIn[] = (x.stops ?? []).map((s, idx) => {
     const central = it.suggestions.stops_central?.[idx];
     return {
@@ -78,6 +90,8 @@ export default async function InboxItem(props: PageProps<"/inbox/[id]">) {
       <PageHeader title={it.title} showFilters={false}>
         <span className="badge">{it.status}</span>
         {it.proposal_type === "load_revision" && <span className="badge med">Rate con revision</span>}
+        {it.proposal_type === "invoice_draft" && <span className="badge ok">Draft invoice</span>}
+        {it.proposal_type === "detention_charge" && <span className="badge med">Detention claim</span>}
         {it.fmcsa_check && (
           <span className={`badge ${fmcsaTone}`}>
             FMCSA: {it.fmcsa_check.status ?? it.fmcsa_check.level ?? "checked"}
@@ -201,8 +215,9 @@ export default async function InboxItem(props: PageProps<"/inbox/[id]">) {
             <div className="panel">
               <h2>Attach to a load</h2>
               <p className="small muted">{x.summary}</p>
-              {(x.lumper?.amount != null || x.pod?.signed != null || x.seal_number) && (
+              {(x.lumper?.amount != null || x.pod?.signed != null || x.seal_number || it.suggestions.expires_on) && (
                 <dl className="kv small mt">
+                  {it.suggestions.expires_on && <><dt>Expires on</dt><dd className="mono">{it.suggestions.expires_on}</dd></>}
                   {x.lumper?.amount != null && <><dt>Lumper</dt><dd className="mono">${x.lumper.amount.toFixed(2)}{x.lumper.receipt_number ? ` · #${x.lumper.receipt_number}` : ""}{x.lumper.paid_by ? ` (${x.lumper.paid_by})` : ""}</dd></>}
                   {x.pod?.signed != null && <><dt>POD</dt><dd>{x.pod.signed ? "Signed" : "Unsigned"}{x.pod.signed_by ? ` by ${x.pod.signed_by}` : ""}{x.pod.problems ? <span className="neg"> · {x.pod.problems}</span> : null}</dd></>}
                   {x.seal_number && <><dt>Seal #</dt><dd className="mono">{x.seal_number}</dd></>}
@@ -231,6 +246,70 @@ export default async function InboxItem(props: PageProps<"/inbox/[id]">) {
                   <select name="customer_id" defaultValue={it.suggestions.customer_id ?? ""} aria-label="Customer" required><option value="" disabled>Customer…</option>{d.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
                   <div className="row"><input type="date" name="received_on" defaultValue={x.payments?.[0]?.paid_on ?? today} aria-label="Received on" /><input name="method" placeholder="ACH / check" aria-label="Method" /><input name="reference" placeholder="Reference" aria-label="Reference" /></div>
                   <button className="primary">Approve — record payment</button>
+                </form>
+              )}
+            </div>
+          )}
+
+          {it.kind === "proposal" && it.proposal_type === "invoice_draft" && (
+            <div className="panel">
+              <h2>Proposed draft invoice</h2>
+              <p className="small muted">{x.summary}</p>
+              <dl className="kv small mt">
+                <dt>Customer</dt><dd>{it.suggestions.customer ?? "—"}</dd>
+                <dt>Load</dt><dd>{it.suggestions.load_id ? <Link href={`/dispatch/loads/${it.suggestions.load_id}`}>{it.suggestions.load_number ?? `#${it.suggestions.load_id}`}</Link> : "—"}</dd>
+                <dt>Linehaul</dt><dd className="mono">{moneyExact(it.suggestions.rate_cents ?? 0)}</dd>
+                {(it.suggestions.expenses ?? []).map((e, k) => (
+                  <Fragment key={k}><dt className="faint">{e.description}</dt><dd className="mono">{moneyExact(e.amount_cents)}</dd></Fragment>
+                ))}
+                <dt>Total</dt><dd className="mono"><b>{moneyExact(it.suggestions.total_cents ?? 0)}</b></dd>
+              </dl>
+              {canAct && (
+                <form action={approveInvoiceDraft.bind(null, id)} className="stack mt">
+                  <div className="field">
+                    <label>Due date</label>
+                    <input
+                      type="date"
+                      name="due_date"
+                      defaultValue={defaultDueDate}
+                      required
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Invoice note (optional)</label>
+                    <input name="notes" placeholder="Thank you for your business" />
+                  </div>
+                  <button className="primary">Approve — create draft invoice</button>
+                </form>
+              )}
+            </div>
+          )}
+
+          {it.kind === "proposal" && it.proposal_type === "detention_charge" && (
+            <div className="panel">
+              <h2>Proposed detention billing</h2>
+              <p className="small muted">{x.summary}</p>
+              <dl className="kv small mt">
+                <dt>Load</dt><dd>{it.suggestions.load_id ? <Link href={`/dispatch/loads/${it.suggestions.load_id}`}>{it.suggestions.load_number ?? `#${it.suggestions.load_id}`}</Link> : "—"}</dd>
+                <dt>Stop</dt><dd>{it.suggestions.place ?? "—"}</dd>
+                <dt>Dwell</dt><dd className="mono">{it.suggestions.dwell_hours ?? "—"} hrs ({it.suggestions.free_hours ?? 2}h free → {it.suggestions.billable_hours ?? "—"}h billable)</dd>
+              </dl>
+              {canAct && (
+                <form action={approveDetentionCharge.bind(null, id)} className="stack mt">
+                  <div className="field">
+                    <label>Billable amount ($)</label>
+                    <input
+                      name="amount"
+                      inputMode="decimal"
+                      defaultValue={((it.suggestions.suggested_cents ?? 5000) / 100).toFixed(2)}
+                      required
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Description</label>
+                    <input name="description" defaultValue={it.suggestions.description ?? "Detention"} required />
+                  </div>
+                  <button className="primary">Approve — log billable detention</button>
                 </form>
               )}
             </div>
