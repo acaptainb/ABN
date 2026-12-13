@@ -1,0 +1,265 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import type { ColumnDef } from "@tanstack/react-table";
+import { DataTable } from "@/components/ui/data-table";
+import { Badge } from "@/components/ui/badge";
+
+export type PnlReportRow = { short_name: string; month: string; gross_cents: number; net_cents: number; overhead_cents: number };
+export type ProfitReportRow = {
+  key: string;
+  label: string;
+  href: string | null;
+  n: number;
+  revenue: number;
+  pay: number;
+  expenses: number;
+  fuel: number;
+  miles: number | null;
+  est: number;
+};
+export type IftaRow = { state: string; miles: number; gallons: number };
+export type YtdPayRow = { full_name: string; role: string; net_cents: number; n: number };
+export type UnmatchedLoadRow = { id: number; trip_id: string; pu_date: string; dispatched_name: string | null; revenue_cents: number; unit_no: string | null };
+
+const fmtUsd = (c: number, sign = false) => {
+  const abs = Math.abs(c / 100).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+  if (c < 0) return `−${abs}`;
+  if (sign && c > 0) return `+${abs}`;
+  return abs;
+};
+
+const fmtExact = (c: number) =>
+  (c < 0 ? "−" : "") +
+  Math.abs(c / 100).toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+export function PnlTable({ rows }: { rows: PnlReportRow[] }) {
+  const columns = React.useMemo<ColumnDef<PnlReportRow>[]>(
+    () => [
+      {
+        accessorKey: "month",
+        header: "Month",
+        cell: ({ row }) => <span className="font-mono text-xs tabular-nums text-zinc-200">{row.original.month.slice(0, 7)}</span>,
+      },
+      {
+        accessorKey: "short_name",
+        header: "Company",
+        cell: ({ row }) => <span className="font-medium text-zinc-100">{row.original.short_name}</span>,
+      },
+      {
+        accessorKey: "gross_cents",
+        header: "Gross",
+        meta: { align: "right" },
+        cell: ({ row }) => <span className="font-mono tabular-nums">{fmtUsd(row.original.gross_cents)}</span>,
+      },
+      {
+        accessorKey: "overhead_cents",
+        header: "Overhead",
+        meta: { align: "right" },
+        cell: ({ row }) => <span className="font-mono tabular-nums text-zinc-400">{fmtUsd(row.original.overhead_cents)}</span>,
+      },
+      {
+        accessorKey: "net_cents",
+        header: "Net",
+        meta: { align: "right" },
+        cell: ({ row }) => (
+          <span className={`font-mono font-semibold tabular-nums ${row.original.net_cents < 0 ? "text-rose-400" : "text-emerald-400"}`}>
+            {fmtUsd(row.original.net_cents, true)}
+          </span>
+        ),
+      },
+    ],
+    [],
+  );
+  return <DataTable columns={columns} data={rows} searchPlaceholder="Filter month or company…" />;
+}
+
+export function ProfitReportTable({ rows, kind }: { rows: ProfitReportRow[]; kind: "loads" | "drivers" | "customers" | "lanes" }) {
+  const labelTitle = kind === "loads" ? "Load" : kind === "drivers" ? "Driver" : kind === "customers" ? "Customer" : "Lane";
+  const columns = React.useMemo<ColumnDef<ProfitReportRow>[]>(() => {
+    const cols: ColumnDef<ProfitReportRow>[] = [
+      {
+        accessorKey: "label",
+        header: labelTitle,
+        cell: ({ row }) => {
+          const x = row.original;
+          return (
+            <div className="flex items-center gap-2">
+              {x.href ? (
+                <Link href={x.href} className="font-medium text-blue-400 hover:underline">
+                  {x.label}
+                </Link>
+              ) : (
+                <span className="font-medium text-zinc-100">{x.label}</span>
+              )}
+              {x.est > 0 && <Badge variant="sky">{kind === "loads" ? "estimated" : `${x.est} est.`}</Badge>}
+            </div>
+          );
+        },
+      },
+    ];
+    if (kind !== "loads") {
+      cols.push({
+        accessorKey: "n",
+        header: "Loads",
+        meta: { align: "right" },
+        cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.n}</span>,
+      });
+    }
+    cols.push(
+      {
+        accessorKey: "revenue",
+        header: "Revenue",
+        meta: { align: "right" },
+        cell: ({ row }) => <span className="font-mono tabular-nums">{fmtUsd(Number(row.original.revenue))}</span>,
+      },
+      {
+        accessorKey: "pay",
+        header: "Pay",
+        meta: { align: "right" },
+        cell: ({ row }) => <span className="font-mono tabular-nums text-zinc-300">{fmtUsd(Number(row.original.pay))}</span>,
+      },
+      {
+        accessorKey: "expenses",
+        header: "Expenses",
+        meta: { align: "right" },
+        cell: ({ row }) => <span className="font-mono tabular-nums text-zinc-400">{fmtUsd(Number(row.original.expenses))}</span>,
+      },
+      {
+        accessorKey: "fuel",
+        header: "Fuel share",
+        meta: { align: "right" },
+        cell: ({ row }) => <span className="font-mono tabular-nums text-zinc-400">{fmtUsd(Number(row.original.fuel))}</span>,
+      },
+      {
+        id: "profit",
+        header: "Profit",
+        meta: { align: "right" },
+        accessorFn: (x) => Number(x.revenue) - Number(x.pay) - Number(x.expenses) - Number(x.fuel),
+        cell: ({ row }) => {
+          const x = row.original;
+          const profit = Number(x.revenue) - Number(x.pay) - Number(x.expenses) - Number(x.fuel);
+          return (
+            <span className={`font-mono font-semibold tabular-nums ${profit < 0 ? "text-rose-400" : "text-emerald-400"}`}>
+              {fmtUsd(profit, true)}
+            </span>
+          );
+        },
+      },
+      {
+        id: "margin",
+        header: "Margin",
+        meta: { align: "right" },
+        accessorFn: (x) => {
+          const rev = Number(x.revenue);
+          const profit = rev - Number(x.pay) - Number(x.expenses) - Number(x.fuel);
+          return rev ? (100 * profit) / rev : null;
+        },
+        cell: ({ row }) => {
+          const x = row.original;
+          const rev = Number(x.revenue);
+          const profit = rev - Number(x.pay) - Number(x.expenses) - Number(x.fuel);
+          return (
+            <span className="font-mono tabular-nums text-zinc-300">
+              {rev ? `${((100 * profit) / rev).toFixed(1)}%` : "—"}
+            </span>
+          );
+        },
+      },
+      {
+        id: "rpm",
+        header: "Rev / mi",
+        meta: { align: "right" },
+        accessorFn: (x) => (x.miles ? Number(x.revenue) / Number(x.miles) : null),
+        cell: ({ row }) => (
+          <span className="font-mono tabular-nums text-zinc-300">
+            {row.original.miles ? fmtExact(Number(row.original.revenue) / Number(row.original.miles)) : "—"}
+          </span>
+        ),
+      },
+    );
+    return cols;
+  }, [kind, labelTitle]);
+
+  return <DataTable columns={columns} data={rows} searchPlaceholder={`Filter ${labelTitle.toLowerCase()}…`} />;
+}
+
+export function IftaTable({ rows, fleetMpg }: { rows: IftaRow[]; fleetMpg: number | null }) {
+  const columns = React.useMemo<ColumnDef<IftaRow>[]>(
+    () => [
+      {
+        accessorKey: "state",
+        header: "State",
+        cell: ({ row }) => <span className="font-mono font-semibold text-zinc-100">{row.original.state}</span>,
+      },
+      {
+        accessorKey: "miles",
+        header: "Miles",
+        meta: { align: "right" },
+        cell: ({ row }) => <span className="font-mono tabular-nums">{Math.round(Number(row.original.miles)).toLocaleString()}</span>,
+      },
+      {
+        accessorKey: "gallons",
+        header: "Gallons bought",
+        meta: { align: "right" },
+        cell: ({ row }) => <span className="font-mono tabular-nums">{Number(row.original.gallons).toFixed(1)}</span>,
+      },
+      {
+        id: "used",
+        header: "Gallons used",
+        meta: { align: "right" },
+        accessorFn: (x) => (fleetMpg ? Number(x.miles) / fleetMpg : 0),
+        cell: ({ row }) => {
+          const used = fleetMpg ? Number(row.original.miles) / fleetMpg : 0;
+          return <span className="font-mono tabular-nums text-zinc-400">{used.toFixed(1)}</span>;
+        },
+      },
+      {
+        id: "net",
+        header: "Net gallons",
+        meta: { align: "right" },
+        accessorFn: (x) => (fleetMpg ? Number(x.miles) / fleetMpg : 0) - Number(x.gallons),
+        cell: ({ row }) => {
+          const used = fleetMpg ? Number(row.original.miles) / fleetMpg : 0;
+          const net = used - Number(row.original.gallons);
+          return (
+            <span className={`font-mono font-semibold tabular-nums ${net > 0 ? "text-rose-400" : "text-emerald-400"}`}>
+              {net > 0 ? "+" : ""}
+              {net.toFixed(1)}
+            </span>
+          );
+        },
+      },
+    ],
+    [fleetMpg],
+  );
+  return <DataTable columns={columns} data={rows} searchPlaceholder="Filter state…" />;
+}
+
+export function YtdPayTable({ rows }: { rows: YtdPayRow[] }) {
+  const columns = React.useMemo<ColumnDef<YtdPayRow>[]>(
+    () => [
+      { accessorKey: "full_name", header: "Name", cell: ({ row }) => <span className="font-medium text-zinc-100">{row.original.full_name}</span> },
+      { accessorKey: "role", header: "Role", cell: ({ row }) => <Badge variant="neutral">{row.original.role}</Badge> },
+      { accessorKey: "n", header: "Settlements", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.n}</span> },
+      { accessorKey: "net_cents", header: "Net paid", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono font-semibold tabular-nums">{fmtExact(Number(row.original.net_cents))}</span> },
+    ],
+    [],
+  );
+  return <DataTable columns={columns} data={rows} searchPlaceholder="Filter name…" />;
+}
+
+export function UnmatchedTable({ rows }: { rows: UnmatchedLoadRow[] }) {
+  const columns = React.useMemo<ColumnDef<UnmatchedLoadRow>[]>(
+    () => [
+      { accessorKey: "pu_date", header: "Pickup", cell: ({ row }) => <span className="font-mono text-xs tabular-nums text-zinc-400">{row.original.pu_date?.slice(0, 10)}</span> },
+      { accessorKey: "trip_id", header: "Trip", cell: ({ row }) => <span className="font-mono text-zinc-100">{row.original.trip_id}</span> },
+      { accessorKey: "dispatched_name", header: "Dispatched as", cell: ({ row }) => <span className="text-zinc-300">{row.original.dispatched_name ?? "—"}</span> },
+      { accessorKey: "unit_no", header: "Truck", cell: ({ row }) => row.original.unit_no ? <span className="font-mono">{row.original.unit_no}</span> : <Badge variant="rose">?</Badge> },
+      { accessorKey: "revenue_cents", header: "Revenue", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono tabular-nums">{fmtExact(row.original.revenue_cents)}</span> },
+    ],
+    [],
+  );
+  return <DataTable columns={columns} data={rows} searchPlaceholder="Filter trip or name…" emptyTitle="Everything is matched" />;
+}
