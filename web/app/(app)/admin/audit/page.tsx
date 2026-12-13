@@ -20,6 +20,13 @@ export default async function Audit(props: PageProps<"/admin/audit">) {
         <Link href="/admin">Admin</Link> / Latest 300 changes{table && ` to ${table}`}.{" "}
         {table && <Link href="/admin/audit">Show all</Link>}
       </p>
+      <div className="seg" style={{ marginBottom: 12 }}>
+        <Link href="/admin/audit" className={!table ? "on" : ""}>All</Link>
+        <Link href="/admin/audit?t=exports" className={table === "exports" ? "on" : ""}>Exports &amp; downloads</Link>
+        <Link href="/admin/audit?t=settlements" className={table === "settlements" ? "on" : ""}>Settlements</Link>
+        <Link href="/admin/audit?t=users" className={table === "users" ? "on" : ""}>Users</Link>
+        <Link href="/admin/audit?t=ai_inbox" className={table === "ai_inbox" ? "on" : ""}>AI inbox</Link>
+      </div>
       <div className="panel">
         <AuditTable rows={serialized} />
       </div>
