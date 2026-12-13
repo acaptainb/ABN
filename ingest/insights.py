@@ -14,7 +14,7 @@ one a person dismissed stays dismissed.
   idle_truck         a truck that sat without loads most of the last 30 days
   repeat_repair      the same repair on the same truck within 90 days
   broker_slow_pay    a broker paying clearly later than it used to, or paying loads short
-  lane_rate_floor    a lane whose rate per mile (empty miles included) is below what a mile costs
+  lane_rate_floor    a lane whose rate per mile (empty miles included) is below break-even (driver pay included)
   repair_cost_rising repairs on a truck costing far more than the 90 days before
 """
 from __future__ import annotations
@@ -66,11 +66,20 @@ def broker_drift(invoices: list[dict], shorts: list[dict], later_by: int = 7, mi
     return out
 
 
-def lane_floor(lanes: list[dict], cost_cents, miles, min_loads: int = 3, min_miles: int = 5000) -> list[Finding]:
-    """lanes: lane, loads, revenue_cents, miles (loaded + empty before) on company trucks. cost and miles: the same trucks, last 3 full months."""
-    if f(miles) < min_miles or f(cost_cents) <= 0:
+def break_even(costs_cents, driver_pay_cents, gross_cents, loaded_miles, total_miles, min_miles: int = 5000) -> dict | None:
+    """Rate per mile at which a load stops losing money. Driver pay follows the rate (most drivers get a percentage), so it is
+    taken as a share of the gross: rate − share × rate = costs. costs: truck costs + overhead, without driver pay."""
+    share = f(driver_pay_cents) / f(gross_cents) if f(gross_cents) > 0 else 0.0
+    if f(loaded_miles) < min_miles or f(costs_cents) <= 0 or share >= 0.95:
+        return None
+    need = f(costs_cents) / (1 - share)
+    return {"loaded": need / f(loaded_miles), "total": need / max(f(total_miles), f(loaded_miles)), "miles": f(loaded_miles)}
+
+
+def lane_floor(lanes: list[dict], floor: float | None, min_loads: int = 3) -> list[Finding]:
+    """lanes: lane, loads, revenue_cents, miles (loaded + empty before) on company trucks. floor: break-even cents per total mile."""
+    if not floor:
         return []
-    floor = f(cost_cents) / f(miles)
     out = []
     for x in lanes:
         if x["loads"] < min_loads or "?" in x["lane"] or f(x["miles"]) <= 0:
@@ -79,10 +88,10 @@ def lane_floor(lanes: list[dict], cost_cents, miles, min_loads: int = 3, min_mil
         if rate < floor * 0.98:                       # within 2%: too close to call
             out.append({
                 "kind": "lane_rate_floor", "category": "profit", "severity": "warn",
-                "title": f"Lane {x['lane']} pays ${rate / 100:.2f}/mile; a mile costs ${floor / 100:.2f}",
-                "body": f"{x['loads']} loads in the last 90 days, empty miles included. Ask at least ${floor / 100:.2f} per total mile on this lane.",
+                "title": f"Lane {x['lane']} pays ${rate / 100:.2f}/mile; break-even is ${floor / 100:.2f}",
+                "body": f"{x['loads']} loads in the last 90 days. Empty miles, truck costs, overhead and driver pay are included. Ask at least ${floor / 100:.2f} per total mile on this lane.",
                 "amount_cents": int((floor - rate) * f(x["miles"])), "is_estimate": True,
-                "evidence": {"rate_per_mile_cents": round(rate, 1), "cost_per_mile_cents": round(floor, 1), "loads": x["loads"], "miles": f(x["miles"])},
+                "evidence": {"rate_per_mile_cents": round(rate, 1), "break_even_cents": round(floor, 1), "loads": x["loads"], "miles": f(x["miles"])},
                 "link": "/reports?r=lanes", "key": f"lanefloor:{x['lane']}"})
     return out
 
@@ -210,7 +219,7 @@ def truck_cost_high(rows: list[dict], ratio: float = 1.3) -> list[Finding]:
             out.append({
                 "kind": "truck_cost_high", "category": "cost", "severity": "warn", "truck_id": r["truck_id"],
                 "title": f"Truck {r['unit_no']} costs ${v / 100:.2f}/mile (fleet middle ${med / 100:.2f})",
-                "body": f"Last 90 days: {money(r['cost_cents'])} over {f(r['miles']):,.0f} miles. Look at fuel, repairs and fixed costs on the truck page.",
+                "body": f"Last 90 days, without driver pay: {money(r['cost_cents'])} over {f(r['miles']):,.0f} miles. Look at fuel, repairs and fixed costs on the truck page.",
                 "amount_cents": int((v - med) * f(r["miles"])), "is_estimate": True,
                 "evidence": {"cost_per_mile_cents": round(v, 1), "fleet_median_cents": round(med, 1), "miles": f(r["miles"])},
                 "link": f"/trucks/{r['truck_id']}", "key": f"cpm:{r['truck_id']}:{date.today():%Y-%m}"})
@@ -327,6 +336,21 @@ def _week_rows(conn) -> list[dict]:
          where t.active order by t.id, wk.week""").fetchall()
 
 
+def cost_floor(conn) -> dict | None:
+    """Break-even per mile from the last three full months of company trucks."""
+    m = conn.execute("""
+        select sum(company_costs_cents + coalesce(overhead_share_cents, 0)) costs, sum(driver_pay_cents) pay, sum(gross_cents) gross,
+               to_char(min(month), 'Mon') || '–' || to_char(max(month), 'Mon YYYY') months
+          from truck_month_pnl_alloc where ownership = 'company'
+           and month >= date_trunc('month', current_date) - interval '3 months' and month < date_trunc('month', current_date)""").fetchone()
+    d = conn.execute("""
+        select sum(c.loaded_miles) loaded, sum(c.loaded_miles + coalesce(c.deadhead_miles, 0)) total
+          from load_chain c join trucks t on t.id = c.truck_id and t.ownership = 'company'
+         where c.pu_date >= date_trunc('month', current_date) - interval '3 months' and c.pu_date < date_trunc('month', current_date)""").fetchone()
+    b = break_even(m["costs"], m["pay"], m["gross"], d["loaded"], d["total"])
+    return {**b, "months": m["months"]} if b else None
+
+
 def collect(conn) -> list[Finding]:
     q = lambda sql, *a: conn.execute(sql, a).fetchall()  # noqa: E731
     found: list[Finding] = []
@@ -378,14 +402,13 @@ def collect(conn) -> list[Finding]:
         select c.id customer_id, c.name, count(*)::int loads, sum(l.rate_con_cents - l.revenue_cents)::bigint short_cents
           from valid_loads l join customers c on c.id = l.customer_id
          where l.pu_date > current_date - 90 and l.rate_con_cents > l.revenue_cents group by 1, 2"""))
-    fleet = q("""select sum(company_costs_cents + coalesce(overhead_share_cents, 0)) cost, sum(miles) miles from truck_month_pnl_alloc
-                  where ownership = 'company' and month >= date_trunc('month', current_date) - interval '3 months' and month < date_trunc('month', current_date)""")[0]
+    floor = cost_floor(conn)
     found += lane_floor(q("""
         select coalesce(l.origin_state, '?') || '→' || coalesce(l.dest_state, '?') lane, count(*)::int loads, sum(l.revenue_cents)::bigint revenue_cents,
                sum(l.loaded_miles + coalesce(ch.deadhead_miles, 0)) miles
           from valid_loads l join trucks t on t.id = l.truck_id and t.ownership = 'company' left join load_chain ch on ch.load_id = l.id
          where l.pu_date > current_date - 90 and l.pu_date <= current_date and l.loaded_miles > 0 and l.revenue_cents > 0 and l.dispatch_status <> 'cancelled'
-         group by 1"""), fleet["cost"], fleet["miles"])
+         group by 1"""), floor and floor["total"])
     return found
 
 
@@ -410,6 +433,11 @@ def run(conn) -> dict:
                             where status = 'open' and not (dedupe_key = any(%s)) returning id""", (keys,)).fetchall()
     # Dispatch suggestions read these instead of recomputing 90 days of history each time
     conn.execute("select app.refresh_truck_performance(90)")
+    floor = cost_floor(conn)            # the AI inbox and the load form compare new rates with this (app.rate_check)
+    conn.execute("delete from cost_floor")
+    if floor:
+        conn.execute("insert into cost_floor (per_loaded_mile_cents, per_total_mile_cents, miles, months) values (%s, %s, %s, %s)",
+                     (round(floor["loaded"], 2), round(floor["total"], 2), floor["miles"], floor["months"]))
     conn.commit()
     by_kind: dict[str, int] = {}
     for x in found:

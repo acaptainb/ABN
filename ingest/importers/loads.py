@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 
-from ..common import RowError, cents, number, parse_date
+from ..common import CENTRAL, RowError, cents, number, parse_date
 from .base import Context, Importer
 from .util import raw, truck_by_unit
 
@@ -72,7 +73,10 @@ class RelayImporter(Importer):
         d, ds = city_state(m.get(row, "dest"))
         if m.get(row, "route") and not (o and d):
             stops = re.split(r"\s*(?:->|→|>)\s*", str(m.get(row, "route")))
-            o, d = o or stops[0], d or stops[-1]
+            if not o:
+                o, os_ = city_state(stops[0])
+            if not d:
+                d, ds = city_state(stops[-1])
         status = status_of(m.get(row, "status"), rev)
         rec = dict(
             source=self.source, entity_id=ctx.entity_id, trip_id=str(trip), load_id=str(m.get(row, "load_id") or ""),
@@ -92,17 +96,55 @@ class RelayImporter(Importer):
 
 
 class ManualLoadsImporter(RelayImporter):
-    """Broker / ABN loads from a simple template: date, ref, truck, driver, origin, destination, miles, rate, status."""
+    """Broker / ABN loads from a spreadsheet: load #, broker, dates, cities, miles, rate, truck, driver, status.
+    New brokers are added as customers, so the loads can be invoiced. Loads that aren't finished yet land on the dispatch board."""
     source = "broker"
     aliases = {**LOAD_COLS, "trip_id": ["Broker Ref", "Reference", "Ref", "Load #", "Load Number", "PRO", "Trip ID", "Load ID"],
-               "load_id": ["Sub Load", "Leg"]}
+               "load_id": ["Sub Load", "Leg"],
+               "broker": ["Broker", "Broker Name", "Customer", "Customer Name", "Bill To", "Company"], "mc": ["MC", "MC #", "MC Number", "Broker MC"]}
 
     def parse(self, m, row, ctx):
-        recs = super().parse(m, row, ctx)
-        for r in recs:
-            r["source"] = "broker"
-            r["rate_verified"] = True
-        return recs
+        r = super().parse(m, row, ctx)[0]
+        today = datetime.now(CENTRAL).date()
+        pu, de = r["pu_date"], r["del_date"] or r["pu_date"]
+        stage = "cancelled" if r["status"].startswith("canceled") else "completed" if de < today or r["status"] == "tonu" else "in_transit" if pu < today else "assigned" if r["truck_id"] else "new"
+        if not r["revenue_cents"] and r["status"] == "completed":
+            ctx.warnings.append(f"Load {r['trip_id']}: no rate in the file.")
+        unit = m.get(row, "truck")
+        if unit not in (None, "") and r["truck_id"] is None and unit not in ctx.cache.setdefault("unknown_trucks", set()):
+            ctx.cache["unknown_trucks"].add(unit)
+            ctx.warnings.append(f"Truck {unit} isn't in ABN yet. Add it in Admin → Trucks first, or fix it on the load afterwards.")
+        return [{**r, "source": "broker", "rate_verified": True, "load_number": r["trip_id"], "dispatch_status": stage,
+                 "broker": str(m.get(row, "broker") or "").strip() or None, "mc": re.sub(r"\D", "", str(m.get(row, "mc") or "")) or None}]
+
+    def insert(self, ctx, rec, batch_id):
+        rec = dict(rec)
+        name, mc = rec.pop("broker"), rec.pop("mc")
+        same = ctx.conn.execute("select source from valid_loads where load_number = %s and source not in ('broker', 'relay') limit 1", (rec["load_number"],)).fetchone()
+        if same:
+            raise RowError(f"load {rec['load_number']} is already in ABN (entered in dispatch or from email), so it was not added twice")
+        if name:
+            rec["customer_id"] = self.customer(ctx, name, mc)
+        if not super().insert(ctx, rec, batch_id):
+            return False
+        if rec["dispatch_status"] not in ("completed", "cancelled"):
+            ctx.conn.execute("""insert into load_stops (load_id, seq, kind, city, state)
+                                select l.id, v.seq, v.kind, v.city, v.state from loads l cross join (values (1, 'pickup', %s::text, %s::text), (2, 'delivery', %s::text, %s::text)) v(seq, kind, city, state)
+                                 where l.batch_id = %s and l.load_number = %s and l.load_id = %s and v.city is not null""",
+                             (rec["origin_city"], rec["origin_state"], rec["dest_city"], rec["dest_state"], batch_id, rec["load_number"], rec["load_id"]))
+        return True
+
+    @staticmethod
+    def customer(ctx, name: str, mc: str | None) -> int:
+        key = ("customer", name.lower())
+        if key not in ctx.cache:
+            r = ctx.conn.execute(r"""select id from customers where lower(name) = lower(%s) or (%s::text is not null and regexp_replace(coalesce(mc, ''), '\D', '', 'g') = %s)
+                                     order by lower(name) = lower(%s) desc limit 1""", (name, mc, mc, name)).fetchone()
+            if not r:
+                r = ctx.conn.execute("insert into customers (name, kind, mc) values (%s, 'broker', %s) returning id", (name, mc)).fetchone()
+                ctx.warnings.append(f"New customer: {name}. After the import, check its payment terms and billing email in Admin → Customers.")
+            ctx.cache[key] = r["id"]
+        return ctx.cache[key]
 
 
 class RelayInvoiceImporter(Importer):

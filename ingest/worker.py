@@ -43,7 +43,8 @@ def automation_users() -> list[int]:
 
 def job_ontime() -> dict:
     with plain() as c:
-        return c.execute("select app.run_ontime() r").fetchone()["r"]
+        r = c.execute("select app.run_ontime() r").fetchone()["r"]
+        return {**r, "not_moving": c.execute("select app.run_not_moving() n").fetchone()["n"]}
 
 
 def job_notifications() -> dict:

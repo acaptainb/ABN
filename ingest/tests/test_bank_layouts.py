@@ -80,3 +80,10 @@ def test_card_without_a_payment_row_goes_by_the_majority(tmp_path):
     assert [r["amount_cents"] for r in got] == [-1000, -2000, 500] and "positive" in warn[0]
     got, _, warn = read(tmp_path, CARD, "generic", head + "12/01/2026,12/01/2026,FUEL,-10.00,x\n")
     assert [r["amount_cents"] for r in got] == [-1000] and warn == []
+
+
+def test_card_file_on_a_checking_account_is_pointed_out(tmp_path):
+    for name in ("discover card", "chase card"):
+        assert "credit card statement" in read(tmp_path, CHECKING, "generic", LAYOUTS[name][2])[2][0]
+    for name in ("chase checking", "bank of america checking", "wells fargo"):
+        assert read(tmp_path, *LAYOUTS[name])[2] == []
