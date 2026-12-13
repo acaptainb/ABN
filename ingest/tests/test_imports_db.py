@@ -81,3 +81,23 @@ def test_corrected_file_after_a_void(db, go):  # noqa: F811
     db.c.execute("update import_batches set voided_at = now(), void_reason = 'x' where id = %s", (good["batch_id"],))
     same = go("tcs", FUEL + "5555,03/10/2031,10:00,Joliet,IL,Diesel,100,400.00\n5555,03/11/2031,10:00,Joliet,IL,Diesel,50,200.00\n")
     assert same.get("inserted") == 2, same                                         # even the very same file
+
+
+def test_voided_rows_are_gone_everywhere(db, go):  # noqa: F811
+    fuel = go("tcs", FUEL + "5555,03/10/2031,10:00,Joliet,IL,Diesel,100,400.00\n")
+    loads = go("loads_manual", HEAD + f"IM-V,T24 Broker,,{day(-1)},Joliet,IL,{day(1)},Dallas,TX,900,2000,T24-1,\n", entity_id=db.ent)
+    assert db.v("select count(*) from fuel_tx where card_last4 = '5555'") == db.v("select count(*) from loads where load_number = 'IM-V'") == 1
+    db.c.execute("update import_batches set voided_at = now(), void_reason = 'x' where id = any(%s)", ([fuel["batch_id"], loads["batch_id"]],))
+    assert db.v("select count(*) from fuel_tx where card_last4 = '5555'") == db.v("select count(*) from loads where load_number = 'IM-V'") == 0
+    db.c.execute("reset role")
+    assert db.v("select dispatch_status from loads where load_number = 'IM-V'") == "cancelled"        # kept, but off the board
+
+
+def test_an_invoiced_import_cannot_be_voided(db, go):  # noqa: F811
+    import psycopg
+    r = go("loads_manual", HEAD + f"IM-W,T24 Broker,,{day(-9)},Joliet,IL,{day(-8)},Dallas,TX,900,2000,T24-1,\n", entity_id=db.ent)
+    lid, cust = db.q("select id, customer_id from loads where load_number = 'IM-W'")[0].values()
+    inv = db.v("insert into invoices (entity_id, customer_id, invoice_number, due_date) values (%s, %s, 'T38-1', current_date) returning id", db.ent, cust)
+    db.c.execute("insert into invoice_lines (invoice_id, load_id, description, amount_cents) values (%s, %s, 'x', 200000)", (inv, lid))
+    with pytest.raises(psycopg.errors.RaiseException, match="on an invoice"), db.c.transaction():
+        db.c.execute("update import_batches set voided_at = now(), void_reason = 'x' where id = %s", (r["batch_id"],))
