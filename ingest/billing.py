@@ -50,6 +50,8 @@ def invoice_pdf(inv: dict, lines: list[dict]) -> bytes:
         ("LINEBELOW", (0, 0), (-1, -1), 0.5, colors.lightgrey), ("LINEABOVE", (0, len(lines) + 1), (-1, len(lines) + 1), 1.2, colors.black), ("LEFTPADDING", (0, 0), (0, -1), 0)]))
     out = io.BytesIO()
     story = [head, Spacer(1, 24), p("Bill to"), p(inv["c_name"] + (f" · {mc(inv['c_mc'])}" if inv["c_mc"] else "")), p(inv["c_address"]), Spacer(1, 20), table]
+    if inv.get("remit_to"):       # sold to a factoring company: the broker must pay them, not us
+        story += [Spacer(1, 16), p("This invoice has been assigned. Pay only to:"), p(inv["remit_to"])]
     if inv["notes"]:
         story += [Spacer(1, 16), p(inv["notes"])]
     SimpleDocTemplate(out, pagesize=letter, leftMargin=50, rightMargin=50, topMargin=50, bottomMargin=50, title=f"Invoice {inv['invoice_number']}").build(story)
@@ -91,7 +93,9 @@ def merge(first: bytes, docs: list[dict]) -> tuple[bytes, list[str]]:
 def build(conn, invoice_id: int) -> dict:
     """→ {pdf, invoice, loads, missing} or {error}."""
     inv = conn.execute("""select b.invoice_number, b.issue_date, b.due_date, b.status, b.total_cents, b.paid_cents, b.balance_cents::bigint balance_cents, i.notes,
-                                 e.name e_name, e.address e_address, e.phone e_phone, e.usdot, e.mc, c.name c_name, c.address c_address, c.mc c_mc, c.email c_email
+                                 e.name e_name, e.address e_address, e.phone e_phone, e.usdot, e.mc, c.name c_name, c.address c_address, c.mc c_mc, c.email c_email,
+                                 (select fc.name || coalesce(E'\n' || nullif(trim(fc.remit_to), ''), '') from factored_invoices f join factoring_batches fb on fb.id = f.batch_id
+                                    join factoring_companies fc on fc.id = fb.company_id where f.invoice_id = b.invoice_id and f.status = 'open') remit_to
                             from invoice_balances b join invoices i on i.id = b.invoice_id join entities e on e.id = b.entity_id join customers c on c.id = b.customer_id
                            where b.invoice_id = %s""", (invoice_id,)).fetchone()
     if not inv:
