@@ -89,3 +89,8 @@ export function signClass(cents: number | null | undefined): string {
 export function cls(...xs: (string | false | null | undefined)[]) {
   return xs.filter(Boolean).join(" ");
 }
+
+export function mcNumber(raw: string | null | undefined): string | null {
+  const clean = (raw ?? "").trim().replace(/^mc[\s#:-]*/i, "");
+  return clean ? `MC ${clean}` : null;
+}
