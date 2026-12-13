@@ -16,6 +16,7 @@ one a person dismissed stays dismissed.
   broker_slow_pay    a broker paying clearly later than it used to, or paying loads short
   lane_rate_floor    a lane whose rate per mile (empty miles included) is below break-even (driver pay included)
   over_budget        a cost type over its monthly budget, or heading there
+  dot_file           driver or truck files a DOT audit would find incomplete (one finding for the company)
   duplicate_customer one broker probably saved twice under two spellings
   repair_cost_rising repairs on a truck costing far more than the 90 days before
 """
@@ -116,6 +117,23 @@ def over_budget(rows: list[dict], slack: float = 1.05) -> list[Finding]:
             "amount_cents": int((now if over else end) - plan), "is_estimate": not over, "evidence": {k: int(f(r[k])) for k in ("budget_cents", "actual_cents", "expected_cents")},
             "link": "/reports?r=pnl", "key": f"budget:{r['entity_id']}:{r['bucket']}:{r['month']}"})
     return out
+
+
+def dot_files(rows: list[dict]) -> list[Finding]:
+    """rows: subject, label, missing, expired — every driver and truck. One finding: a list to work through, not one per paper."""
+    bad = sorted((r for r in rows if r["missing"] or r["expired"]), key=lambda r: (-r["expired"], -r["missing"], r["label"]))
+    if not bad:
+        return []
+    gone = sum(r["expired"] for r in bad)
+
+    def gaps(r: dict) -> str:
+        what = ", ".join(f"{r[k]} {k}" for k in ("expired", "missing") if r[k])
+        return f"{'Truck ' if r['subject'] == 'truck' else ''}{r['label']} ({what})"
+    return [{"kind": "dot_file", "category": "fleet", "severity": "warn" if gone else "info",
+             "title": f"{len(bad)} of {len(rows)} driver and truck files are incomplete",
+             "body": "First: " + "; ".join(map(gaps, bad[:5])) + ".",
+             "amount_cents": None, "is_estimate": False, "evidence": {"files": len(bad), "expired": gone, "missing": sum(r["missing"] for r in bad)},
+             "link": "/documents", "key": "dotfile"}]
 
 
 def duplicate_customers(customers: list[dict]) -> list[Finding]:
@@ -407,6 +425,7 @@ def collect(conn) -> list[Finding]:
            and b.posted_date < date_trunc('month', current_date)
          group by 1, 2, 3 order by 1, 3"""))
     found += over_budget(q("""select * from budget_vs_actual where bucket <> 'revenue' and month >= date_trunc('month', current_date) - interval '1 month'"""))
+    found += dot_files(q("select * from dot_file_summary"))
     found += duplicate_customers(q("select id, name, mc from customers where active and merged_into is null"))
     found += truck_cost_high(q("""
         select p.truck_id, p.unit_no, sum(p.miles) miles, sum(p.company_costs_cents + coalesce(p.overhead_share_cents, 0)) cost_cents

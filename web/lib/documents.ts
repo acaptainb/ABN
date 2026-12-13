@@ -8,12 +8,14 @@ export const DOC_TYPES: Record<string, { value: string; label: string }[]> = {
   driver: [
     { value: "license", label: "Driver license (CDL)" }, { value: "medical_card", label: "Medical card" },
     { value: "qualification", label: "Qualification file" }, { value: "agreement", label: "Employment / lease agreement" },
+    { value: "application", label: "Employment application" }, { value: "mvr", label: "Driving record (MVR)" }, { value: "road_test", label: "Road test certificate" },
+    { value: "annual_review", label: "Yearly driving record review" }, { value: "clearinghouse", label: "Clearinghouse query" }, { value: "drug_test", label: "Drug test result" },
     { value: "insurance", label: "Insurance" }, { value: "training", label: "Training / compliance" }, { value: "other", label: "Other" },
   ],
   truck: [
     { value: "registration", label: "Registration" }, { value: "insurance", label: "Insurance" }, { value: "inspection", label: "Inspection report" },
     { value: "maintenance", label: "Maintenance record" }, { value: "repair_invoice", label: "Repair invoice" }, { value: "permit", label: "Permit" },
-    { value: "other", label: "Other" },
+    { value: "lease", label: "Lease agreement" }, { value: "other", label: "Other" },
   ],
   load: [
     { value: "rate_con", label: "Rate confirmation" }, { value: "load_confirmation", label: "Load confirmation" },
