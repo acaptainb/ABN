@@ -131,14 +131,14 @@ def read_email(conn, email_id: int) -> dict:
         if docs:
             for d in docs:
                 a = Attachment(name=d["file_name"], mime=d["mime"], data=Path(d["stored_path"]).read_bytes(), text=d["text_content"] or "")
-                item = read_into_inbox(conn, source="email", attachments=[a], email_id=email_id, document_id=d["id"], context=context)
+                item = read_into_inbox(conn, source="email", attachments=[a], email_id=email_id, document_id=d["id"], context=context, sender=e["from_addr"])
                 made += 1
                 kind = conn.execute("select doc_kind from ai_inbox where id = %s", (item,)).fetchone()["doc_kind"]
                 doc_type = DOC_TYPES.get(kind or "", "other")
                 conn.execute("update documents set doc_type = %s, category = %s where id = %s",
                              (doc_type, "financial" if doc_type == "payment" else "load", d["id"]))
         else:
-            read_into_inbox(conn, source="email", attachments=[], email_id=email_id, document_id=None, context=context)
+            read_into_inbox(conn, source="email", attachments=[], email_id=email_id, document_id=None, context=context, sender=e["from_addr"])
             made += 1
         conn.execute("update email_messages set status = 'read', error = null, processed_at = now() where id = %s", (email_id,))
     except AINotConfigured as ex:

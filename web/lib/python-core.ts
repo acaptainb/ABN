@@ -6,7 +6,7 @@ const ROOT = path.resolve(process.cwd(), "..");
 export type PyResult = { ok: boolean; json?: Record<string, unknown> & { created?: number }; error?: string };
 
 const PASS = ["ABN_AI_PROVIDER", "OLLAMA_URL", "OLLAMA_MODEL", "OLLAMA_NUM_CTX", "OLLAMA_KEEP_ALIVE", "OLLAMA_THINK", "OLLAMA_NUM_PREDICT", "ABN_OCR_THREADS", "ABN_AI_FIXTURE_DIR",
-  "GMAIL_USER", "GMAIL_APP_PASSWORD", "IMAP_HOST", "ABN_GEOCODER", "ABN_DEMO_GPS_SPEED", "ABN_WORKER_VERBOSE"];
+  "GMAIL_USER", "GMAIL_APP_PASSWORD", "IMAP_HOST", "FMCSA_WEBKEY", "ABN_GEOCODER", "ABN_DEMO_GPS_SPEED", "ABN_WORKER_VERBOSE"];
 export const pythonBin = () => path.resolve(process.cwd(), process.env.ABN_PYTHON ?? "../ingest/.venv/bin/python");
 export const CLI = path.join(ROOT, "ingest", "cli.py");
 /** Only the settings the Python side needs are passed through (never the whole environment). */

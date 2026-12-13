@@ -10,6 +10,7 @@ import re
 from datetime import datetime
 
 from .ai_client import Attachment, structured
+from .timezones import CENTRAL
 
 NULLABLE = lambda t: {"anyOf": [{"type": t}, {"type": "null"}]}  # noqa: E731
 
@@ -212,19 +213,40 @@ def inbox_kind(x: dict) -> str:
 
 
 def read_into_inbox(conn, *, source: str, attachments: list[Attachment], email_id: int | None, document_id: int | None,
-                    context: str = "") -> int:
+                    context: str = "", sender: str | None = None) -> int:
     """Ask the AI, run checks, store an inbox item. Returns its id."""
     prompt = (f"{context}\n\n" if context else "") + PROMPT
     data, prov, model = structured(SYSTEM, prompt, SCHEMA, attachments)
     doc_text = "\n".join(a.text for a in attachments if a.text) + "\n" + context
     checks, sugg = run_checks(data, doc_text, conn)
+    proposal, diff, fmcsa = None, None, None
+    if inbox_kind(data) == "load_draft":
+        from . import fmcsa as broker_check
+        from . import revisions
+        fmcsa = broker_check.check_broker(conn, data.get("broker") or {}, sender, sugg.get("customer_id"))
+        if fmcsa:
+            checks.append({"name": "Broker looks genuine", "ok": fmcsa["level"] == "ok", "detail": fmcsa["reason"]})
+        # appointments as real moments: the paper shows the facility's own time, the load form works in company (Central) time
+        central = lambda t, st: (m.astimezone(CENTRAL).strftime("%Y-%m-%dT%H:%M") if (m := revisions.local_to_instant(t, st)) else None)  # noqa: E731
+        sugg["stops_central"] = [{k: central(s.get(k), s.get("state")) for k in ("appt_start", "appt_end")} for s in data.get("stops") or []]
+        if sugg.get("existing_load_id"):
+            load, stops = revisions.saved(conn, sugg["existing_load_id"])
+            checks = [c for c in checks if c["name"] != "Load number is new"]
+            if load["customer_id"] and sugg.get("customer_id") and load["customer_id"] != sugg["customer_id"]:
+                checks.append({"name": "Load number is new", "ok": False, "detail": "another broker's load already has this number"})
+            else:
+                diff = revisions.compare(load, stops, data)
+                proposal = "load_revision" if diff else None
+                checks.append({"name": "Compared with the saved load", "ok": True, "detail": f"{len(diff)} change(s)" if diff else "nothing changed"})
     if document_id and attachments and attachments[0].text.strip():   # OCR text makes photos/scans searchable too
         conn.execute("update documents set text_content = %s, text_extracted_at = now() where id = %s and coalesce(text_content, '') = ''",
                      (attachments[0].text.strip()[:500000], document_id))
     row = conn.execute(
-        """insert into ai_inbox (source, email_id, document_id, kind, doc_kind, title, extracted, checks, suggestions, provider, model, ocr_engine, blur_score)
-           values (%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s,%s,%s) returning id""",
+        """insert into ai_inbox (source, email_id, document_id, kind, doc_kind, title, extracted, checks, suggestions, provider, model, ocr_engine, blur_score,
+                                 proposal_type, diff_json, fmcsa_check)
+           values (%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb) returning id""",
         (source, email_id, document_id, inbox_kind(data), data.get("doc_kind"), title_for(data)[:300],
          json.dumps(data), json.dumps(checks), json.dumps(sugg), prov, model,
-         next((a.engine_used for a in attachments if a.engine_used), None), next((a.blur for a in attachments if a.blur is not None), None))).fetchone()
+         next((a.engine_used for a in attachments if a.engine_used), None), next((a.blur for a in attachments if a.blur is not None), None),
+         proposal, json.dumps(diff) if diff else None, json.dumps(fmcsa) if fmcsa else None)).fetchone()
     return row["id"]

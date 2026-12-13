@@ -197,8 +197,8 @@ def said(e: Exception) -> str:
 
 # ───────────── what to show ─────────────
 def when(value: str | None, state: str | None, lang: str) -> str:
-    """Appointment in the stop's own local time: 12/14 08:00."""
-    return f"{datetime.fromisoformat(value).astimezone(tz_for(state)):%m/%d %H:%M}" if value else ""
+    """Appointment in the stop's own local time: 12/14 08:00 CST."""
+    return f"{datetime.fromisoformat(value).astimezone(tz_for(state)):%m/%d %H:%M %Z}" if value else ""
 
 
 def next_stop(load: dict) -> dict | None:

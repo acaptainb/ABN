@@ -62,6 +62,13 @@ def main(argv=None) -> int:
     dt.add_argument("--id", type=int)
     md = sub.add_parser("match-deposits")
     md.add_argument("--bank-tx-id", type=int)
+    ar = sub.add_parser("apply-revision")
+    ar.add_argument("--inbox-id", type=int, required=True)
+    ar.add_argument("--keys")
+    bp = sub.add_parser("billing-packet")
+    bp.add_argument("--invoice-id", type=int, required=True)
+    bp.add_argument("--out")
+    bp.add_argument("--draft", action="store_true")
     sub.add_parser("worker")
     sub.add_parser("telegram")      # the Telegram bot alone (the worker runs it too)
     sub.add_parser("ai-queue")      # run queued AI jobs now
@@ -99,6 +106,12 @@ def main(argv=None) -> int:
             elif a.cmd == "match-deposits":
                 from .matching import run as match_deposits
                 out = match_deposits(conn, a.bank_tx_id)
+            elif a.cmd == "apply-revision":
+                from .revisions import apply
+                out = apply(conn, a.inbox_id, a.keys.split(",") if a.keys else None)
+            elif a.cmd == "billing-packet":
+                from .billing import run as billing
+                out = billing(conn, a.invoice_id, a.out, a.draft)
             elif a.cmd == "read-doc":       # queue it for the local AI (one job at a time)
                 row = conn.execute("insert into ai_jobs (kind, priority, payload) values ('read_doc', 1, jsonb_build_object('document_id', %s::bigint)) returning id",
                                    (a.id,)).fetchone()
