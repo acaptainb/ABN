@@ -15,11 +15,15 @@ export async function savePreferences(fd: FormData) {
   const notMovingMin = Math.min(240, Math.max(10, Number(fd.get("not_moving_minutes") || 45)));
   const gpsSilentMin = Math.min(240, Math.max(5, Number(fd.get("gps_silent_minutes") || 30)));
   const reportsHour = Math.min(23, Math.max(0, Math.round(Number(fd.get("reports_hour") ?? 7))));
+  const appUrl = String(fd.get("app_url") ?? "").trim().replace(/\/+$/, "");
 
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: tz });
   } catch {
     redirect("/admin/preferences?error=Invalid+time+zone");
+  }
+  if (appUrl && !/^https?:\/\/\S+$/i.test(appUrl)) {
+    redirect("/admin/preferences?error=App+URL+must+start+with+https://+or+http://");
   }
 
   const pairs: [string, unknown][] = [
@@ -37,6 +41,7 @@ export async function savePreferences(fd: FormData) {
     ["report_off:week_money", fd.get("report_week_money") !== "on"],
     ["report_off:month_close", fd.get("report_month_close") !== "on"],
     ["report_off:ifta", fd.get("report_ifta") !== "on"],
+    ...(appUrl ? [["app_url", appUrl] as [string, unknown]] : []),
   ];
 
   try {

@@ -69,6 +69,11 @@ export default async function PreferencesPage(props: PageProps<"/admin/preferenc
               <option value="equal">Equal split per active truck</option>
             </select>
           </div>
+          <div className="field">
+            <label htmlFor="app_url">Public link base URL (optional)</label>
+            <input id="app_url" name="app_url" type="url" placeholder="https://abn.yourdomain.com" defaultValue={str("app_url", "")} />
+            <span className="hint">Used for clickable links inside notification emails</span>
+          </div>
         </div>
 
         <div className="panel space-y-3">

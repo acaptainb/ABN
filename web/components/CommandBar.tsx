@@ -56,6 +56,7 @@ const ITEMS: CmdItem[] = [
 
   { label: "Fuel & Cards", href: "/fuel", group: "Money", keywords: "tcs mudflap mpg diesel", perms: ["fleet.view", "finance.view"], icon: Fuel },
   { label: "Invoices & Receivables", href: "/finance/invoices", group: "Money", keywords: "ar billing aging", perms: ["finance.view"], icon: Receipt },
+  { label: "Factoring & Reserves", href: "/finance/factoring", group: "Money", keywords: "otr solutions advance fee reserve", perms: ["finance.view"], icon: DollarSign },
   { label: "Payments Received", href: "/finance/payments", group: "Money", keywords: "deposits remittances", perms: ["finance.view"], icon: DollarSign },
   { label: "Expenses & Bank", href: "/expenses", group: "Money", keywords: "categorize transactions", perms: ["finance.view"], icon: DollarSign },
   { label: "Settlements", href: "/settlements", group: "Money", keywords: "driver pay statements", perms: ["settlements.view"], icon: DollarSign },

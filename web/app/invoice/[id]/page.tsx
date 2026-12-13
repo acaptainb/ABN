@@ -13,7 +13,12 @@ export default async function PrintInvoice(props: PageProps<"/invoice/[id]">) {
       `select b.*, e.name e_name, e.address e_address, e.phone e_phone, e.usdot, e.mc, c.name c_name, c.address c_address, c.mc c_mc, i.notes
          from invoice_balances b join invoices i on i.id = b.invoice_id join entities e on e.id = b.entity_id join customers c on c.id = b.customer_id where b.invoice_id = $1`, [id]);
     if (!i) return null;
-    return { i, lines: await q<{ description: string; amount_cents: number }>("select description, amount_cents from invoice_lines where invoice_id = $1 order by id", [id]) };
+    const [factoring] = await q<{ name: string; remit_to: string | null }>(
+      `select c.name, c.remit_to from factoring_items fi join factoring_companies c on c.id = fi.company_id
+        where fi.invoice_id = $1 and fi.status in ('submitted', 'funded') limit 1`,
+      [id],
+    );
+    return { i, lines: await q<{ description: string; amount_cents: number }>("select description, amount_cents from invoice_lines where invoice_id = $1 order by id", [id]), factoring: factoring ?? null };
   }, "finance.view");
   if (!d) notFound();
   const { i } = d;
@@ -33,6 +38,12 @@ export default async function PrintInvoice(props: PageProps<"/invoice/[id]">) {
         <div style={{ textAlign: "right" }}><h1>INVOICE</h1><div><b>{i.invoice_number}</b></div><div className="muted">Issued {date(i.issue_date)}</div><div className="muted">Due {date(i.due_date)}</div></div>
       </div>
       <div style={{ marginTop: 24 }}><div className="muted">Bill to</div><b>{i.c_name}</b>{i.c_mc && <span className="muted"> · MC {i.c_mc}</span>}<div className="muted">{i.c_address}</div></div>
+      {d.factoring && (
+        <div style={{ marginTop: 18, padding: 12, border: "2px solid #111", background: "#f9fafb", fontSize: 13 }}>
+          <b>NOTICE OF ASSIGNMENT:</b> This invoice has been assigned. Pay only to:{" "}
+          <b>{d.factoring.name}</b>{d.factoring.remit_to ? ` — ${d.factoring.remit_to}` : ""}
+        </div>
+      )}
       <table style={{ marginTop: 24 }}>
         <thead><tr><th>Description</th><th className="r">Amount</th></tr></thead>
         <tbody>

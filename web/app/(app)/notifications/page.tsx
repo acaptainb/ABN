@@ -17,9 +17,12 @@ export default async function Notifications(props: PageProps<"/notifications">) 
       `select id, kind, title, body, severity, created_at, read_at from notifications
         where ($1 = 'all' or read_at is null) order by created_at desc limit 300`, [show]),
     unread: (await q<{ n: number }>("select count(*)::int n from notifications where read_at is null"))[0].n,
-    prefs: await q<{ kind: string; in_app: boolean }>("select kind, in_app from notification_prefs"),
+    prefs: await q<{ kind: string; in_app: boolean; email: boolean }>(
+      "select kind, in_app, email_since is not null as email from notification_prefs",
+    ),
   }));
   const off = new Set(d.prefs.filter((p) => !p.in_app).map((p) => p.kind));
+  const emailOn = new Set(d.prefs.filter((p) => p.email).map((p) => p.kind));
   return (
     <>
       <LiveRefresh topics={["notifications"]} />
@@ -51,14 +54,32 @@ export default async function Notifications(props: PageProps<"/notifications">) 
         </div>
         <div className="panel">
           <h2>What to notify me about</h2>
-          <p className="small muted">You only get notifications your role can see. Turning one off here affects only you.</p>
+          <p className="small muted">You only get notifications your role can see. Email copies go only to your sign-in address from the company mailbox.</p>
           <form action={savePrefs} className="stack mt">
-            {Object.entries(NOTIFICATION_KINDS).map(([k, label]) => (
-              <label key={k} className="check small"><input type="checkbox" name={`k_${k}`} defaultChecked={!off.has(k)} /> {label}</label>
-            ))}
-            <button className="primary">Save</button>
+            <table className="small">
+              <thead>
+                <tr>
+                  <th>Kind</th>
+                  <th style={{ textAlign: "center" }}>In-app</th>
+                  <th style={{ textAlign: "center" }}>Email</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Object.entries(NOTIFICATION_KINDS).map(([k, label]) => (
+                  <tr key={k}>
+                    <td>{label}</td>
+                    <td style={{ textAlign: "center" }}>
+                      <input type="checkbox" name={`k_${k}`} defaultChecked={!off.has(k)} aria-label={`${label} in-app`} />
+                    </td>
+                    <td style={{ textAlign: "center" }}>
+                      <input type="checkbox" name={`e_${k}`} defaultChecked={emailOn.has(k)} aria-label={`${label} email`} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <button className="primary">Save preferences</button>
           </form>
-          <p className="small faint mt">Phone push, email and Telegram delivery come next.</p>
         </div>
       </div>
     </>

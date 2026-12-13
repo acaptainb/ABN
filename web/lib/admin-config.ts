@@ -283,6 +283,21 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
+    key: "factoring-companies", table: "factoring_companies", area: "finance", editPerm: "finance.edit",
+    title: "Factoring companies", singular: "factoring company", group: "Money",
+    description: "Factoring partners (e.g. OTR Solutions). Controls advance %, fee %, recourse days, and pay-to notice on sold invoices.",
+    orderBy: "active desc, name", search: ["name"], archive: "active",
+    fields: [
+      { name: "name", label: "Name", type: "text", required: true, list: true },
+      { name: "advance_pct", label: "Advance %", type: "percent", required: true, list: true, hint: "e.g. 95" },
+      { name: "fee_pct", label: "Fee %", type: "percent", required: true, list: true, hint: "e.g. 2.5" },
+      { name: "recourse_days", label: "Recourse days", type: "number", list: true, hint: "Leave empty for non-recourse" },
+      { name: "remit_to", label: "Remit-to instructions", type: "textarea", full: true, hint: "Printed on invoices sold to this factoring company" },
+      { name: "active", label: "Active", type: "bool", default: "true", list: true },
+      { name: "notes", label: "Notes", type: "textarea", full: true },
+    ],
+  },
+  {
     key: "targets", table: "profit_targets", area: "finance", title: "Profit targets", singular: "target", group: "Money",
     description: "Expected monthly net profit. Feeds the “Gap vs. expected” card.",
     orderBy: "month desc",
