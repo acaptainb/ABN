@@ -1,11 +1,18 @@
 import "server-only";
 import { Pool, type PoolClient, type QueryResultRow } from "pg";
 
-// bigint (int8) and numeric come back as strings by default; money is integer
-// cents well inside JS's safe-integer range, so parse them to numbers.
+// pg returns bigint and numeric as text. Money is bigint cents, so it becomes a JS number only when it fits
+// exactly: a wrong total must fail loudly, never be shown rounded. Cast sums of cents in SQL (sum(x)::bigint).
 import { types } from "pg";
-types.setTypeParser(20, (v) => Number(v)); // int8
-types.setTypeParser(1700, (v) => Number(v)); // numeric
+function exact(v: string): number {
+  const n = Number(v);
+  if (Number.isInteger(n) && !Number.isSafeInteger(n)) throw new Error(`Number too large to show exactly: ${v}`);
+  return n;
+}
+types.setTypeParser(20, exact); // int8
+// numeric = miles, gallons, percents. Still numbers here: the pages format them as numbers. This line goes away
+// (pg then keeps numeric as exact text) once every page casts the decimals it shows to ::float8.
+types.setTypeParser(1700, exact); // numeric
 types.setTypeParser(1082, (v) => v); // date stays 'YYYY-MM-DD'
 
 const globalForPool = globalThis as unknown as { abnPool?: Pool };
@@ -48,7 +55,7 @@ export async function withUser<T>(userId: number, fn: (q: Q) => Promise<T>): Pro
 }
 
 /**
- * Read-only transaction as a signed-in user, with a short statement timeout.
+ * Read-only transaction as a signed-in user, with a short statement timeout, in the SELECT-only role abn_ai.
  * Used by ABN AI so its queries can never change data and never run long.
  */
 export async function withUserReadOnly<T>(userId: number, fn: (q: Q) => Promise<T>): Promise<T> {
@@ -57,6 +64,7 @@ export async function withUserReadOnly<T>(userId: number, fn: (q: Q) => Promise<
     await client.query("begin transaction read only");
     await client.query("select set_config('app.user_id', $1, true)", [String(userId)]);
     await client.query("set local statement_timeout = '8s'");
+    await client.query("set local role abn_ai"); // SELECT on business tables only (migration 0024); ends with the transaction
     const out = await fn(makeQ(client));
     await client.query("commit");
     return out;
