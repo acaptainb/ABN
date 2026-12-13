@@ -83,7 +83,7 @@ def run_import(imp: Importer, conn: Connection, path: Path, filename: str, mode:
                account_id: int | None = None, entity_id: int | None = None) -> dict:
     raw = path.read_bytes()
     sha = hashlib.sha256(raw).hexdigest()
-    dup = conn.execute("select id, imported_at from import_batches where sha256 = %s", (sha,)).fetchone()
+    dup = conn.execute("select id, imported_at from import_batches where sha256 = %s and voided_at is null", (sha,)).fetchone()
     if dup:
         return {"error": f"This exact file was already imported on {dup['imported_at']:%b %d, %Y}.", "duplicate_of": dup["id"]}
 
@@ -97,7 +97,10 @@ def run_import(imp: Importer, conn: Connection, path: Path, filename: str, mode:
     if imp.needs_entity and not entity_id:
         return {"error": "Choose the company these loads belong to."}
 
-    rows = read_table(path)
+    try:
+        rows = read_table(path)
+    except RowError as e:
+        return {"error": str(e)}
     m = imp.mapping(rows, ctx)
     result: dict = {"mode": mode, "source": imp.source, "mapping": m.described(), "missing": m.missing}
     if m.missing:

@@ -11,6 +11,8 @@ def raw(m: Mapping, row: list) -> str:
 def truck_by_unit(ctx, unit) -> int | None:
     if unit in (None, ""):
         return None
+    if isinstance(unit, float) and unit.is_integer():
+        unit = int(unit)
     key = ("truck", str(unit).strip().lstrip("0") or "0")
     if key not in ctx.cache:
         r = ctx.conn.execute(

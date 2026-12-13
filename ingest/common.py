@@ -5,8 +5,9 @@ import csv
 import io
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from decimal import Decimal, InvalidOperation
+from html.parser import HTMLParser
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -41,20 +42,58 @@ def cents(v) -> int | None:
 
 
 def number(v) -> Decimal | None:
-    if v is None or str(v).strip() in ("", "-"):
-        return None
+    s = "" if v is None else str(v).strip()
+    if not re.search(r"\d", s):                         # empty, "-", "N/A", "none"
+        if s.strip("-–—. ") == "" or s.lower() in ("n/a", "na", "n.a.", "none", "null", "unknown", "nan"):
+            return None
+        raise RowError(f"not a number: {v!r}")
+    neg = s.startswith("(") and s.endswith(")") or s.startswith("-") or s.endswith("-")
     try:
-        return Decimal(re.sub(r"[^\d.\-]", "", str(v)))
+        d = Decimal(re.sub(r"[^\d.]", "", s))
     except InvalidOperation:
         raise RowError(f"not a number: {v!r}")
+    return -d if neg else d
 
 
-_DATE_FORMATS = ("%m/%d/%Y", "%Y-%m-%d", "%m/%d/%y", "%m-%d-%Y", "%d-%b-%Y", "%b %d, %Y", "%Y/%m/%d", "%m/%d/%Y %H:%M", "%m/%d/%Y %I:%M %p",
-                 "%m/%d/%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%m/%d/%y %H:%M", "%Y-%m-%d %H:%M")
+_DATES = ("%m/%d/%Y", "%Y-%m-%d", "%m/%d/%y", "%m-%d-%Y", "%m-%d-%y", "%d-%b-%Y", "%d-%b-%y", "%b %d %Y", "%B %d %Y", "%d %b %Y", "%Y/%m/%d", "%Y%m%d", "%m.%d.%Y")
+_TIMES = ("%H:%M:%S", "%H:%M", "%I:%M:%S %p", "%I:%M %p", "%I %p", "%H%M", "%H%M%S", "%H:%M:%S.%f")
+_DATE_PART = re.compile(r"^(\d{1,4}[/.-]\d{1,2}[/.-]\d{2,4}|\d{1,2}[ -][A-Za-z]{3}[ -]\d{2,4}|[A-Za-z]{3,9}\.? \d{1,2},? \d{4}|\d{8})(?:[T ,]+(.*))?$")
+
+
+def _try(s: str, formats) -> datetime | None:
+    for fmt in formats:
+        try:
+            return datetime.strptime(s, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def parse_time(t) -> time | None:
+    """"8:15 PM", "20:15:00 CST", 815, or an Excel time → a clock time. None when the cell is empty."""
+    if t is None or str(t).strip() == "":
+        return None
+    if isinstance(t, datetime):
+        return t.time()
+    if isinstance(t, time):
+        return t
+    if isinstance(t, float) and 0 <= t < 1:               # Excel keeps a time as a part of a day
+        sec = round(t * 86400) % 86400
+        return time(sec // 3600, sec % 3600 // 60, sec % 60)
+    s = re.sub(r"\s+", " ", str(t).strip().upper())
+    s = re.sub(r"\s*\(?\b(?:[ECMPA][SD]?T|LOCAL)\)?$", "", s)                     # the place decides the zone, not the label
+    s = re.sub(r"(?<=\d)\s*([AP])\.?M\.?$", r" \1M", s)
+    if re.fullmatch(r"\d{1,4}", s):                      # 815 → 08:15
+        s = s.zfill(4)
+    got = _try(s, _TIMES)
+    if got is None:
+        raise RowError(f"not a time: {t!r}")
+    return got.time()
 
 
 def parse_dt(v, t=None, tz: ZoneInfo = CENTRAL) -> datetime | None:
-    """Parse a date (and optional separate time) as local time in `tz` (US Central by default), return aware datetime."""
+    """Parse a date (and optional separate time) as local time in `tz` (US Central by default), return aware datetime.
+    A stamp that names its own offset ("…Z", "…-05:00") keeps it."""
     if v is None or str(v).strip() == "":
         return None
     if isinstance(v, datetime):
@@ -62,22 +101,17 @@ def parse_dt(v, t=None, tz: ZoneInfo = CENTRAL) -> datetime | None:
     elif isinstance(v, date):
         dt = datetime(v.year, v.month, v.day)
     else:
-        s = str(v).strip()
-        if t not in (None, ""):
-            s = f"{s} {str(t).strip()}"
-        s = re.sub(r"\s+", " ", s).replace("Z", "")
-        dt = None
-        for fmt in _DATE_FORMATS + tuple(f"{f} %H:%M:%S" for f in ("%m/%d/%Y",)) + ("%m/%d/%Y %I:%M:%S %p",):
-            try:
-                dt = datetime.strptime(s, fmt)
-                break
-            except ValueError:
-                continue
-        if dt is None:
-            try:
-                dt = datetime.fromisoformat(s)
-            except ValueError:
-                raise RowError(f"not a date: {v!r}")
+        s = re.sub(r"\s+", " ", str(v).strip())
+        if re.match(r"^\d{4}-\d\d-\d\d[T ]\d\d:\d\d.*(Z|[+-]\d\d:?\d\d)$", s):
+            return datetime.fromisoformat(s)
+        m = _DATE_PART.match(s)
+        day = _try(m.group(1).replace(",", "").replace(".", "" if m.group(1)[0].isalpha() else "."), _DATES) if m else None
+        if day is None:
+            raise RowError(f"not a date: {v!r}")
+        dt = datetime.combine(day.date(), parse_time(m.group(2)) or time())
+    clock = parse_time(t)
+    if clock is not None:
+        dt = dt.replace(hour=clock.hour, minute=clock.minute, second=clock.second)
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=tz)
     return dt
@@ -93,20 +127,64 @@ def norm(h: str) -> str:
 
 
 def last4(v) -> str:
+    if isinstance(v, int) and 0 <= v < 1000:              # Excel drops the zeros of card 0042
+        v = f"{v:04d}"
     s = re.sub(r"[^0-9A-Za-z]", "", str(v or ""))
     if len(s) < 4:
         raise RowError(f"card number too short: {v!r}")
     return s[-4:]
 
 
+class _Tables(HTMLParser):
+    """The rows of every table in a web page saved as .xls (many portals' "Export to Excel")."""
+    def __init__(self):
+        super().__init__()
+        self.rows: list[list[str]] = []
+        self.cell: list[str] | None = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "tr":
+            self.rows.append([])
+        elif tag in ("td", "th"):
+            self.cell = []
+            self.span = next((int(v) for k, v in attrs if k == "colspan" and (v or "").isdigit()), 1)
+
+    def handle_data(self, data):
+        if self.cell is not None:
+            self.cell.append(data)
+
+    def handle_endtag(self, tag):
+        if tag in ("td", "th") and self.cell is not None:
+            if not self.rows:
+                self.rows.append([])
+            self.rows[-1] += [" ".join("".join(self.cell).split())] + [""] * (min(self.span, 50) - 1)
+            self.cell = None
+
+
+def _plain(v):
+    return int(v) if isinstance(v, float) and v.is_integer() else v      # unit 101 and card 1234, not 101.0 and 1234.0
+
+
 def read_table(path: Path) -> list[list]:
-    """Rows of cells from CSV/TXT or the first sheet of an XLSX."""
-    suffix = path.suffix.lower()
-    if suffix in (".xlsx", ".xlsm", ".xls"):
+    """Rows of cells from CSV/TXT, XLSX (the first sheet with a table), or a web page named .xls. Goes by the content, not the file name."""
+    start = path.open("rb").read(8)
+    if start.startswith(b"PK"):
         from openpyxl import load_workbook
-        wb = load_workbook(path, read_only=True, data_only=True)
-        ws = wb.worksheets[0]
-        return [list(r) for r in ws.iter_rows(values_only=True)]
+        try:
+            wb = load_workbook(path, read_only=True, data_only=True)
+        except Exception as e:
+            raise RowError("This file isn't an Excel sheet ABN can open. Save it as .xlsx or .csv and try again.") from e
+        rows: list[list] = []
+        for ws in wb.worksheets:
+            ws.reset_dimensions()                         # some programs write a wrong size, which would hide rows
+            rows = [[_plain(c) for c in r] for r in ws.iter_rows(values_only=True)]
+            if sum(1 for r in rows if sum(c not in (None, "") for c in r) >= 2) >= 2:
+                return rows
+        return rows
+    if start.startswith(b"\xd0\xcf\x11\xe0"):
+        raise RowError("This is the old Excel format (.xls), or a password-protected file. Open it in Excel, choose Save As .xlsx without a password, and import that.")
+    if start.startswith(b"%PDF"):
+        raise RowError("This is a PDF. Download the CSV or Excel version of the report instead.")
     raw = path.read_bytes()
     for enc in ("utf-8-sig", "cp1252", "latin-1"):
         try:
@@ -114,6 +192,10 @@ def read_table(path: Path) -> list[list]:
             break
         except UnicodeDecodeError:
             continue
+    if re.search(r"<(html|table|!doctype html)", text[:2000], re.I):
+        page = _Tables()
+        page.feed(text)
+        return [r for r in page.rows if r]
     sample = text[:4096]
     try:
         dialect = csv.Sniffer().sniff(sample, delimiters=",\t;|")

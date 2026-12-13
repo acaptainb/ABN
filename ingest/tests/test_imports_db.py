@@ -62,3 +62,22 @@ def test_preview_is_written_for_people(db, go):  # noqa: F811
     acc = db.v("insert into bank_accounts (institution, nickname, last4, kind, entity_id) values ('T24 Bank', 'Main', '2424', 'checking', %s) returning id", db.ent)
     r = go("bank", "Date,Description,Amount\n03/05/2031,FUEL STOP,-512.33\n", account_id=acc)
     assert r["preview"] == [{"posted date": "2031-03-05", "description": "FUEL STOP", "amount": "-$512.33"}]
+
+
+FUEL = "Card Number,Date,Time,City,State,Item,Gallons,Amount\n"
+
+
+def test_corrected_file_after_a_void(db, go):  # noqa: F811
+    """Void a bad import, import the corrected file: nothing missing, nothing twice."""
+    bad = go("tcs", FUEL + "5555,03/10/2031,10:00,Joliet,IL,Diesel,100,400.00\n5555,03/11/2031,10:00,Joliet,IL,Diesel,50,999.00\n")
+    assert bad["inserted"] == 2
+    again = go("tcs", FUEL + "5555,03/10/2031,10:00,Joliet,IL,Diesel,100,400.00\n")
+    assert (again["inserted"], again["duplicates"]) == (0, 1)                      # still caught while the first import counts
+    db.c.execute("update import_batches set voided_at = now(), void_reason = 'wrong amount' where id = %s", (bad["batch_id"],))
+    good = go("tcs", FUEL + "5555,03/10/2031,10:00,Joliet,IL,Diesel,100,400.00\n5555,03/11/2031,10:00,Joliet,IL,Diesel,50,200.00\n")
+    assert (good["inserted"], good["duplicates"]) == (2, 0)
+    live = "select count(*) from fuel_tx f join import_batches b on b.id = f.batch_id and b.voided_at is null where f.card_last4 = '5555'"
+    assert db.v(live) == 2
+    db.c.execute("update import_batches set voided_at = now(), void_reason = 'x' where id = %s", (good["batch_id"],))
+    same = go("tcs", FUEL + "5555,03/10/2031,10:00,Joliet,IL,Diesel,100,400.00\n5555,03/11/2031,10:00,Joliet,IL,Diesel,50,200.00\n")
+    assert same.get("inserted") == 2, same                                         # even the very same file
