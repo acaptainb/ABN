@@ -49,6 +49,7 @@ const ITEMS: CmdItem[] = [
   { label: "Drivers & People", href: "/people", group: "Operations", keywords: "drivers owners employees", perms: ["drivers.view"], icon: Users },
   { label: "Maintenance & Shop", href: "/maintenance", group: "Operations", keywords: "repairs pm oil inspection", perms: ["maintenance.view"], icon: Wrench },
   { label: "Document Center", href: "/documents", group: "Operations", keywords: "bol pod insurance files", perms: ["documents.view"], icon: FileText },
+  { label: "DOT Files", href: "/compliance", group: "Operations", keywords: "audit compliance qualification medical mvr clearinghouse", perms: ["drivers.view", "fleet.view"], icon: FileText },
   { label: "Alerts & Fraud Rules", href: "/alerts", group: "Operations", keywords: "f5 fuel fraud leaks", perms: ["alerts.view"], icon: AlertTriangle },
   { label: "Insights & Scorecards", href: "/insights", group: "Operations", keywords: "mpg drift performance", perms: ["dashboard.view", "reports.view", "finance.view", "maintenance.view"], icon: Lightbulb },
   { label: "Keep vs. Replace Truck ROI", href: "/insights?tab=roi", group: "Operations", keywords: "repairs downtime replacement roi", perms: ["dashboard.view", "reports.view", "finance.view", "maintenance.view"], icon: Lightbulb },
@@ -61,6 +62,7 @@ const ITEMS: CmdItem[] = [
   { label: "Expenses & Bank", href: "/expenses", group: "Money", keywords: "categorize transactions", perms: ["finance.view"], icon: DollarSign },
   { label: "Settlements", href: "/settlements", group: "Money", keywords: "driver pay statements", perms: ["settlements.view"], icon: DollarSign },
   { label: "Reports & IFTA", href: "/reports", group: "Money", keywords: "cpa export pnl lanes", perms: ["reports.view", "dispatch.view", "finance.view"], icon: BarChart3 },
+  { label: "Budget vs. Actual", href: "/reports?r=budget", group: "Money", keywords: "planned spending limit", perms: ["reports.view", "finance.view"], icon: BarChart3 },
   { label: "Scheduled Reports", href: "/reports?r=scheduled", group: "Money", keywords: "daily ops weekly money month close ifta pdf", perms: ["reports.view", "dispatch.view", "finance.view"], icon: BarChart3 },
   { label: "Imports", href: "/imports", group: "Money", keywords: "csv upload tcs mudflap bank", perms: ["imports.view", "imports.create"], icon: FileSpreadsheet },
 

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { db, has } from "@/lib/auth";
 import { entitiesQ, entityCond } from "@/lib/queries";
 import { readFilters, href } from "@/lib/filters";
+import { money, monthLabel } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
 import { runRules } from "./actions";
 import { AlertsTable, type AlertRow } from "./AlertsTable";
@@ -26,6 +27,9 @@ export default async function Alerts(props: PageProps<"/alerts">) {
     rules: await q<{ rule_code: string; name: string; enabled: boolean; open: number }>(
       `select r.rule_code, r.name, r.enabled, (select count(*)::int from alerts a where a.rule_code = r.rule_code and a.status = 'open') open
          from alert_rule_settings r order by r.rule_code`),
+    saved: await q<{ month: string; cases: number; amount_cents: number; proven_cents: number }>(
+      `select month::text, sum(cases)::int cases, sum(amount_cents)::bigint amount_cents, sum(proven_cents)::bigint proven_cents
+         from savings_by_month where month > date_trunc('month', current_date) - interval '12 months' group by month order by month desc`),
   }), "alerts.view");
 
   const serialized: AlertRow[] = d.rows.map((r) => ({ ...r, created_at: r.created_at.toISOString() }));
@@ -64,9 +68,17 @@ export default async function Alerts(props: PageProps<"/alerts">) {
         <AlertsTable rows={serialized} canApprove={has(d.u, "alerts.approve")} />
       </div>
       <div className="panel mt">
+        <div className="panel-head"><h2>Money recovered, last 12 months</h2><span className="muted small">recorded on the alert, all companies · no estimates</span></div>
+        {d.saved.length === 0 ? <p className="muted small">Nothing yet. Open an alert and record what came back.</p> : (
+          <table><thead><tr><th>Month</th><th className="num">Cases</th><th className="num">With proof</th><th className="num">Without proof yet</th></tr></thead>
+            <tbody>{d.saved.map((s) => <tr key={s.month}><td>{monthLabel(s.month)}</td><td className="num">{s.cases}</td><td className="num pos">{money(s.proven_cents)}</td><td className="num muted">{money(s.amount_cents - s.proven_cents)}</td></tr>)}
+              {d.saved.length > 1 && <tr><td><b>Total</b></td><td className="num">{d.saved.reduce((a, s) => a + s.cases, 0)}</td><td className="num pos"><b>{money(d.saved.reduce((a, s) => a + s.proven_cents, 0))}</b></td><td className="num muted">{money(d.saved.reduce((a, s) => a + s.amount_cents - s.proven_cents, 0))}</td></tr>}</tbody></table>
+        )}
+      </div>
+      <div className="panel mt">
         <div className="panel-head">
           <h2>Rules</h2>
-          <Link className="small" href="/admin/alert-settings">Edit thresholds →</Link>
+          <span className="row small"><Link href="/admin/alert-exceptions">Exceptions →</Link> <Link href="/admin/alert-settings">Edit thresholds →</Link></span>
         </div>
         <div className="grid g3">
           {d.rules.map((r) => (

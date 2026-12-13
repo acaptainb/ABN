@@ -6,6 +6,7 @@ import { money, moneyExact, num, date, dateTime, monthLabel, signClass } from "@
 import { PageHeader } from "@/components/PageHeader";
 import { entitiesQ } from "@/lib/queries";
 import { DocsPanel } from "@/components/DocsPanel";
+import { DotFileCard } from "@/components/DotFileCard";
 import { TruckStatus } from "@/components/TruckStatus";
 
 export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
@@ -58,7 +59,7 @@ export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
   if (!d) notFound();
   const { t } = d;
   const cur = d.months[0];
-  const tabs = [["profile", "Profile"], ["pnl", "Monthly P&L"], ["loads", `Loads (${d.loads.length})`], ["fuel", `Fuel (${d.fuel.length})`], ["miles", "Miles"], ["setup", "Setup"], ["docs", "Documents"], ["alerts", `Alerts (${d.alerts.filter((a) => a.status === "open").length})`]];
+  const tabs = [["profile", "Profile"], ["pnl", "Monthly P&L"], ["loads", `Loads (${d.loads.length})`], ["fuel", `Fuel (${d.fuel.length})`], ["miles", "Miles"], ["setup", "Setup"], ["dot", "DOT file"], ["docs", "Documents"], ["alerts", `Alerts (${d.alerts.filter((a) => a.status === "open").length})`]];
   const loadedMiles = d.loads.reduce((s, l) => s + Number(l.loaded_miles ?? 0), 0);
   const eldMiles = d.eld.reduce((s, e) => s + Number(e.miles), 0);
   const rows: [string, string][] = [["gross_cents", "Gross revenue"], ["owner_pay_cents", "Owner pay"], ["driver_pay_cents", "Driver pay"], ["fuel_cents", "Fuel"], ["truck_payment_cents", "Truck payment"], ["insurance_cents", "Insurance"], ["repairs_cents", "Repairs"], ["trailer_cents", "Trailer"], ["other_cents", "Tolls, ELD, other"], ["recovered_cents", "Owner deductions recovered"], ["truck_net_cents", "Truck net"], ["overhead_share_cents", "Overhead share"]];
@@ -102,6 +103,7 @@ export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
         </div>
       )}
 
+      {tab === "dot" && <DotFileCard subject="truck" id={t.id} />}
       {tab === "docs" && <DocsPanel link={{ truck_id: t.id }} category="truck" title="Truck documents" hint="Registration, insurance, inspections, repairs, permits" />}
 
       {tab === "pnl" && (

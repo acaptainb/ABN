@@ -85,6 +85,8 @@ const KIND_LABEL: Record<string, string> = {
   broker_slow_pay: "Broker slow / short pay",
   lane_rate_floor: "Lane rate floor",
   duplicate_customer: "Possible duplicate customer",
+  over_budget: "Over budget",
+  dot_file: "DOT files",
 };
 const SEV: Record<string, { variant: "rose" | "amber" | "neutral"; label: string }> = {
   high: { variant: "rose", label: "Urgent" },

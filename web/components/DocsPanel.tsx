@@ -6,6 +6,14 @@ import { IconFileText, IconPhoto, IconUpload } from "@tabler/icons-react";
 
 type Link = { truck_id?: number; person_id?: number; load_id?: number; entity_id?: number };
 
+/** Where an upload form returns to (this page), and what the last upload said. */
+export async function uploadState() {
+  const url = new URL((await headers()).get("x-abn-path") ?? "/documents", "http://x");
+  const saved = url.searchParams.get("docsaved"), err = url.searchParams.get("docerror");
+  url.searchParams.delete("docsaved"); url.searchParams.delete("docerror");
+  return { saved, err, back: url.pathname + url.search };
+}
+
 /** Documents attached to one record, with an upload form. Used on truck, driver and load pages. */
 export async function DocsPanel({ link, category, title = "Documents", hint }: { link: Link; category: string; title?: string; hint?: string }) {
   const [col, val] = Object.entries(link)[0];
@@ -16,12 +24,7 @@ export async function DocsPanel({ link, category, title = "Documents", hint }: {
       `select id, title, doc_type, category, mime, expires_on, created_at, expires_on < current_date expired, expires_on < current_date + 30 soon from documents where ${col} = $1 and not archived order by created_at desc limit 50`, [val]) : [],
   }));
   if (!d.canSee) return null;
-  const h = await headers();
-  const here = h.get("x-abn-path") ?? "/documents";
-  const url = new URL(here, "http://x");
-  const saved = url.searchParams.get("docsaved"), err = url.searchParams.get("docerror");
-  url.searchParams.delete("docsaved"); url.searchParams.delete("docerror");
-  const back = url.pathname + url.search;
+  const { saved, err, back } = await uploadState();
   return (
     <div className="panel">
       <div className="panel-head"><h2>{title}</h2>{hint && <span className="muted small">{hint}</span>}</div>

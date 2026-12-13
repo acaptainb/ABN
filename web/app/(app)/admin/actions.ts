@@ -46,6 +46,7 @@ function friendly(e: unknown): string {
   if (e instanceof UserError) return err.message!;
   switch (err.code) {
     case "23505": {
+      if (err.constraint?.startsWith("budgets_")) return "There is already a budget for this company, type and month. Change that one.";
       const m = /Key \((.+?)\)=\((.+?)\)/.exec(err.detail ?? "");
       return m ? `${m[1].replaceAll("_", " ")} “${m[2]}” is already used.` : `That already exists (${(err.constraint ?? "").replace(/_key$/, "").replaceAll("_", " ")}).`;
     }
@@ -53,6 +54,7 @@ function friendly(e: unknown): string {
     case "23503": return "It's still referenced by other records. Archive it instead of deleting.";
     case "23514":
       if (err.constraint === "fuel_cards_last4_check") return "Last 4 must be exactly 4 letters or digits.";
+      if (err.constraint?.startsWith("alert_exceptions_")) return "An exception needs a truck, a person or a text of at least 4 letters, and a reason of at least 5.";
       if (err.constraint === "pay_tiers_amount" || err.constraint === "overrides_amount") return "Enter a percent, or a rate in cents for per-load and per-mile pay.";
       return `A value isn't allowed (${err.constraint}).`;
     case "23502": return "A required field is missing.";
@@ -117,6 +119,9 @@ export async function saveRecord(key: string, id: string | null, fd: FormData) {
         if (cur && (Number(cur.percent) !== row.percent || cur.team_model !== row.team_model) && fd.get("confirm") !== cur.code) {
           throw new UserError(`Changing a standard tier's percent or team model needs confirmation: type "${cur.code}".`);
         }
+      }
+      if (sec.key === "budgets" && row.from_month) {
+        vals[cols.indexOf("from_month")] = String(row.from_month).slice(0, 8) + "01";
       }
       if (sec.key === "targets" && row.month) {
         vals[cols.indexOf("month")] = String(row.month).slice(0, 8) + "01";

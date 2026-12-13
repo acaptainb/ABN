@@ -115,7 +115,7 @@ def over_budget(rows: list[dict], slack: float = 1.05) -> list[Finding]:
             "title": f"{r['company']}: {name} {'is over' if over else 'is heading over'} budget for {r['month']:%B}",
             "body": f"{money(now)} of {money(plan)} planned ({now / plan:.0%})." + ("" if over else f" At this pace the month ends near {money(end)}."),
             "amount_cents": int((now if over else end) - plan), "is_estimate": not over, "evidence": {k: int(f(r[k])) for k in ("budget_cents", "actual_cents", "expected_cents")},
-            "link": "/reports?r=pnl", "key": f"budget:{r['entity_id']}:{r['bucket']}:{r['month']}"})
+            "link": f"/reports?r=budget&m={r['month']:%Y-%m}", "key": f"budget:{r['entity_id']}:{r['bucket']}:{r['month']}"})
     return out
 
 
@@ -133,7 +133,7 @@ def dot_files(rows: list[dict]) -> list[Finding]:
              "title": f"{len(bad)} of {len(rows)} driver and truck files are incomplete",
              "body": "First: " + "; ".join(map(gaps, bad[:5])) + ".",
              "amount_cents": None, "is_estimate": False, "evidence": {"files": len(bad), "expired": gone, "missing": sum(r["missing"] for r in bad)},
-             "link": "/documents", "key": "dotfile"}]
+             "link": "/compliance", "key": "dotfile"}]
 
 
 def duplicate_customers(customers: list[dict]) -> list[Finding]:

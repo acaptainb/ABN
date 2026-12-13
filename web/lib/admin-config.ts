@@ -11,7 +11,7 @@ export type Field = {
   type: FieldType;
   required?: boolean;
   options?: { value: string; label: string }[];
-  ref?: { table: string; label: string; where?: string };
+  ref?: { table: string; label: string; where?: string; pk?: string };   // pk: when the key column isn't id
   hint?: string;
   list?: boolean;         // show in list view
   createOnly?: boolean;   // can't change after creation
@@ -43,6 +43,9 @@ const opt = (...xs: [string, string][]) => xs.map(([value, label]) => ({ value, 
 const ENTITY = { table: "entities", label: "short_name" };
 const TRUCK = { table: "trucks", label: "unit_no" };
 const PERSON = { table: "people", label: "full_name" };
+
+export const BUDGET_BUCKETS = opt(["revenue", "Revenue"], ["driver_pay", "Driver pay"], ["owner_pay", "Owner pay"], ["fuel", "Fuel"], ["truck_payment", "Truck payment"],
+  ["insurance", "Insurance"], ["repairs", "Repairs"], ["trailer", "Trailer"], ["other", "Tolls, ELD, other"], ["overhead", "Overhead"]);
 
 export const SECTIONS: Section[] = [
   {
@@ -298,6 +301,18 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
+    key: "budgets", table: "budgets", area: "finance", title: "Budgets", singular: "budget", group: "Money",
+    description: "Planned monthly amount per company and cost type. It holds until a newer one for the same company and type. See Reports → Budget.",
+    orderBy: "entity_id, bucket, from_month desc",
+    fields: [
+      { name: "entity_id", label: "Company", type: "ref", ref: ENTITY, required: true, list: true },
+      { name: "bucket", label: "Type", type: "select", required: true, list: true, options: BUDGET_BUCKETS },
+      { name: "from_month", label: "From month", type: "date", required: true, list: true, hint: "Any day of the month: it is saved as the 1st" },
+      { name: "amount_cents", label: "Per month", type: "money", required: true, list: true, hint: "0 = nothing planned" },
+      { name: "note", label: "Note", type: "text", list: true, full: true },
+    ],
+  },
+  {
     key: "targets", table: "profit_targets", area: "finance", title: "Profit targets", singular: "target", group: "Money",
     description: "Expected monthly net profit. Feeds the “Gap vs. expected” card.",
     orderBy: "month desc",
@@ -319,6 +334,21 @@ export const SECTIONS: Section[] = [
       { name: "enabled", label: "Enabled", type: "bool", list: true },
       { name: "severity", label: "Severity", type: "select", required: true, list: true, options: opt(["low", "Low"], ["med", "Medium"], ["high", "High"]) },
       { name: "params", label: "Thresholds (JSON)", type: "json", list: true, full: true },
+    ],
+  },
+  {
+    key: "alert-exceptions", table: "alert_exceptions", area: "alerts", editPerm: "alerts.approve", title: "Alert exceptions", singular: "exception", group: "System",
+    description: "Known cases a rule should stay quiet about. Easiest to add from the alert itself.",
+    orderBy: "active desc, id desc", archive: "active",
+    fields: [
+      { name: "rule_code", label: "Rule", type: "ref", ref: { table: "alert_rule_settings", label: "rule_code || ' · ' || name", pk: "rule_code" }, required: true, list: true },
+      { name: "truck_id", label: "Truck", type: "ref", ref: TRUCK, list: true, hint: "Give at least a truck, a person or a text" },
+      { name: "person_id", label: "Person", type: "ref", ref: PERSON, list: true },
+      { name: "text_contains", label: "Alert contains", type: "text", list: true, hint: "At least 4 letters, e.g. a payee" },
+      { name: "max_cents", label: "Still alert above", type: "money", list: true },
+      { name: "until", label: "Until", type: "date", list: true, hint: "Empty = no end" },
+      { name: "reason", label: "Reason", type: "text", required: true, list: true, full: true },
+      { name: "active", label: "Active", type: "bool", default: "true", list: true },
     ],
   },
   {

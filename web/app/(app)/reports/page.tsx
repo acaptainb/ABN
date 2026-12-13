@@ -3,6 +3,7 @@ import { db, has } from "@/lib/auth";
 import { entitiesQ, entityCond } from "@/lib/queries";
 import { readFilters, href } from "@/lib/filters";
 import { money, moneyExact, monthLabel } from "@/lib/format";
+import { BUDGET_BUCKETS } from "@/lib/admin-config";
 import { PageHeader } from "@/components/PageHeader";
 import {
   BridgeTable,
@@ -47,6 +48,9 @@ export default async function Reports(props: PageProps<"/reports">) {
     pnl: canMoneyReports && r === "pnl" ? await q<PnlReportRow>(
       `select e.short_name, p.month::text, p.gross_cents, p.net_cents, p.overhead_cents from entity_month_pnl p join entities e on e.id = p.entity_id
         where extract(year from p.month) = $1 and ${entityCond("p.entity_id", 2)} order by p.month desc, e.id`, [Number(year), f.entityId]) : [],
+    budget: canMoneyReports && r === "budget" ? await q<{ company: string; entity_id: number; bucket: string; budget_cents: number; actual_cents: number; left_cents: number; used_pct: number | null; expected_cents: number }>(
+      `select company, entity_id, bucket, budget_cents, actual_cents, left_cents, used_pct::float8, expected_cents from budget_vs_actual
+        where month = $1 and ${entityCond("entity_id", 2)} order by entity_id, bucket <> 'revenue', budget_cents desc, bucket`, [f.month, f.entityId]) : [],
     cash: canMoneyReports && r === "cash" ? await q<{ short_name: string; booked_cents: number; cash_cents: number; uncollected_cents: number }>(
       `select e.short_name, c.booked_cents, c.cash_cents, c.uncollected_cents from cash_vs_booked c join entities e on e.id = c.entity_id
         where c.month = $1 and ${entityCond("c.entity_id", 2)}`, [f.month, f.entityId]) : [],
@@ -133,7 +137,7 @@ export default async function Reports(props: PageProps<"/reports">) {
   const { r } = d;
   const tabs: [string, string][] = d.canMoneyReports
     ? [
-        ["pnl", "Monthly P&L"], ["scheduled", "Scheduled"], ["bridge", "In-Transit Bridge"], ["brokers", "Broker Scorecard"],
+        ["pnl", "Monthly P&L"], ["budget", "Budget"], ["scheduled", "Scheduled"], ["bridge", "In-Transit Bridge"], ["brokers", "Broker Scorecard"],
         ["ontime", "On-Time & Dwell"], ["scorecard", "Driver Scorecard"],
         ["loads", "Profit by load"], ["drivers", "By driver"], ["customers", "By customer"], ["lanes", "By lane"],
         ["ifta", "IFTA"], ["qb", "QuickBooks"], ["cash", "Cash vs. booked"], ["ytd", "YTD pay (1099)"],
@@ -153,6 +157,35 @@ export default async function Reports(props: PageProps<"/reports">) {
         <div className="panel">
           <div className="panel-head"><h2>P&amp;L by company, {year}</h2><a className="btn small" href={`/api/reports?type=pnl&year=${year}${f.entityId ? `&co=${f.entityId}` : ""}`}>Download CSV</a></div>
           <PnlTable rows={d.pnl} />
+        </div>
+      )}
+      {r === "budget" && (
+        <div className="panel">
+          <div className="panel-head">
+            <h2>Budget vs. actual · {monthLabel(f.month)}</h2>
+            <div className="row">{has(d.u, "finance.edit", "finance.create") && <Link className="btn small" href="/admin/budgets">Set budgets</Link>}<CsvButton filename={`budget-${f.m}.csv`} rows={d.budget} /></div>
+          </div>
+          {d.budget.length === 0 ? <div className="empty"><b>No budgets for this month</b>Set a monthly amount per company and cost type under <Link href="/admin/budgets">Admin → Budgets</Link>.</div> : (
+            <>
+              <div className="table-wrap"><table>
+                <thead><tr><th>Company</th><th>Type</th><th className="num">Budget</th><th className="num">So far</th><th className="num">Used</th><th className="num">Left</th><th className="num">By month end</th></tr></thead>
+                <tbody>{d.budget.map((b) => {
+                  // for revenue more is better; for a cost, less
+                  const income = b.bucket === "revenue", bad = income ? b.expected_cents < b.budget_cents : b.expected_cents > b.budget_cents;
+                  return (
+                    <tr key={`${b.entity_id}:${b.bucket}`}>
+                      <td>{b.company}</td><td>{BUDGET_BUCKETS.find((x) => x.value === b.bucket)?.label ?? b.bucket}</td>
+                      <td className="num">{money(b.budget_cents)}</td><td className="num">{money(b.actual_cents)}</td>
+                      <td className="num">{b.used_pct == null ? "—" : `${b.used_pct}%`}</td>
+                      <td className={`num ${!income && b.left_cents < 0 ? "neg" : ""}`}>{money(b.left_cents)}</td>
+                      <td className={`num ${bad ? "neg" : "pos"}`}>{money(b.expected_cents)}</td>
+                    </tr>
+                  );
+                })}</tbody>
+              </table></div>
+              <p className="small faint mt">“By month end” carries fuel, pay and revenue on at the current pace from the 5th of the month. Other costs count as they are, because a bill like rent comes once.</p>
+            </>
+          )}
         </div>
       )}
       {r === "scheduled" && (

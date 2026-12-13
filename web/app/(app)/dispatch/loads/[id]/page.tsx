@@ -10,6 +10,7 @@ import { LoadForm } from "../../LoadForm";
 import { loadFormOptions } from "../../options";
 import { addLoadExpense, addLoadNote, createTrackingLink, dropLoadExpense, revokeTrackingLink, saveLoad, setLoadStatus, stopTime, togglePodFlags } from "../../actions";
 import { ShareTrackingCard } from "./ShareTrackingCard";
+import { BrokerEmailCard } from "./BrokerEmailCard";
 
 type Load = {
   id: number; load_number: string | null; trip_id: string | null; source: string; batch_id: number | null; dispatch_status: LoadStatus;
@@ -49,8 +50,9 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
         "select pay_cents, fuel_share_cents, expense_cents, revenue_status from load_profit where load_id = $1", [id]),
       suggest: ["new", "available", "assigned", "on_hold"].includes(l.dispatch_status) && has(u, "dispatch.view")
         ? await q<Suggestion>(
-            `select truck_id, unit_no, drivers, person_id, from_where, from_source, empty_miles::float8, eta_pickup, can_make_it, blockers, warnings, profit_per_day_cents
-               from app.suggest_trucks($1)`, [id]) : [],
+            `select s.truck_id, s.unit_no, s.drivers, s.person_id, s.from_where, s.from_source, s.empty_miles::float8, s.eta_pickup, s.can_make_it, s.blockers, s.warnings, s.profit_per_day_cents,
+                    jsonb_array_length(app.assignment_check(s.truck_id, s.person_id, l.pu_date, l.del_date, l.id) -> 'blockers') > 0 expired
+               from app.suggest_trucks($1) s join loads l on l.id = $1`, [id]) : [],
       expenses: await q<{ id: number; kind: string; amount_cents: number; paid_by: string; billable: boolean; reimburse: boolean; note: string | null }>(
         "select id, kind, amount_cents, paid_by, billable, reimburse, note from load_expenses where load_id = $1 order by id", [id]),
       tracking: has(u, "dispatch.view") ? (await q<{ token: string; expires_at: Date; views: number; last_seen_at: Date | null }>(
@@ -225,6 +227,7 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
               disabled={!has(d.u, "dispatch.edit") || ["completed", "cancelled"].includes(l.dispatch_status)}
             />
           )}
+          {l.customer_id != null && has(d.u, "dispatch.view") && <BrokerEmailCard loadId={id} canSave={has(d.u, "dispatch.edit")} />}
           <div className="panel">
             <h2>Money</h2>
             <table className="mt"><tbody>
