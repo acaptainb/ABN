@@ -278,3 +278,73 @@ export async function assignTruck(loadId: number, truckId: number, personId: num
   revalidatePath("/dispatch");
   redirect(`/dispatch/loads/${loadId}?saved=${encodeURIComponent("Truck assigned.")}`);
 }
+
+export async function createTrackingLink(loadId: number) {
+  try {
+    const token = await db(async (q) => {
+      const [r] = await q<{ token: string }>("select app.create_tracking_link($1) token", [loadId]);
+      return r.token;
+    }, "dispatch.edit");
+    revalidatePath(`/dispatch/loads/${loadId}`);
+    return { token };
+  } catch (e) {
+    return { error: (e as Error).message.split("\n")[0] };
+  }
+}
+
+export async function revokeTrackingLink(loadId: number) {
+  try {
+    await db(async (q) => {
+      await q("update load_tracking_links set revoked_at = now() where load_id = $1 and revoked_at is null", [loadId]);
+    }, "dispatch.edit");
+    revalidatePath(`/dispatch/loads/${loadId}`);
+    return {};
+  } catch (e) {
+    return { error: (e as Error).message.split("\n")[0] };
+  }
+}
+
+export async function checkLoadRate(input: {
+  rate_cents: number;
+  miles: number | null;
+  from_city: string;
+  from_state: string;
+  to_city: string;
+  to_state: string;
+}): Promise<{
+  miles: number;
+  miles_from: string;
+  rate_per_mile_cents: number;
+  floor_per_mile_cents: number;
+  short_cents: number;
+  covers_costs: boolean;
+} | null> {
+  if (!input.rate_cents || input.rate_cents <= 0) return null;
+  try {
+    return await db(async (q) => {
+      const [r] = await q<{
+        miles: number;
+        miles_from: string;
+        rate_per_mile_cents: number;
+        floor_per_mile_cents: number;
+        short_cents: number;
+        covers_costs: boolean;
+      }>(
+        `select miles::float8, miles_from, rate_per_mile_cents::float8, floor_per_mile_cents::float8,
+                short_cents, covers_costs
+           from app.rate_check($1, $2, $3, $4, $5, $6)`,
+        [
+          Math.round(input.rate_cents),
+          input.miles && input.miles > 0 ? input.miles : null,
+          input.from_city.trim() || null,
+          input.from_state.trim().toUpperCase() || null,
+          input.to_city.trim() || null,
+          input.to_state.trim().toUpperCase() || null,
+        ],
+      );
+      return r ?? null;
+    }, "dispatch.view", "finance.view");
+  } catch {
+    return null;
+  }
+}

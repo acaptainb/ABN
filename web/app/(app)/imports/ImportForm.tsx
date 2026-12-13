@@ -48,6 +48,9 @@ export function ImportForm({ accounts, entities }: { accounts: { id: number; lab
       <form className="form" onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); setForm(fd); setRes(null); send(fd, "preview"); }}>
         <div className="field full"><label>Source</label>
           <select name="source" value={source} onChange={(e) => { setSource(e.target.value); setRes(null); }}>{SOURCES.map((s) => <option key={s.v} value={s.v}>{s.l}</option>)}</select>
+          {source === "loads_manual" && (
+            <span className="hint"><a href="/api/imports?template=loads" download="abn-example-loads.csv">Download example loads CSV</a></span>
+          )}
         </div>
         {needs === "account" && (
           <div className="field full"><label>Account this statement belongs to</label>

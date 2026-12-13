@@ -8,7 +8,8 @@ import { PageHeader } from "@/components/PageHeader";
 import { DocsPanel } from "@/components/DocsPanel";
 import { LoadForm } from "../../LoadForm";
 import { loadFormOptions } from "../../options";
-import { addLoadExpense, addLoadNote, dropLoadExpense, saveLoad, setLoadStatus, stopTime, togglePodFlags } from "../../actions";
+import { addLoadExpense, addLoadNote, createTrackingLink, dropLoadExpense, revokeTrackingLink, saveLoad, setLoadStatus, stopTime, togglePodFlags } from "../../actions";
+import { ShareTrackingCard } from "./ShareTrackingCard";
 
 type Load = {
   id: number; load_number: string | null; trip_id: string | null; source: string; batch_id: number | null; dispatch_status: LoadStatus;
@@ -52,6 +53,11 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
                from app.suggest_trucks($1)`, [id]) : [],
       expenses: await q<{ id: number; kind: string; amount_cents: number; paid_by: string; billable: boolean; reimburse: boolean; note: string | null }>(
         "select id, kind, amount_cents, paid_by, billable, reimburse, note from load_expenses where load_id = $1 order by id", [id]),
+      tracking: has(u, "dispatch.view") ? (await q<{ token: string; expires_at: Date; views: number; last_seen_at: Date | null }>(
+        `select token, expires_at, views, last_seen_at from load_tracking_links
+          where load_id = $1 and revoked_at is null and expires_at > now() order by id desc limit 1`,
+        [id],
+      ))[0] ?? null : null,
     };
   }, "dispatch.view", "finance.view");
   if (!d) notFound();
@@ -200,6 +206,24 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
                 </form>
               </div>
             </div>
+          )}
+          {l.batch_id == null && (
+            <ShareTrackingCard
+              loadId={id}
+              initialLink={
+                d.tracking
+                  ? {
+                      token: d.tracking.token,
+                      expires_at: d.tracking.expires_at.toISOString(),
+                      views: d.tracking.views,
+                      last_seen_at: d.tracking.last_seen_at ? d.tracking.last_seen_at.toISOString() : null,
+                    }
+                  : null
+              }
+              createAction={createTrackingLink}
+              revokeAction={revokeTrackingLink}
+              disabled={!has(d.u, "dispatch.edit") || ["completed", "cancelled"].includes(l.dispatch_status)}
+            />
           )}
           <div className="panel">
             <h2>Money</h2>

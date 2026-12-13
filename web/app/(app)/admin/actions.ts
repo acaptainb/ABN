@@ -51,7 +51,10 @@ function friendly(e: unknown): string {
     }
     case "23P01": return "That overlaps an existing record for the same dates (e.g. a person already assigned, or the card already active).";
     case "23503": return "It's still referenced by other records. Archive it instead of deleting.";
-    case "23514": return `A value isn't allowed (${err.constraint}).`;
+    case "23514":
+      if (err.constraint === "fuel_cards_last4_check") return "Last 4 must be exactly 4 letters or digits.";
+      if (err.constraint === "pay_tiers_amount" || err.constraint === "overrides_amount") return "Enter a percent, or a rate in cents for per-load and per-mile pay.";
+      return `A value isn't allowed (${err.constraint}).`;
     case "23502": return "A required field is missing.";
     case "42501": return "Your role can't make this change.";
     case "P0001": return err.message ?? "Rejected by a database rule.";

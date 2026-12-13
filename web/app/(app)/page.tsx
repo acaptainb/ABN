@@ -158,21 +158,37 @@ export default async function Overview(props: PageProps<"/">) {
       {sp.denied && <div className="error" style={{ marginBottom: 12 }}>Your role can&apos;t open that page.</div>}
       {d.canOps && (() => {
         const lateLoads = d.open.filter((c) => c.late_stops > 0);
-        if (lateLoads.length === 0 && d.detention.length === 0) return null;
+        const items = [
+          ...lateLoads.map((c) => ({
+            key: `late-${c.id}`,
+            href: `/dispatch/loads/${c.id}`,
+            tone: "text-rose-200",
+            label: `${c.unit_no ? `TRK ${c.unit_no} · ` : ""}#${c.load_number ?? c.trip_id} late stop (${c.next_city ?? "en route"})`,
+          })),
+          ...d.detention.map((dt) => ({
+            key: `det-${dt.load_id}-${dt.mins}`,
+            href: `/dispatch/loads/${dt.load_id}`,
+            tone: "text-amber-300",
+            label: `${dt.unit_no ? `TRK ${dt.unit_no} · ` : ""}#${dt.ref} dwelling ${Math.floor(dt.mins / 60)}h ${dt.mins % 60}m at ${dt.facility ?? `${dt.city}, ${dt.state}`}`,
+          })),
+        ];
+        if (items.length === 0) return null;
+        const shown = items.slice(0, 5);
+        const extra = items.length - shown.length;
         return (
           <div className="mb-3 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
               <span className="font-semibold uppercase tracking-wider text-rose-300">Live Dispatch Watch</span>
-              {lateLoads.map((c) => (
-                <Link key={`late-${c.id}`} href={`/dispatch/loads/${c.id}`} className="font-mono text-rose-200 hover:underline">
-                  {c.unit_no ? `TRK ${c.unit_no} · ` : ""}#{c.load_number ?? c.trip_id} late stop ({c.next_city ?? "en route"})
+              {shown.map((it) => (
+                <Link key={it.key} href={it.href} className={`font-mono ${it.tone} hover:underline`}>
+                  {it.label}
                 </Link>
               ))}
-              {d.detention.map((dt) => (
-                <Link key={`det-${dt.load_id}-${dt.mins}`} href={`/dispatch/loads/${dt.load_id}`} className="font-mono text-amber-300 hover:underline">
-                  {dt.unit_no ? `TRK ${dt.unit_no} · ` : ""}#{dt.ref} dwelling {Math.floor(dt.mins / 60)}h {dt.mins % 60}m at {dt.facility ?? `${dt.city}, ${dt.state}`}
+              {extra > 0 && (
+                <Link href="/dispatch" className="font-mono font-semibold text-rose-300 hover:underline">
+                  +{extra} more →
                 </Link>
-              ))}
+              )}
             </div>
           </div>
         );
