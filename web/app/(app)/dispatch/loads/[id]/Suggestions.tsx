@@ -16,23 +16,27 @@ export function Suggestions({ loadId, rows, canEdit, currentTruck }: { loadId: n
       {shown.length === 0 ? <p className="small muted">No active trucks.</p> : (
         <table className="mt"><tbody>{shown.map((s) => (
           <tr key={s.truck_id} style={{ opacity: s.blockers.length ? 0.55 : 1 }}>
-            <td style={{ verticalAlign: "top" }}><Link href={`/trucks/${s.truck_id}`}><b>{s.unit_no}</b></Link>{s.truck_id === currentTruck && <div className="small pos">assigned</div>}</td>
+            <td style={{ verticalAlign: "top" }}>
+              <Link href={`/trucks/${s.truck_id}`} className="font-mono font-semibold">{s.unit_no}</Link>
+              {s.truck_id === currentTruck && <div className="small pos">assigned</div>}
+            </td>
             <td>
               <div className="small">{s.drivers ?? "no driver"} · {s.from_where}</div>
-              <div className="small muted">
+              <div className="small muted font-mono">
                 {s.empty_miles != null ? `${num(s.empty_miles)} empty mi` : "distance unknown"}
                 {s.eta_pickup ? ` · at pickup ~${dateTime(s.eta_pickup)}` : ""}
-                {s.can_make_it === false && <span className="neg"> · would miss the appointment</span>}
-                {s.profit_per_day_cents != null && ` · ${moneyExact(s.profit_per_day_cents)}/day (90 d)`}
+                {s.can_make_it === false && <span className="neg"> · would miss appt</span>}
+                {s.profit_per_day_cents != null && ` · ${moneyExact(s.profit_per_day_cents)}/d (90d)`}
               </div>
-              {s.blockers.map((b) => <div key={b} className="small neg">✕ {b}</div>)}
-              {s.warnings.map((w) => <div key={w} className="small" style={{ color: "#FF9B57" }}>! {w}</div>)}
+              {s.blockers.map((b) => <div key={b} className="small text-rose-400">✕ {b}</div>)}
+              {s.warnings.map((w) => <div key={w} className="small text-amber-400">! {w}</div>)}
             </td>
             <td style={{ verticalAlign: "top" }}>
               {canEdit && s.truck_id !== currentTruck && (
                 <form action={assignTruck.bind(null, loadId, s.truck_id, s.person_id)}>
                   <button className="small" title={s.blockers.length ? "Has a conflict — check before assigning" : "Assign this truck and its driver"}>Assign</button>
-                </form>)}
+                </form>
+              )}
             </td>
           </tr>))}</tbody></table>
       )}
