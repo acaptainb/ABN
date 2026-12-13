@@ -67,7 +67,7 @@ export function claims(answer: string): Claim[] {
   const cleaned = answer
     .replace(REF, " ")
     .replace(/\b(19|20)\d{2}-\d{2}-\d{2}(T[\d:.]+Z?)?\b/g, " ")
-    .replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}(st|nd|rd|th)?(, \d{4})?/gi, " ")
+    .replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}(?!\d)(st|nd|rd|th)?(, \d{4})?/gi, " ")   // "Nov 20", not "Nov 2026"
     .replace(/\b\d{1,2}:\d{2}\s?(AM|PM)?/gi, " ")                          // clock times
     .replace(/\b(19|20)\d{2}\b(?!\s*%)/g, " ")                             // bare years
     .replace(/\b(Q[1-4]|#|No\.|Truck|Unit)\s?[\w-]*\d+/gi, " ");           // quarters, truck/unit numbers (checked as references)
@@ -92,10 +92,17 @@ export function claims(answer: string): Claim[] {
 export function dateClaims(answer: string): { text: string; y?: number; m: number; d: number }[] {
   const out: { text: string; y?: number; m: number; d: number }[] = [];
   for (const x of answer.matchAll(/\b((?:19|20)\d{2})-(\d{2})-(\d{2})\b/g)) out.push({ text: x[0], y: +x[1], m: +x[2], d: +x[3] });
-  for (const x of answer.matchAll(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? (\d{1,2})(?:st|nd|rd|th)?(?:, ((?:19|20)\d{2}))?/gi)) {
+  for (const x of answer.matchAll(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? (\d{1,2})(?!\d)(?:st|nd|rd|th)?(?:, ((?:19|20)\d{2}))?/gi)) {
     out.push({ text: x[0], m: MONTHS.indexOf(x[1].slice(0, 3).toLowerCase()) + 1, d: +x[2], y: x[3] ? +x[3] : undefined });
   }
   return out;
+}
+
+/** "within the next 30 days" only repeats the question when the question said "30 days"; "30 days overdue" is still a claim. */
+function dropAskedWindow(answer: string, question: string): string {
+  const asked = new Set([...question.matchAll(/\b(\d{1,3})[\s-]+(day|week|month)/gi)].map((m) => `${m[1]} ${m[2].toLowerCase()}`));
+  return answer.replace(/\b(?:(?:next|last|past|previous|coming|within(?: the)?)\s+(\d{1,3})[\s-]+(day|week|month)s?|(\d{1,3})-(day|week|month)\s+(?:window|period|range))\b/gi,
+    (t, a, b, c, d) => (asked.has(`${a ?? c} ${String(b ?? d).toLowerCase()}`) ? " " : t));
 }
 
 const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -110,7 +117,7 @@ export function quotes(answer: string): string[] {
  * precision it was written with; dates must be in the data (or be today); reference numbers
  * (loads, invoices) and truck units must appear in the data.
  */
-export function verify(answer: string, results: unknown[], today?: string): { ok: boolean; unverified: string[] } {
+export function verify(answer: string, results: unknown[], today?: string, question = ""): { ok: boolean; unverified: string[] } {
   const k = known(results);
   const bad: string[] = [];
   const near = (set: Set<number>, c: Claim) => {
@@ -118,7 +125,7 @@ export function verify(answer: string, results: unknown[], today?: string): { ok
     for (const n of set) if (Math.abs(n - c.value) <= tol) return true;
     return false;
   };
-  for (const c of claims(answer)) {
+  for (const c of claims(dropAskedWindow(answer, question))) {
     const ok = c.kind === "money" ? near(k.money, c) : c.kind === "percent" ? near(k.plain, c) || near(k.money, c) : near(k.plain, c);
     if (!ok) bad.push(c.text);
   }
