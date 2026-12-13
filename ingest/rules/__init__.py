@@ -4,7 +4,7 @@ from __future__ import annotations
 from calendar import monthrange
 from datetime import date
 
-from . import b_bank, d_deductions, f1_tank, f2_mpg, f3_frequency, f4_nondiesel, f5_location, f6_card, m1_unloaded, r_loads, t1_tolls
+from . import b_bank, d_deductions, f1_tank, f2_mpg, f3_frequency, f4_nondiesel, f5_location, f6_card, m1_unloaded, p1_payouts, r_loads, t1_tolls
 from .base import RuleContext, save
 
 # Pay-related rules only use loads/settlements; B1 is limited to driver-pay style transfers.
@@ -25,6 +25,7 @@ RUNNERS = {
     "B1": lambda c, p: b_bank.detect_b1([r for r in b_bank.load_out(c) if r["kind"] in (None, "cost")], b_bank.load_known(c), p),
     "B2": lambda c, p: b_bank.detect_b2(b_bank.load_out(c), p),
     "B3": lambda c, p: b_bank.detect_b3(b_bank.load_b3(c, p), p),
+    "P1": lambda c, p: p1_payouts.run(c, p),
     "T1": lambda c, p: t1_tolls.detect(t1_tolls.load(c, p), p),
 }
 
