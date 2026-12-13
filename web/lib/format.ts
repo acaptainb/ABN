@@ -36,26 +36,36 @@ export function date(d: string | Date | null | undefined): string {
   return v.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
-// Company time zone for operational times (appointments, arrivals). Configurable per company later.
+// Default company time zone for operational times (appointments, arrivals). Overridable via settings.timezone.
 export const TZ = "America/Chicago";
 
-export function dateTime(d: string | Date | null | undefined): string {
-  if (!d) return "—";
-  const v = typeof d === "string" ? new Date(d) : d;
-  return v.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: TZ });
+function safeTz(tz?: string): string {
+  const candidate = tz || TZ;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: candidate });
+    return candidate;
+  } catch {
+    return TZ;
+  }
 }
 
-export function timeOnly(d: string | Date | null | undefined): string {
+export function dateTime(d: string | Date | null | undefined, tz?: string): string {
+  if (!d) return "—";
+  const v = typeof d === "string" ? new Date(d) : d;
+  return v.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: safeTz(tz) });
+}
+
+export function timeOnly(d: string | Date | null | undefined, tz?: string): string {
   if (!d) return "";
   const v = typeof d === "string" ? new Date(d) : d;
-  return v.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: TZ });
+  return v.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: safeTz(tz) });
 }
 
 /** Value for <input type="datetime-local"> in the company time zone. */
-export function toLocalInput(d: string | Date | null | undefined): string {
+export function toLocalInput(d: string | Date | null | undefined, tz?: string): string {
   if (!d) return "";
   const v = typeof d === "string" ? new Date(d) : d;
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(v);
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: safeTz(tz), year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(v);
   const g = (t: string) => parts.find((p) => p.type === t)?.value ?? "00";
   return `${g("year")}-${g("month")}-${g("day")}T${g("hour") === "24" ? "00" : g("hour")}:${g("minute")}`;
 }
