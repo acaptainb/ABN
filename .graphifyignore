@@ -1,0 +1,10 @@
+# Never index private business material, data, secrets or build output
+private/
+data/
+.env*
+web/.env*
+db/seed/local.sql
+**/node_modules/
+web/.next*/
+ingest/.venv/
+graphify-out/
