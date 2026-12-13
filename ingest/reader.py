@@ -9,6 +9,7 @@ import json
 import re
 from datetime import datetime
 
+from . import names
 from .ai_client import Attachment, structured
 from .timezones import CENTRAL
 
@@ -158,14 +159,8 @@ def run_checks(x: dict, doc_text: str, conn) -> tuple[list[dict], dict]:
 
     if kind in ("rate_confirmation", "load_tender", "remittance", "invoice"):
         b = x.get("broker") or {}
-        row = None
-        if b.get("mc"):
-            mc = re.sub(r"\D", "", b["mc"])
-            row = conn.execute("select id, name from customers where regexp_replace(coalesce(mc,''), '\\D', '', 'g') = %s limit 1", (mc,)).fetchone() if mc else None
-        if not row and b.get("name"):
-            row = conn.execute("select id, name from customers where lower(name) = lower(%s) or name ilike %s limit 1",
-                               (b["name"], f"%{b['name'][:24]}%")).fetchone()
-        add("Customer recognized", row is not None, row["name"] if row else f"new: {b.get('name') or 'unknown'}")
+        row, near = names.find(names.saved(conn), b.get("name"), b.get("mc"))
+        add("Customer recognized", row is not None, row["name"] if row else f"new: {b.get('name') or 'unknown'}" + (f" (or is it {' or '.join(c['name'] for c in near)}?)" if near else ""))
         if row:
             sugg["customer_id"] = row["id"]
 

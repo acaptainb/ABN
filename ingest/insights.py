@@ -15,6 +15,7 @@ one a person dismissed stays dismissed.
   repeat_repair      the same repair on the same truck within 90 days
   broker_slow_pay    a broker paying clearly later than it used to, or paying loads short
   lane_rate_floor    a lane whose rate per mile (empty miles included) is below break-even (driver pay included)
+  duplicate_customer one broker probably saved twice under two spellings
   repair_cost_rising repairs on a truck costing far more than the 90 days before
 """
 from __future__ import annotations
@@ -23,6 +24,8 @@ import json
 import statistics as st
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+
+from . import names
 
 Finding = dict  # kind, category, severity, title, body, evidence, amount_cents, is_estimate, link, truck_id, person_id, key
 
@@ -94,6 +97,14 @@ def lane_floor(lanes: list[dict], floor: float | None, min_loads: int = 3) -> li
                 "evidence": {"rate_per_mile_cents": round(rate, 1), "break_even_cents": round(floor, 1), "loads": x["loads"], "miles": f(x["miles"])},
                 "link": "/reports?r=lanes", "key": f"lanefloor:{x['lane']}"})
     return out
+
+
+def duplicate_customers(customers: list[dict]) -> list[Finding]:
+    return [{"kind": "duplicate_customer", "category": "profit", "severity": "info",
+             "title": f"{a['name']} and {b['name']} may be the same company",
+             "body": "Unpaid invoices, payment speed and lane profit are split between them. Merge them if it's one company; dismiss this if it isn't.",
+             "amount_cents": None, "is_estimate": False, "evidence": {"keep_id": a["id"], "duplicate_id": b["id"]},
+             "link": f"/admin/customers/{b['id']}", "key": f"dupcust:{a['id']}:{b['id']}"} for a, b in names.duplicates(customers)[:20]]
 
 
 def ewma(xs: list[float], alpha: float = 0.3) -> float:
@@ -373,6 +384,7 @@ def collect(conn) -> list[Finding]:
          where ib.voided_at is null and not b.is_personal and c.kind = 'cost' and b.amount_cents < 0 and b.posted_date >= date_trunc('month', current_date) - interval '7 months'
            and b.posted_date < date_trunc('month', current_date)
          group by 1, 2, 3 order by 1, 3"""))
+    found += duplicate_customers(q("select id, name, mc from customers where active and merged_into is null"))
     found += truck_cost_high(q("""
         select p.truck_id, p.unit_no, sum(p.miles) miles, sum(p.company_costs_cents + coalesce(p.overhead_share_cents, 0)) cost_cents
           from truck_month_pnl_alloc p where p.month >= date_trunc('month', current_date) - interval '3 months' and p.month < date_trunc('month', current_date)

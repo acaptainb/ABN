@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
+from .. import names
 from ..common import CENTRAL, RowError, cents, number, parse_date
 from .base import Context, Importer
 from .util import raw, truck_by_unit
@@ -136,13 +137,16 @@ class ManualLoadsImporter(RelayImporter):
 
     @staticmethod
     def customer(ctx, name: str, mc: str | None) -> int:
-        key = ("customer", name.lower())
+        key = ("customer", name.lower(), mc)
         if key not in ctx.cache:
-            r = ctx.conn.execute(r"""select id from customers where lower(name) = lower(%s) or (%s::text is not null and regexp_replace(coalesce(mc, ''), '\D', '', 'g') = %s)
-                                     order by lower(name) = lower(%s) desc limit 1""", (name, mc, mc, name)).fetchone()
+            saved = ctx.cache.setdefault("customers", None) or names.saved(ctx.conn)
+            ctx.cache["customers"] = saved
+            r, near = names.find(saved, name, mc)
             if not r:
-                r = ctx.conn.execute("insert into customers (name, kind, mc) values (%s, 'broker', %s) returning id", (name, mc)).fetchone()
-                ctx.warnings.append(f"New customer: {name}. After the import, check its payment terms and billing email in Admin → Customers.")
+                r = ctx.conn.execute("insert into customers (name, kind, mc) values (%s, 'broker', %s) returning id, name, mc", (name, mc)).fetchone()
+                saved.append(r)
+                ctx.warnings.append(f"New customer: {name}. After the import, check its payment terms and billing email in Admin → Customers."
+                                    + (f" It looks like {' or '.join(c['name'] for c in near)}: merge them if it's the same company." if near else ""))
             ctx.cache[key] = r["id"]
         return ctx.cache[key]
 

@@ -14,10 +14,11 @@ class FakeConn:
         class R:
             def __init__(self, row): self.row = row
             def fetchone(self): return self.row
+            def fetchall(self): return self.row
         if "from loads" in sql:
             return R(self.loads.get(params[0]))
         if "from customers" in sql:
-            return R(next(iter(self.customers.values()), None) if self.customers else None)
+            return R([{"mc": None, **c} for c in self.customers.values()])
         return R(None)
 
 
