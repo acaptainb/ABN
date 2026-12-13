@@ -81,3 +81,15 @@ def test_double_booking_is_a_warning(db):  # noqa: F811
     see = lambda a, b: db.v("select app.assignment_check(%s, %s, %s, %s)", db.t1, db.anna, T + timedelta(days=a), T + timedelta(days=b))["warnings"]  # noqa: E731
     assert len(see(1, 2)) == 1 and "already on load" in see(1, 2)[0]
     assert see(3, 4) == []                                                                          # loads again the day it delivers
+
+
+def test_suggestions_put_expired_trucks_with_the_blocked_ones(db):  # noqa: F811
+    db.c.execute("update truck_assignments set start_date = %s where truck_id in (%s, %s)", (T - timedelta(days=100), db.t1, db.t2))
+    db.c.execute("update trucks set insurance_expires = %s where id = %s", (T - timedelta(days=3), db.t1))
+    db.c.execute("update trucks set insurance_expires = %s where id = %s", (T + timedelta(days=2), db.t2))
+    load = new_load(db)
+    got = {r["truck_id"]: r for r in db.q("select truck_id, blockers, warnings from app.suggest_trucks(%s)", load)}
+    assert len(got[db.t1]["blockers"]) == 1 and "insurance expired" in got[db.t1]["blockers"][0] and got[db.t1]["warnings"] == []
+    assert got[db.t2]["blockers"] == [] and len(got[db.t2]["warnings"]) == 1
+    order = list(got)
+    assert order.index(db.t2) < order.index(db.t1)
