@@ -15,6 +15,9 @@ export function known(results: unknown[]): Known {
   const texts: string[] = [];
   const addDate = (s: string) => {
     for (const m of s.matchAll(/\b((?:19|20)\d{2})-(\d{2})-(\d{2})/g)) dates.add(isoDay(+m[1], +m[2], +m[3]));
+    // as printed on papers: 12/14/2026 or December 14, 2026
+    for (const m of s.matchAll(/\b(\d{1,2})\/(\d{1,2})\/((?:19|20)\d{2})\b/g)) dates.add(isoDay(+m[3], +m[1], +m[2]));
+    for (const x of dateClaims(s)) if (x.y) dates.add(isoDay(x.y, x.m, x.d));
   };
   const walk = (v: unknown, key = "") => {
     if (v == null) return;
@@ -95,8 +98,15 @@ export function dateClaims(answer: string): { text: string; y?: number; m: numbe
   return out;
 }
 
+const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/** Quotes of five words or more; shorter ones are usually names or button labels. */
+export function quotes(answer: string): string[] {
+  return [...answer.matchAll(/["“]([^"“”\n]{15,600})["”]/g)].map((m) => m[1]).filter((t) => squash(t).split(" ").length >= 5);
+}
+
 /**
- * Check an answer. A number matches when some known value of the same kind rounds to it at the
+ * Check an answer. Long quotes must appear word for word in the data. A number matches when some known value of the same kind rounds to it at the
  * precision it was written with; dates must be in the data (or be today); reference numbers
  * (loads, invoices) and truck units must appear in the data.
  */
@@ -120,5 +130,11 @@ export function verify(answer: string, results: unknown[], today?: string): { ok
   }
   for (const r of answer.match(REF) ?? []) if (!k.text.includes(r.toLowerCase())) bad.push(r);
   for (const t of answer.matchAll(/\b(?:Truck|Unit)\s+#?(\d{2,5})\b/gi)) if (!k.plain.has(Number(t[1])) && !k.text.includes(t[1])) bad.push(t[0]);
+  const said = quotes(answer);
+  if (said.length) {
+    const all = squash(k.text);
+    // "…" inside a quote marks words left out: each part must be there
+    for (const t of said) if (!t.split(/\.\.\.|…/).map(squash).every((p) => all.includes(p))) bad.push(`"${t.length > 60 ? `${t.slice(0, 57)}…` : t}"`);
+  }
   return { ok: bad.length === 0, unverified: [...new Set(bad)] };
 }

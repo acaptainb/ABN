@@ -58,6 +58,10 @@ def main(argv=None) -> int:
     em.add_argument("--days", type=int, default=3)
     rd = sub.add_parser("read-doc")
     rd.add_argument("--id", type=int, required=True)
+    sc = sub.add_parser("search-chunks")
+    sc.add_argument("--query", required=True)
+    sc.add_argument("--truck")
+    sc.add_argument("--person")
     dt = sub.add_parser("doctext")
     dt.add_argument("--id", type=int)
     md = sub.add_parser("match-deposits")
@@ -117,6 +121,9 @@ def main(argv=None) -> int:
                                    (a.id,)).fetchone()
                 conn.commit()
                 out = {"queued": row["id"]}
+            elif a.cmd == "search-chunks":
+                from .chunks import search
+                out = {"passages": search(conn, a.query, a.truck or None, a.person or None)}
             elif a.cmd == "doctext":
                 from .doctext import run as doctext
                 out = doctext(conn, a.id)
