@@ -8,6 +8,7 @@ Jobs (each isolated: a failure is logged and retried next round, never stops the
   every 60 s   look up locations of new stops (only when ABN_GEOCODER=census)
   within seconds of a new email (IMAP IDLE), else every 2 min: read the mailboxes set in Admin → Email
   every 10 min extract text from new documents
+  every 5 min  scheduled reports whose time has come (ingest/reports.py)
   daily        clear old notifications
   always       Telegram bot (only when TELEGRAM_BOT_TOKEN is set)
   every 60 s   heartbeat (worker_heartbeats), so the app can show when this process has stopped
@@ -171,6 +172,11 @@ def job_insights(conn) -> dict:
     return run(conn)
 
 
+def job_reports(conn) -> dict:
+    from .reports import run
+    return run(conn)
+
+
 def mailboxes() -> list[dict]:
     """Every company's active mailboxes with their passwords, for the IDLE watcher. Kept in memory only."""
     out = []
@@ -190,7 +196,8 @@ def is_demo() -> bool:
 
 def main() -> int:
     jobs: list[tuple[str, float, object]] = [("ontime", 30, job_ontime), ("notifications", 60, job_notifications), ("prune", 86400, job_prune),
-                                             ("doctext", 600, per_org(job_doctext)), ("chunks", 60, per_org(job_chunks)), ("insights", 1800, per_org(job_insights))]
+                                             ("doctext", 600, per_org(job_doctext)), ("chunks", 60, per_org(job_chunks)), ("insights", 1800, per_org(job_insights)),
+                                             ("reports", 300, per_org(job_reports))]
     jobs.append(("email", 120, per_org(job_email)))      # every company's mailboxes (Admin → Email); nothing to do until one is added
     if os.environ.get("ABN_GEOCODER") == "census":
         jobs.append(("geocode", 60, per_org(job_geocode)))
