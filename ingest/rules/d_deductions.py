@@ -32,6 +32,9 @@ def load_d1(ctx: RuleContext):
                       join settlement_lines pl on pl.settlement_id = prev.id and pl.type = 'deduction' and pl.recurring_cost_id is not null
                                               and coalesce(pl.confirm_state, 'confirmed') = 'confirmed'
                      where s.period_end between %(start)s and %(end)s and s.status <> 'void'
+                       -- escrow that has reached its cap stops on purpose
+                       and not exists (select 1 from recurring_costs rc join recurring_cost_taken k on k.recurring_cost_id = rc.id
+                                        where rc.id = pl.recurring_cost_id and k.taken_cents >= rc.target_cap_cents)
                        and not exists (select 1 from settlement_lines x where x.settlement_id = s.id and x.recurring_cost_id = pl.recurring_cost_id
                                          and x.confirm_state in ('confirmed','waived'))""")
 

@@ -1,7 +1,7 @@
 """Phase 5 detectors — pure functions, no database."""
 from datetime import date, datetime, timedelta
 
-from ingest.insights import card_clusters, expense_spikes, idle_trucks, mpg_drift, off_hours_fuel, repairs, truck_cost_high
+from ingest.insights import card_clusters, expense_spikes, idle_trucks, losing, mpg_drift, off_hours_fuel, repairs, truck_cost_high
 
 
 def weeks(mpgs, truck=1):
@@ -59,3 +59,16 @@ def test_repeat_repair():
             {"id": 2, "truck_id": 7, "unit_no": "107", "kind": "brakes", "title": "Brake chamber again", "opened_on": d - timedelta(days=5), "cost_cents": 95000}]
     kinds = [x["kind"] for x in repairs(rows)]
     assert "repeat_repair" in kinds and "repair_cost_rising" in kinds
+
+
+def test_three_trucks_at_one_station_is_one_finding():
+    out = card_clusters([fill(1, 0, 1), fill(2, 5, 2), fill(3, 9, 3)])
+    assert len(out) == 1 and out[0]["title"].startswith("3 trucks")
+
+
+def test_losing_loads_links_and_keys():
+    rows = [{"load_id": i, "load_number": f"L{i}", "lane": lane, "unit_no": "101", "truck_id": 1, "profit_cents": -10000, "revenue_status": "final"}
+            for i, lane in enumerate(["IL→TX"] * 3 + ["IL→?"] * 3)]
+    out = losing(rows)
+    assert [x["link"] for x in out] == ["/reports?r=loads", "/reports?r=lanes"]   # an unknown state is no lane
+    assert out[0]["key"] == f"losing:{date.today():%Y-%m}"                         # same finding all month, so a dismissal holds

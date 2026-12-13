@@ -2,6 +2,7 @@ from .bank import BankImporter
 from .eld import EldImporter
 from .fuel import MudflapImporter, TcsImporter
 from .loads import ManualLoadsImporter, RelayImporter, RelayInvoiceImporter
+from .tolls import TollImporter
 
 IMPORTERS = {
     "relay": RelayImporter,
@@ -11,4 +12,5 @@ IMPORTERS = {
     "mudflap": MudflapImporter,
     "bank": BankImporter,
     "eld": EldImporter,
+    "toll": TollImporter,
 }

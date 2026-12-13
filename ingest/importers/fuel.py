@@ -1,7 +1,10 @@
 """Fuel card exports (TCS, Mudflap). Matched to trucks through Admin → Fuel cards."""
 from __future__ import annotations
 
+from decimal import Decimal
+
 from ..common import RowError, cents, last4, number, parse_dt
+from ..timezones import tz_for
 from .base import Importer
 from .util import raw
 
@@ -14,6 +17,8 @@ FUEL_COLS = {
     "state": ["State", "ST", "Location State"],
     "product": ["Item", "Product", "Product Description", "Fuel Type", "Description", "Item Description"],
     "gallons": ["Quantity", "Gallons", "Qty", "Units", "Volume"],
+    "tractor_gal": ["Tractor Gallons", "Tractor Fuel Gallons", "Tractor Qty", "Truck Gallons"],
+    "reefer_gal": ["Reefer Gallons", "Reefer Fuel Gallons", "Reefer Qty"],
     "ppu": ["PPU", "Unit Price", "Price Per Gallon", "Price", "Retail PPU"],
     "amount": ["Amount", "Total", "Total Amount", "Net Amount", "Amount Due", "Billed Amount", "Line Amount"],
     "odometer": ["Odometer", "Odo", "Hub Reading"],
@@ -43,7 +48,10 @@ class TcsImporter(Importer):
     required = ["card", "date", "amount"]
 
     def parse(self, m, row, ctx):
+        state = str(m.get(row, "state") or "").strip().upper() or None
         ts = parse_dt(m.get(row, "date"), m.get(row, "time"))
+        if ts is not None and (ts.hour, ts.minute, ts.second) != (0, 0, 0):
+            ts = ts.replace(tzinfo=tz_for(state))      # receipts print the station's local time; a bare date stays a company-time date
         amt = cents(m.get(row, "amount"))
         if ts is None or amt is None:
             raise RowError("missing date or amount")
@@ -51,11 +59,19 @@ class TcsImporter(Importer):
         gallons = number(m.get(row, "gallons"))
         if product == "diesel" and (gallons is None or gallons <= 0):
             raise RowError("diesel fill with no gallons")
+        # One diesel sale can fill both tanks. Without a split in the file it all counts as tractor fuel (the database fills that in).
+        tractor, reefer = (number(m.get(row, k)) if product == "diesel" else None for k in ("tractor_gal", "reefer_gal"))
+        if reefer and tractor is None:
+            tractor = gallons - reefer
+        if not reefer:
+            tractor = reefer = None
+        elif tractor < 0 or abs(tractor + reefer - gallons) > Decimal("0.01"):
+            raise RowError(f"tractor and reefer gallons ({tractor} + {reefer}) don't add up to {gallons}")
         lat, lon = number(m.get(row, "lat")), number(m.get(row, "lon"))
         return [dict(
             provider=self.provider, card_last4=last4(m.get(row, "card")), ts=ts, merchant=m.get(row, "merchant"),
-            city=(m.get(row, "city") or None), state=(m.get(row, "state") or None), lat=lat, lon=lon, product=product,
-            gallons=gallons, unit_price_cents=cents(m.get(row, "ppu")), amount_cents=amt, odometer=number(m.get(row, "odometer")),
+            city=(m.get(row, "city") or None), state=state, lat=lat, lon=lon, product=product,
+            gallons=gallons, tractor_gal=tractor, reefer_gal=reefer, unit_price_cents=cents(m.get(row, "ppu")), amount_cents=amt, odometer=number(m.get(row, "odometer")),
             raw=raw(m, row),
         )]
 

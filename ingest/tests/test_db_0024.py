@@ -225,3 +225,37 @@ def test_performance_cache_matches_live(db):
     live = db.q("select * from app.truck_performance(90) order by truck_id")
     db.c.execute("select app.refresh_truck_performance(90)")
     assert db.q("select * from app.truck_performance_cached(90) order by truck_id") == live
+
+
+def test_f5_window_and_insights_run(db):
+    from ingest.insights import collect
+    from ingest.rules import f5_location
+    from ingest.rules.base import RuleContext
+    db.c.execute("""insert into fuel_tx (provider, card_last4, ts, product, gallons, amount_cents, truck_id, state, lat, lon) values
+                    ('TCS','2424','2031-03-10 18:00Z','diesel',100,40000,%s,'IL',41.88,-87.63)""", (db.t1,))
+    gps = "insert into gps_positions (source, device_id, truck_id, ts, lat, lon) values ('other','T24',%s,%s,%s,%s)"
+    db.c.execute(gps, (db.t1, "2031-03-10 18:05Z", 43.5, -87.63))                  # long gone when the sale posted…
+    ctx = RuleContext(db.c, date(2031, 3, 1), date(2031, 3, 31))
+    assert len(f5_location.detect(f5_location.load(ctx, {}), {})) == 1
+    db.c.execute(gps, (db.t1, "2031-03-10 16:30Z", 41.88, -87.63))                 # …but it was at the pump 90 minutes earlier
+    assert f5_location.detect(f5_location.load(ctx, {}), {}) == []
+    collect(db.c)                                                                  # every insights query runs as the app role
+
+
+def test_t1_and_tolls_link_when_the_transponder_is_added(db):
+    from ingest.rules import t1_tolls
+    from ingest.rules.base import RuleContext
+    db.load(db.t1, db.anna, 100_000)
+    db.c.execute("insert into toll_tx (provider, transponder, ts, plaza, amount_cents) values ('T','998877','2031-03-10 18:00Z','P',900), ('T','998877','2031-03-20 18:00Z','P',900)")
+    ctx = RuleContext(db.c, date(2031, 3, 1), date(2031, 3, 31))
+    assert [a.key for a in t1_tolls.detect(t1_tolls.load(ctx, {}), {})] == ["unknown:998877:2031-03"]
+    db.c.execute("update trucks set toll_transponder = '00-998877' where id = %s", (db.t1,))
+    assert [a.key for a in t1_tolls.detect(t1_tolls.load(ctx, {}), {})] == [f"noload:{db.t1}:2031-03-20"]
+
+
+def test_every_rule_query_runs(db):
+    from ingest.rules import RUNNERS
+    from ingest.rules.base import RuleContext
+    ctx = RuleContext(db.c, date(2026, 11, 1), date(2026, 11, 30))
+    for code, run in RUNNERS.items():
+        run(ctx, db.v("select params from alert_rule_settings where rule_code = %s", code))

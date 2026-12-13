@@ -43,11 +43,11 @@ def load_r1(ctx: RuleContext, params: dict):
 
 def load_r2(ctx: RuleContext):
     return ctx.q("""select s.id settlement_id, l.id load_id, l.trip_id, l.pu_date, l.revenue_cents, l.truck_id, t.unit_no, s.person_id, p.full_name paid_to,
-                           (select string_agg(x.full_name, ', ') from app.assignment_on(l.truck_id, l.pu_date) x) assigned
+                           (select string_agg(x.full_name, ', ') from load_payees lp join people x on x.id = lp.person_id where lp.load_id = l.id) assigned
                       from settlement_lines sl join settlements s on s.id = sl.settlement_id and s.status <> 'void'
                       join loads l on l.id = sl.load_id join trucks t on t.id = l.truck_id join people p on p.id = s.person_id
                      where l.pu_date between %(start)s and %(end)s
-                       and not exists (select 1 from app.assignment_on(l.truck_id, l.pu_date) x where x.person_id = s.person_id)""")
+                       and not exists (select 1 from load_payees x where x.load_id = l.id and x.person_id = s.person_id)""")
 
 
 def load_r3(ctx: RuleContext):
