@@ -72,5 +72,11 @@ export async function GET(req: NextRequest) {
                  where extract(year from p.month) = $1 and ($2::bigint is null or p.entity_id = $2) order by p.month, e.id`, [year, co]);
     }
   });
+  await withUser(u.id, (q) =>
+    q("select app.log_export($1, null, $2::jsonb)", [
+      p.get("type") === "cpa" ? "export_cpa" : "export_csv",
+      JSON.stringify({ type: p.get("type") ?? "pnl", file: `${name}.csv`, rows: rows.length }),
+    ]),
+  ).catch(() => {});
   return new NextResponse(csv(rows), { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${name}.csv"` } });
 }
