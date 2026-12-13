@@ -63,11 +63,16 @@ def main(argv=None) -> int:
     md = sub.add_parser("match-deposits")
     md.add_argument("--bank-tx-id", type=int)
     sub.add_parser("worker")
+    sub.add_parser("telegram")      # the Telegram bot alone (the worker runs it too)
     sub.add_parser("ai-queue")      # run queued AI jobs now
     a = p.parse_args(argv)
     if a.cmd == "worker":           # long-running; no single user, logs to stderr
         from .worker import main as worker_main
         return worker_main()
+    if a.cmd == "telegram":
+        from .telegram_bot import run_forever
+        from .worker import heartbeat
+        run_forever(heartbeat)
     if a.cmd == "ai-queue":
         from .worker import drain_ai_queue
         print(json.dumps(drain_ai_queue()))

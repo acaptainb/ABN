@@ -56,14 +56,19 @@ def _attachments(msg: EmailMessage) -> list[Attachment]:
     return out
 
 
-def _store_doc(conn, att: Attachment, email_id: int, category: str) -> int:
-    org = conn.execute("select app.org_id() o").fetchone()["o"]
-    sha = hashlib.sha256(att.data).hexdigest()
-    ext = (Path(att.name).suffix.lower() or "")[:6]
+def save_file(org: int, data: bytes, ext: str) -> tuple[str, Path]:
+    """Keep a document on the home server, named by its content. Returns (sha256, path)."""
+    sha = hashlib.sha256(data).hexdigest()
     folder = ROOT / str(org) / sha[:2]
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{sha}{ext}"
-    path.write_bytes(att.data)
+    path = folder / f"{sha}{ext.lower()[:6]}"
+    path.write_bytes(data)
+    return sha, path
+
+
+def _store_doc(conn, att: Attachment, email_id: int, category: str) -> int:
+    org = conn.execute("select app.org_id() o").fetchone()["o"]
+    sha, path = save_file(org, att.data, Path(att.name).suffix)
     try:
         att.text = extract(str(path), att.mime)
     except Exception:
@@ -219,11 +224,14 @@ def run(conn, from_dir: str | None = None, days: int = 3) -> dict:
 
 def read_document(conn, doc_id: int) -> dict:
     """“Read with AI” on an uploaded document."""
-    d = conn.execute("select id, file_name, mime, stored_path, text_content from documents where id = %s", (doc_id,)).fetchone()
+    d = conn.execute("select id, file_name, mime, stored_path, text_content, source, doc_type from documents where id = %s", (doc_id,)).fetchone()
     if not d:
         return {"error": "document not found"}
     att = Attachment(name=d["file_name"], mime=d["mime"], data=Path(d["stored_path"]).read_bytes(), text=d["text_content"] or "")
-    item = read_into_inbox(conn, source="upload", attachments=[att], email_id=None, document_id=doc_id)
+    item = read_into_inbox(conn, source="telegram" if d["source"] == "telegram" else "upload", attachments=[att], email_id=None, document_id=doc_id)
+    if d["doc_type"] == "other":      # nobody said what it is: use what the AI saw
+        kind = conn.execute("select doc_kind from ai_inbox where id = %s", (item,)).fetchone()["doc_kind"]
+        conn.execute("update documents set doc_type = %s where id = %s and doc_type = 'other'", (DOC_TYPES.get(kind or "", "other"), doc_id))
     conn.commit()
     return {"inbox_item": item}
 

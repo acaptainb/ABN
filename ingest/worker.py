@@ -9,6 +9,7 @@ Jobs (each isolated: a failure is logged and retried next round, never stops the
   every 2 min  read Gmail (only when GMAIL_USER and GMAIL_APP_PASSWORD are set)
   every 10 min extract text from new documents
   daily        clear old notifications
+  always       Telegram bot (only when TELEGRAM_BOT_TOKEN is set)
   every 60 s   heartbeat (worker_heartbeats), so the app can show when this process has stopped
   DEMO only    simulated truck movement (database must be abn_demo and marked demo)
 """
@@ -180,6 +181,9 @@ def main() -> int:
         jobs.insert(0, ("demo-gps", 30, step))
         log("DEMO database: simulated GPS is on (positions are fake and labeled DEMO in the app)")
     threading.Thread(target=ai_queue_loop, name="ai-queue", daemon=True).start()
+    if os.environ.get("TELEGRAM_BOT_TOKEN"):
+        from .telegram_bot import run_forever
+        threading.Thread(target=run_forever, args=(heartbeat,), name="telegram", daemon=True).start()
     log("started: ai queue (one job at a time, chat first), " + ", ".join(f"{n} every {int(s)}s" for n, s, _ in jobs))
     next_run = {n: time.monotonic() + (5 if n in ("ontime", "demo-gps", "notifications") else 20) for n, _, _ in jobs}
     failed: dict[str, str] = {}      # jobs whose last run failed
