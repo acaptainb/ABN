@@ -46,7 +46,6 @@ export function Sidebar({
 }) {
   const path = usePathname();
   const sp = useSearchParams();
-  // The menu stays open only on the page where it was opened, so navigating closes it.
   const [openOn, setOpenOn] = useState<string | null>(null);
   const open = openOn === path;
   useEffect(() => {
@@ -61,7 +60,13 @@ export function Sidebar({
 
   return (
     <aside className={`sidebar${open ? " open" : ""}`}>
-      <div className="brand"><div className="brand-mark">A</div><div><b>ABN</b><span>{orgName}</span></div></div>
+      <div className="brand">
+        <div className="brand-mark">A</div>
+        <div>
+          <b>ABN</b>
+          <span>{orgName}</span>
+        </div>
+      </div>
       <nav className="nav">
         {SECTIONS.map((s) => {
           const items = s.items.filter((i) => (all ? i.href !== "/portal" : !i.perms || i.perms.some((p) => perms.includes(p))));
@@ -74,8 +79,13 @@ export function Sidebar({
                 const c = counts[i.href];
                 const Icon = i.icon;
                 return (
-                  <Link key={i.href} href={i.href + (["/admin", "/documents", "/dispatch", "/ai", "/inbox"].includes(i.href) ? "" : qs)} className={active ? "active" : ""} title={i.label}>
-                    <Icon size={19} stroke={1.6} />
+                  <Link
+                    key={i.href}
+                    href={i.href + (["/admin", "/documents", "/dispatch", "/ai", "/inbox"].includes(i.href) ? "" : qs)}
+                    className={active ? "active" : ""}
+                    title={i.label}
+                  >
+                    <Icon size={17} stroke={1.65} />
                     <span className="label">{i.label}</span>
                     {c ? <span className="count">{c}</span> : null}
                   </Link>
@@ -86,14 +96,21 @@ export function Sidebar({
         })}
       </nav>
       <div className="freshness">
-        <div className="nav-label" style={{ padding: "0 0 6px" }}>Data freshness</div>
+        <div className="nav-label" style={{ padding: "0 0 4px" }}>Data freshness</div>
         {freshness.map((f) => (
-          <div key={f.source}><span>{f.source}</span><span className={f.stale ? "stale" : ""}>{f.latest ?? "none yet"}</span></div>
+          <div key={f.source}>
+            <span>{f.source}</span>
+            <span className={f.stale ? "stale" : ""}>{f.latest ?? "none"}</span>
+          </div>
         ))}
       </div>
       <div className="user-box">
-        <span title={roleName}>{name}</span>
-        <form action={logout}><button className="small" title="Sign out" aria-label="Sign out"><IconLogout size={15} /></button></form>
+        <span title={roleName} className="truncate">{name}</span>
+        <form action={logout}>
+          <button className="small" title="Sign out" aria-label="Sign out">
+            <IconLogout size={14} />
+          </button>
+        </form>
       </div>
     </aside>
   );

@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { db, has } from "@/lib/auth";
 import { Sidebar } from "@/components/Sidebar";
 import { AppBar } from "@/components/AppBar";
+import { CommandBar } from "@/components/CommandBar";
 import { LiveProvider, LiveRefresh } from "@/components/Live";
 import { logout } from "../(auth)/actions";
 
@@ -18,18 +19,20 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
     return { u, fresh, counts, unread };
   });
   const freshness = data.fresh.map((f) => ({ source: f.source, latest: f.latest_date, stale: f.stale }));
+  const perms = data.u.isOwner ? ["*"] : data.u.perms;
   return (
     <LiveProvider>
-    <LiveRefresh topics={["notifications", "alerts", "inbox"]} wait={1500} />
-    <div className="shell">
-      <Suspense>
-        <Sidebar perms={data.u.isOwner ? ["*"] : data.u.perms} roleName={data.u.roleName} orgName={data.u.orgName} name={data.u.name} counts={data.counts} freshness={freshness} logout={logout} />
-      </Suspense>
-      <main className="main">
-        <Suspense><AppBar name={data.u.name} roleName={data.u.roleName} unread={data.unread} demo={process.env.ABN_DEMO === "1"} /></Suspense>
-        {children}
-      </main>
-    </div>
+      <LiveRefresh topics={["notifications", "alerts", "inbox"]} wait={1500} />
+      <CommandBar perms={perms} />
+      <div className="shell">
+        <Suspense>
+          <Sidebar perms={perms} roleName={data.u.roleName} orgName={data.u.orgName} name={data.u.name} counts={data.counts} freshness={freshness} logout={logout} />
+        </Suspense>
+        <main className="main">
+          <Suspense><AppBar name={data.u.name} roleName={data.u.roleName} unread={data.unread} demo={process.env.ABN_DEMO === "1"} /></Suspense>
+          {children}
+        </main>
+      </div>
     </LiveProvider>
   );
 }
