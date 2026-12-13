@@ -9,6 +9,7 @@ Jobs (each isolated: a failure is logged and retried next round, never stops the
   within seconds of a new email (IMAP IDLE), else every 2 min: read the mailboxes set in Admin → Email
   every 10 min extract text from new documents
   every 5 min  scheduled reports whose time has come (ingest/reports.py)
+  every 60 s   email notifications to people who turned that on (never from a DEMO database)
   daily        clear old notifications
   always       Telegram bot (only when TELEGRAM_BOT_TOKEN is set)
   every 60 s   heartbeat (worker_heartbeats), so the app can show when this process has stopped
@@ -80,15 +81,20 @@ def heartbeat(worker: str, status: str = "ok", **detail) -> None:
 
 def per_org(fn):
     def run() -> dict:
-        out = {}
+        out, errors = {}, []
         for uid in automation_users():
             cm, conn = worker_conn(uid)
             try:
                 r = fn(conn)
                 if r:
                     out[uid] = r
+            except Exception as e:  # noqa: BLE001 — the other companies still get their turn
+                conn.rollback()
+                errors.append(e)
             finally:
                 cm.__exit__(None, None, None)
+        if errors:
+            raise errors[0]
         return out
     return run
 
@@ -177,6 +183,11 @@ def job_reports(conn) -> dict:
     return run(conn)
 
 
+def job_alert_mail(conn) -> dict:
+    from .alert_mail import run
+    return run(conn)
+
+
 def mailboxes() -> list[dict]:
     """Every company's active mailboxes with their passwords, for the IDLE watcher. Kept in memory only."""
     out = []
@@ -205,6 +216,8 @@ def main() -> int:
         from .demo_gps import step
         jobs.insert(0, ("demo-gps", 30, step))
         log("DEMO database: simulated GPS is on (positions are fake and labeled DEMO in the app)")
+    else:
+        jobs.append(("alert-mail", 60, per_org(job_alert_mail)))
     from .mailwatch import Watcher
     watcher = Watcher(mailboxes, log)
     jobs.append(("mail-watch", 300, lambda: watcher.start_missing() and None))
