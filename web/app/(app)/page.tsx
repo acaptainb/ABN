@@ -104,10 +104,18 @@ export default async function Overview(props: PageProps<"/">) {
     const activity = canOps ? await q<{ ts: Date; load_id: number; load_number: string | null; kind: string; to_status: string | null; body: string | null; name: string | null }>(
       `select e.ts, e.load_id, coalesce(l.load_number, l.trip_id) load_number, e.kind, e.to_status, e.body, us.name
          from load_events e join loads l on l.id = e.load_id left join users us on us.id = e.user_id order by e.ts desc limit 8`) : [];
+    const detention = canOps ? await q<{ load_id: number; ref: string; unit_no: string | null; facility: string | null; city: string; state: string; mins: number }>(
+      `select s.load_id, coalesce(l.load_number, l.trip_id, '#' || l.id) ref, t.unit_no, s.facility, s.city, s.state,
+              floor(extract(epoch from now() - greatest(s.arrived_at, coalesce(s.appt_start, s.arrived_at))) / 60)::int mins
+         from load_stops s join loads l on l.id = s.load_id left join trucks t on t.id = l.truck_id
+        where s.arrived_at is not null and s.departed_at is null
+          and l.dispatch_status in ('dispatched','in_transit','at_pickup','picked_up','at_delivery')
+          and now() - greatest(s.arrived_at, coalesce(s.appt_start, s.arrived_at)) >= interval '2 hours'
+        order by mins desc limit 6`) : [];
     const [ar] = has(u, "finance.view") ? await q<{ owed: number; overdue: number }>(
       "select coalesce(sum(balance_cents) filter (where status = 'sent'),0)::bigint owed, coalesce(sum(balance_cents) filter (where status = 'sent' and days_overdue > 0),0)::bigint overdue from invoice_balances") : [{ owed: 0, overdue: 0 }];
     return { ar, entities, p, unowned: unowned.c, target, prev: prev?.net ?? null, alerts, alertSum, trucks, recovery, byCompany, money: has(u, "finance.view"),
-             canOps, ops, open, mapTrucks, expiring, activity };
+             canOps, ops, open, mapTrucks, expiring, activity, detention };
   }, "dashboard.view");
 
   const p = d.p;
@@ -148,6 +156,27 @@ export default async function Overview(props: PageProps<"/">) {
       <PageHeader title={`Overview · ${monthLabel(f.month)}`} entities={d.entities} />
 
       {sp.denied && <div className="error" style={{ marginBottom: 12 }}>Your role can&apos;t open that page.</div>}
+      {d.canOps && (() => {
+        const lateLoads = d.open.filter((c) => c.late_stops > 0);
+        if (lateLoads.length === 0 && d.detention.length === 0) return null;
+        return (
+          <div className="mb-3 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+              <span className="font-semibold uppercase tracking-wider text-rose-300">Live Dispatch Watch</span>
+              {lateLoads.map((c) => (
+                <Link key={`late-${c.id}`} href={`/dispatch/loads/${c.id}`} className="font-mono text-rose-200 hover:underline">
+                  {c.unit_no ? `TRK ${c.unit_no} · ` : ""}#{c.load_number ?? c.trip_id} late stop ({c.next_city ?? "en route"})
+                </Link>
+              ))}
+              {d.detention.map((dt) => (
+                <Link key={`det-${dt.load_id}-${dt.mins}`} href={`/dispatch/loads/${dt.load_id}`} className="font-mono text-amber-300 hover:underline">
+                  {dt.unit_no ? `TRK ${dt.unit_no} · ` : ""}#{dt.ref} dwelling {Math.floor(dt.mins / 60)}h {dt.mins % 60}m at {dt.facility ?? `${dt.city}, ${dt.state}`}
+                </Link>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
       {d.canOps && (
         <>
           <section className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", marginBottom: 12 }}>

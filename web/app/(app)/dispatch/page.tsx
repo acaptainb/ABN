@@ -41,6 +41,7 @@ export default async function Dispatch(props: PageProps<"/dispatch">) {
   return (
     <>
       <PageHeader title="Dispatch" showFilters={false}>
+        <Link className="btn" href="/dispatch/facilities">Facilities</Link>
         <Link className="btn" href="/dispatch/loads">All loads</Link>
         {has(d.u, "dispatch.create", "dispatch.edit") && (
           <Link className="btn primary" href="/dispatch/loads/new">

@@ -6,7 +6,7 @@ import { LiveRefresh } from "@/components/Live";
 import { aiProvider } from "@/lib/ai/agent";
 import { dismissInsight, reopenInsight } from "./actions";
 import { Summary } from "./Summary";
-import { FindingsList, ForecastTable, TruckPerfTable, type ForecastRow, type InsightFinding, type TruckPerfRow } from "./InsightsClient";
+import { FindingsList, ForecastTable, TruckPerfTable, TruckRoiTable, type ForecastRow, type InsightFinding, type TruckPerfRow, type TruckRoiRow } from "./InsightsClient";
 
 export const metadata = { title: "Insights" };
 
@@ -32,10 +32,24 @@ export default async function Insights(props: PageProps<"/insights">) {
     forecast: tab === "maintenance" ? await q<ForecastRow>(
       "select plan_id, truck_id, unit_no, title, status, miles_left::float8 miles_left, days_left, miles_per_day::float8 miles_per_day, miles_source, est_due_on::text from maintenance_forecast order by est_due_on nulls last, unit_no") : [],
     intervals: tab === "maintenance" ? await q<{ kind: string; intervals: number; avg_days: number | null }>("select kind, intervals, avg_days::float8 avg_days from repair_intervals where intervals > 0 order by avg_days") : [],
+    roi: tab === "roi" ? await q<TruckRoiRow>(
+      `select t.id truck_id, t.unit_no, t.year, t.make, t.ownership,
+              coalesce(sum(p.gross_cents), 0)::bigint gross_cents,
+              coalesce(sum(p.truck_net_cents), 0)::bigint net_cents,
+              coalesce(sum(p.repairs_cents), 0)::bigint repairs_cents,
+              coalesce((select sum(sr.cost_cents) from service_records sr where sr.truck_id = t.id and sr.opened_on >= current_date - 365), 0)::bigint service_cost_cents,
+              coalesce((select sum(coalesce(sr.closed_on, current_date) - sr.opened_on + 1) from service_records sr where sr.truck_id = t.id and sr.opened_on >= current_date - 365), 0)::int downtime_days,
+              coalesce(sum(p.miles), 0)::float8 miles,
+              (select count(*)::int from maintenance_forecast mf where mf.truck_id = t.id and mf.status = 'overdue') overdue_plans
+         from trucks t
+         left join truck_month_pnl_alloc p on p.truck_id = t.id and p.month >= date_trunc('month', current_date - interval '11 months')::date
+        where t.active
+        group by t.id, t.unit_no, t.year, t.make, t.ownership
+        order by repairs_cents desc, downtime_days desc, t.unit_no`) : [],
     counts: await q<{ category: string; n: number; cents: number }>("select category, count(*)::int n, coalesce(sum(amount_cents), 0)::bigint cents from insights where status = 'open' group by 1"),
   }), "dashboard.view", "reports.view", "finance.view", "maintenance.view");
   const canMoney = has(d.u, "finance.view", "dashboard.view");
-  const tabs: [string, string][] = [["findings", "Findings"], ["trucks", "Truck performance"], ["maintenance", "Maintenance forecast"], ["summary", "Month summary"]];
+  const tabs: [string, string][] = [["findings", "Findings"], ["trucks", "Truck performance"], ["maintenance", "Maintenance forecast"], ["roi", "Keep vs. Replace ROI"], ["summary", "Month summary"]];
   const serializedFindings: InsightFinding[] = d.findings.map((f) => ({ ...f, first_seen: f.first_seen.toISOString() }));
 
   return (
@@ -110,6 +124,16 @@ export default async function Insights(props: PageProps<"/insights">) {
           <h2>This month in plain words</h2>
           <p className="small muted mt">The local AI writes from figures ABN already computed (month totals, best and worst trucks, open findings). It runs on this server — nothing leaves the building.</p>
           <Summary enabled={Boolean(aiProvider().provider)} />
+        </div>
+      )}
+
+      {tab === "roi" && (
+        <div className="panel">
+          <div className="panel-head">
+            <h2>Truck Keep vs. Replace ROI (trailing 12 months)</h2>
+            <span className="muted small">Repair ¢/mi · shop downtime days · overdue PMs · net contribution</span>
+          </div>
+          <TruckRoiTable rows={d.roi} canMoney={canMoney} />
         </div>
       )}
     </>

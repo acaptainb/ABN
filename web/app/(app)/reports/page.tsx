@@ -7,16 +7,21 @@ import { PageHeader } from "@/components/PageHeader";
 import {
   BridgeTable,
   BrokerScorecardTable,
+  CsvButton,
   IftaEntityTable,
   IftaTable,
+  OnTimeTable,
   PnlTable,
   ProfitReportTable,
+  ScorecardTable,
   UnmatchedTable,
   YtdPayTable,
   type BridgeRow,
   type BrokerScoreRow,
+  type DriverScoreRow,
   type IftaEntityRow,
   type IftaRow,
+  type OnTimeReportRow,
   type PnlReportRow,
   type ProfitReportRow,
   type UnmatchedLoadRow,
@@ -75,9 +80,43 @@ export default async function Reports(props: PageProps<"/reports">) {
         order by entity nulls last, state`, [f.month, f.entityId]) : [],
     unmatched: await q<UnmatchedLoadRow>(
       `select l.id, l.trip_id, l.pu_date::text, l.dispatched_name, l.revenue_cents, t.unit_no from q_unmatched_loads l left join trucks t on t.id = l.truck_id order by l.pu_date desc limit 200`),
+    ontime: r === "ontime" ? await q<OnTimeReportRow>(
+      `select coalesce(f.name || ' (' || f.city || ', ' || f.state || ')', nullif(s.facility,'') || ' (' || s.city || ', ' || s.state || ')', s.city || ', ' || s.state) key,
+              coalesce(f.name || ' (' || f.city || ', ' || f.state || ')', nullif(s.facility,'') || ' (' || s.city || ', ' || s.state || ')', s.city || ', ' || s.state) label,
+              count(*)::int stops,
+              count(*) filter (where s.result in ('on_time','early'))::int on_time,
+              count(*) filter (where s.result = 'late')::int late,
+              round((100.0 * count(*) filter (where s.result in ('on_time','early')) / nullif(count(*) filter (where s.result is not null), 0))::numeric, 1)::float8 on_time_pct,
+              avg(s.late_min) filter (where s.result = 'late')::float8 avg_late_min,
+              avg(extract(epoch from (coalesce(s.departed_at, now()) - s.arrived_at)) / 60.0)::float8 avg_dwell_min,
+              count(*) filter (where extract(epoch from (coalesce(s.departed_at, now()) - s.arrived_at)) >= 7200)::int detention_stops
+         from load_stops s
+         join loads l on l.id = s.load_id
+         left join facilities f on f.id = s.facility_id
+        where l.pu_date between $1 and $2 and s.arrived_at is not null and ${entityCond("l.entity_id", 3)}
+        group by 1, 2
+        order by stops desc limit 200`, [f.month, f.monthEnd, f.entityId]) : [],
+    scorecard: r === "scorecard" ? await q<DriverScoreRow>(
+      `select p.id person_id, p.full_name, p.role,
+              count(distinct l.id)::int loads,
+              coalesce(sum(l.revenue_cents), 0)::bigint revenue_cents,
+              coalesce(sum(l.loaded_miles), 0)::float8 loaded_miles,
+              round((100.0 * count(s.id) filter (where s.result in ('on_time','early')) / nullif(count(s.id) filter (where s.result is not null), 0))::numeric, 1)::float8 on_time_pct,
+              avg(extract(epoch from (pod.first_pod - l.delivered_at)) / 3600.0) filter (where l.delivered_at is not null and pod.first_pod >= l.delivered_at)::float8 avg_pod_hours,
+              (select count(*)::int from alerts al where al.person_id = p.id and al.status = 'open') open_alerts
+         from people p
+         left join loads l on l.person_id = p.id and l.pu_date between ($1::date - interval '90 days') and $2 and l.dispatch_status <> 'cancelled' and ${entityCond("l.entity_id", 3)}
+         left join load_stops s on s.load_id = l.id and s.arrived_at is not null
+         left join lateral (
+           select min(d.created_at) first_pod from documents d where d.load_id = l.id and d.doc_type = 'pod' and not d.archived
+         ) pod on true
+        where p.active and p.role in ('driver','owner') and ${entityCond("p.entity_id", 3)}
+        group by p.id, p.full_name, p.role
+        order by revenue_cents desc, loads desc`, [f.month, f.monthEnd, f.entityId]) : [],
   }), "reports.view");
   const tabs: [string, string][] = [
     ["pnl", "Monthly P&L"], ["bridge", "In-Transit Bridge"], ["brokers", "Broker Scorecard"],
+    ["ontime", "On-Time & Dwell"], ["scorecard", "Driver Scorecard"],
     ["loads", "Profit by load"], ["drivers", "By driver"], ["customers", "By customer"], ["lanes", "By lane"],
     ["ifta", "IFTA"], ["qb", "QuickBooks"], ["cash", "Cash vs. booked"], ["ytd", "YTD pay (1099)"],
     ["cpa", "CPA export"], ["unmatched", `Unmatched loads (${d.unmatched.length})`],
@@ -99,19 +138,46 @@ export default async function Reports(props: PageProps<"/reports">) {
       )}
       {r === "bridge" && (
         <div className="panel">
-          <div className="panel-head"><h2>Month-End In-Transit Bridge, {year}</h2><span className="muted small">Booked + Transit Start − Transit End = Delivered − Cash = AR Change</span></div>
+          <div className="panel-head">
+            <h2>Month-End In-Transit Bridge, {year}</h2>
+            <div className="row"><span className="muted small">Booked + Transit Start − Transit End = Delivered − Cash = AR Change</span><CsvButton filename={`in-transit-bridge-${year}.csv`} rows={d.bridge} /></div>
+          </div>
           <BridgeTable rows={d.bridge} />
         </div>
       )}
       {r === "brokers" && (
         <div className="panel">
-          <div className="panel-head"><h2>Broker Payment Scorecard (last 365 days)</h2><span className="muted small">FMCSA authority · avg days to pay · short-pay leakage</span></div>
+          <div className="panel-head">
+            <h2>Broker Payment Scorecard (last 365 days)</h2>
+            <div className="row"><span className="muted small">FMCSA authority · avg days to pay · short-pay leakage</span><CsvButton filename="broker-scorecard.csv" rows={d.brokers} /></div>
+          </div>
           <BrokerScorecardTable rows={d.brokers} />
+        </div>
+      )}
+      {r === "ontime" && (
+        <div className="panel">
+          <div className="panel-head">
+            <h2>On-Time Performance &amp; Facility Dwell · {monthLabel(f.month)}</h2>
+            <CsvButton filename={`ontime-dwell-${f.month}.csv`} rows={d.ontime} />
+          </div>
+          <OnTimeTable rows={d.ontime} />
+        </div>
+      )}
+      {r === "scorecard" && (
+        <div className="panel">
+          <div className="panel-head">
+            <h2>Driver &amp; Owner Scorecard (90d trailing)</h2>
+            <CsvButton filename={`driver-scorecard-${f.month}.csv`} rows={d.scorecard} />
+          </div>
+          <ScorecardTable rows={d.scorecard} />
         </div>
       )}
       {["loads", "drivers", "customers", "lanes"].includes(r) && (
         <div className="panel">
-          <div className="panel-head"><h2>{tabs.find((t) => t[0] === r)?.[1]} · {monthLabel(f.month)}</h2><span className="muted small">sortable · pay by pay terms · fuel shared by miles</span></div>
+          <div className="panel-head">
+            <h2>{tabs.find((t) => t[0] === r)?.[1]} · {monthLabel(f.month)}</h2>
+            <div className="row"><span className="muted small">sortable · pay by pay terms · fuel shared by miles</span><CsvButton filename={`profit-${r}-${f.month}.csv`} rows={d.profit} /></div>
+          </div>
           <ProfitReportTable rows={d.profit} kind={r as "loads" | "drivers" | "customers" | "lanes"} />
         </div>
       )}

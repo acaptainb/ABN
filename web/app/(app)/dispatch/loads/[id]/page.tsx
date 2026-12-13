@@ -87,6 +87,9 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
       <PageHeader title={`Load ${l.load_number ?? l.trip_id}`} showFilters={false}>
         <span className={`badge ${statusTone(l.dispatch_status)}`} style={{ fontSize: 12, padding: "4px 10px" }}>{STATUS_LABEL[l.dispatch_status]}</span>
         {l.pod_verified ? <span className="badge ok">POD verified</span> : l.pod_hold_pay ? <span className="badge warn">Hold: Missing POD</span> : null}
+        {d.stops.some((st) => st.arrived_at != null) && (
+          <Link className="btn" href={`/dispatch/loads/${id}/dwell`} target="_blank">Dwell proof (PDF)</Link>
+        )}
         {canEdit && <Link className="btn" href={`/dispatch/loads/${id}?edit=1`}>Edit</Link>}
       </PageHeader>
       <p className="muted small" style={{ marginTop: -8, marginBottom: 12 }}>
@@ -248,10 +251,10 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
             )}
           </div>
           <div className="panel">
-            <h2>History</h2>
+            <h2>History &amp; Check Calls</h2>
             <form action={addLoadNote.bind(null, id)} className="row mt">
-              <input name="body" placeholder="Add a note (call with broker, delay…)" style={{ flex: 1 }} />
-              <button className="small">Add</button>
+              <input name="body" placeholder="Check call or note (location, ETA, broker update…)" style={{ flex: 1 }} />
+              <button className="small">Log note</button>
             </form>
             <div className="stack mt" style={{ gap: 10 }}>
               {d.events.map((e, i) => (

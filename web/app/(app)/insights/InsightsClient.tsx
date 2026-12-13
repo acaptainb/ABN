@@ -53,6 +53,21 @@ export type ForecastRow = {
   est_due_on: string | null;
 };
 
+export type TruckRoiRow = {
+  truck_id: number;
+  unit_no: string;
+  year: number | null;
+  make: string | null;
+  ownership: string;
+  gross_cents: number;
+  net_cents: number;
+  repairs_cents: number;
+  service_cost_cents: number;
+  downtime_days: number;
+  miles: number;
+  overdue_plans: number;
+};
+
 const CAT: Record<string, string> = { fuel: "Fuel", cost: "Costs", profit: "Profit", fleet: "Fleet", maintenance: "Maintenance" };
 const SEV: Record<string, { variant: "rose" | "amber" | "neutral"; label: string }> = {
   high: { variant: "rose", label: "Urgent" },
@@ -375,4 +390,123 @@ export function ForecastTable({ rows }: { rows: ForecastRow[] }) {
   );
 
   return <DataTable columns={columns} data={rows} searchPlaceholder="Filter unit or service…" />;
+}
+
+export function TruckRoiTable({ rows, canMoney }: { rows: TruckRoiRow[]; canMoney: boolean }) {
+  const columns = React.useMemo<ColumnDef<TruckRoiRow>[]>(() => {
+    const base: ColumnDef<TruckRoiRow>[] = [
+      {
+        accessorKey: "unit_no",
+        header: "Truck",
+        cell: ({ row }) => (
+          <Link href={`/trucks/${row.original.truck_id}`} className="font-mono font-semibold text-blue-400 hover:underline">
+            {row.original.unit_no}
+          </Link>
+        ),
+      },
+      {
+        id: "spec",
+        header: "Year / Make",
+        accessorFn: (r) => `${r.year ?? ""} ${r.make ?? ""}`,
+        cell: ({ row }) => (
+          <span className="text-xs text-zinc-300">
+            {[row.original.year, row.original.make].filter(Boolean).join(" ") || "—"}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "miles",
+        header: "12m Miles",
+        meta: { align: "right" },
+        cell: ({ row }) => <span className="font-mono tabular-nums text-zinc-400">{fmtNum(row.original.miles)}</span>,
+      },
+      {
+        accessorKey: "downtime_days",
+        header: "Downtime",
+        meta: { align: "right" },
+        cell: ({ row }) => (
+          <span className={`font-mono tabular-nums ${row.original.downtime_days >= 14 ? "text-rose-400" : "text-zinc-300"}`}>
+            {row.original.downtime_days}d
+          </span>
+        ),
+      },
+      {
+        accessorKey: "overdue_plans",
+        header: "Overdue PM",
+        meta: { align: "right" },
+        cell: ({ row }) =>
+          row.original.overdue_plans > 0 ? <Badge variant="rose">{row.original.overdue_plans}</Badge> : <span className="text-zinc-600">0</span>,
+      },
+    ];
+
+    if (canMoney) {
+      base.splice(
+        3,
+        0,
+        {
+          accessorKey: "net_cents",
+          header: "12m Net",
+          meta: { align: "right" },
+          cell: ({ row }) => (
+            <span className={`font-mono font-semibold tabular-nums ${row.original.net_cents < 0 ? "text-rose-400" : "text-emerald-400"}`}>
+              {fmtUsd(row.original.net_cents)}
+            </span>
+          ),
+        },
+        {
+          id: "repairs",
+          header: "12m Repairs",
+          meta: { align: "right" },
+          accessorFn: (r) => Math.max(r.repairs_cents, r.service_cost_cents),
+          cell: ({ row }) => {
+            const rep = Math.max(row.original.repairs_cents, row.original.service_cost_cents);
+            return <span className="font-mono tabular-nums text-zinc-200">{fmtUsd(rep)}</span>;
+          },
+        },
+        {
+          id: "repair_cpm",
+          header: "Repair ¢/mi",
+          meta: { align: "right" },
+          accessorFn: (r) => {
+            const rep = Math.max(r.repairs_cents, r.service_cost_cents);
+            return r.miles > 0 ? rep / r.miles : 0;
+          },
+          cell: ({ row }) => {
+            const rep = Math.max(row.original.repairs_cents, row.original.service_cost_cents);
+            const cpm = row.original.miles > 0 ? rep / row.original.miles : null;
+            return (
+              <span className={`font-mono tabular-nums ${cpm != null && cpm > 25 ? "text-amber-400" : "text-zinc-300"}`}>
+                {cpm != null ? `${cpm.toFixed(1)}¢` : "—"}
+              </span>
+            );
+          },
+        },
+      );
+    }
+
+    base.push({
+      id: "signal",
+      header: "ROI Signal",
+      cell: ({ row }) => {
+        const rep = Math.max(row.original.repairs_cents, row.original.service_cost_cents);
+        const cpm = row.original.miles > 0 ? rep / row.original.miles : 0;
+        const highBurden =
+          (row.original.net_cents < 0 && rep > 500000) ||
+          cpm > 30 ||
+          row.original.downtime_days >= 20 ||
+          (row.original.gross_cents > 0 && rep / row.original.gross_cents > 0.18);
+        const watch = cpm > 18 || row.original.downtime_days >= 10 || row.original.overdue_plans > 0;
+        return highBurden ? (
+          <Badge variant="rose">Evaluate replacement</Badge>
+        ) : watch ? (
+          <Badge variant="amber">Watch repairs</Badge>
+        ) : (
+          <Badge variant="emerald">Keep</Badge>
+        );
+      },
+    });
+    return base;
+  }, [canMoney]);
+
+  return <DataTable columns={columns} data={rows} searchPlaceholder="Filter truck or make…" />;
 }

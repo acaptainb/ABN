@@ -52,6 +52,54 @@ export type BrokerScoreRow = {
 };
 export type YtdPayRow = { full_name: string; role: string; net_cents: number; n: number };
 export type UnmatchedLoadRow = { id: number; trip_id: string; pu_date: string; dispatched_name: string | null; revenue_cents: number; unit_no: string | null };
+export type OnTimeReportRow = {
+  key: string;
+  label: string;
+  stops: number;
+  on_time: number;
+  late: number;
+  on_time_pct: number | null;
+  avg_late_min: number | null;
+  avg_dwell_min: number | null;
+  detention_stops: number;
+};
+export type DriverScoreRow = {
+  person_id: number;
+  full_name: string;
+  role: string;
+  loads: number;
+  revenue_cents: number;
+  loaded_miles: number;
+  on_time_pct: number | null;
+  avg_pod_hours: number | null;
+  open_alerts: number;
+};
+
+export function CsvButton({ filename, rows }: { filename: string; rows: Record<string, unknown>[] }) {
+  if (!rows.length) return null;
+  function download() {
+    const keys = Object.keys(rows[0]);
+    const esc = (v: unknown) => {
+      const s = v == null ? "" : String(v);
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const csv = [keys.join(","), ...rows.map((r) => keys.map((k) => esc(r[k])).join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+  return (
+    <button type="button" className="small" onClick={download}>
+      Export CSV
+    </button>
+  );
+}
 
 const fmtUsd = (c: number, sign = false) => {
   const abs = Math.abs(c / 100).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
@@ -430,4 +478,97 @@ export function UnmatchedTable({ rows }: { rows: UnmatchedLoadRow[] }) {
     [],
   );
   return <DataTable columns={columns} data={rows} searchPlaceholder="Filter trip or name…" emptyTitle="Everything is matched" />;
+}
+
+export function OnTimeTable({ rows }: { rows: OnTimeReportRow[] }) {
+  const columns = React.useMemo<ColumnDef<OnTimeReportRow>[]>(
+    () => [
+      { accessorKey: "label", header: "Facility / Broker", cell: ({ row }) => <span className="font-medium text-zinc-100">{row.original.label}</span> },
+      { accessorKey: "stops", header: "Stops", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.stops}</span> },
+      {
+        accessorKey: "on_time_pct",
+        header: "On-Time %",
+        meta: { align: "right" },
+        cell: ({ row }) => {
+          const v = row.original.on_time_pct;
+          if (v == null) return <span className="text-zinc-600">—</span>;
+          return <span className={`font-mono tabular-nums font-medium ${v < 85 ? "text-amber-400" : "text-emerald-400"}`}>{v.toFixed(0)}%</span>;
+        },
+      },
+      { accessorKey: "late", header: "Late stops", meta: { align: "right" }, cell: ({ row }) => <span className={`font-mono tabular-nums ${row.original.late > 0 ? "text-rose-400" : "text-zinc-500"}`}>{row.original.late}</span> },
+      {
+        accessorKey: "avg_late_min",
+        header: "Avg late",
+        meta: { align: "right" },
+        cell: ({ row }) => <span className="font-mono tabular-nums text-zinc-400">{row.original.avg_late_min != null ? `${Math.round(row.original.avg_late_min)}m` : "—"}</span>,
+      },
+      {
+        accessorKey: "avg_dwell_min",
+        header: "Avg dwell",
+        meta: { align: "right" },
+        cell: ({ row }) => {
+          const m = row.original.avg_dwell_min;
+          if (m == null) return <span className="text-zinc-600">—</span>;
+          const h = Math.floor(m / 60);
+          return <span className={`font-mono tabular-nums ${m >= 120 ? "text-amber-300" : "text-zinc-300"}`}>{h > 0 ? `${h}h ${Math.round(m % 60)}m` : `${Math.round(m)}m`}</span>;
+        },
+      },
+      {
+        accessorKey: "detention_stops",
+        header: "Detention (≥2h)",
+        meta: { align: "right" },
+        cell: ({ row }) => row.original.detention_stops > 0 ? <Badge variant="amber">{row.original.detention_stops}</Badge> : <span className="text-zinc-600">0</span>,
+      },
+    ],
+    [],
+  );
+  return <DataTable columns={columns} data={rows} searchPlaceholder="Filter facility or broker…" emptyTitle="No completed stops in period" />;
+}
+
+export function ScorecardTable({ rows }: { rows: DriverScoreRow[] }) {
+  const columns = React.useMemo<ColumnDef<DriverScoreRow>[]>(
+    () => [
+      {
+        accessorKey: "full_name",
+        header: "Driver / Owner",
+        cell: ({ row }) => (
+          <Link href={`/people/${row.original.person_id}`} className="font-medium text-blue-400 hover:underline">
+            {row.original.full_name}
+          </Link>
+        ),
+      },
+      { accessorKey: "role", header: "Role", cell: ({ row }) => <Badge variant="neutral">{row.original.role}</Badge> },
+      { accessorKey: "loads", header: "Loads", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.loads}</span> },
+      { accessorKey: "revenue_cents", header: "Revenue", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono tabular-nums">{fmtUsd(row.original.revenue_cents)}</span> },
+      { accessorKey: "loaded_miles", header: "Miles", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono tabular-nums text-zinc-400">{Math.round(row.original.loaded_miles).toLocaleString()}</span> },
+      {
+        accessorKey: "on_time_pct",
+        header: "On-Time %",
+        meta: { align: "right" },
+        cell: ({ row }) => {
+          const v = row.original.on_time_pct;
+          if (v == null) return <span className="text-zinc-600">—</span>;
+          return <span className={`font-mono tabular-nums font-medium ${v < 85 ? "text-amber-400" : "text-emerald-400"}`}>{v.toFixed(0)}%</span>;
+        },
+      },
+      {
+        accessorKey: "avg_pod_hours",
+        header: "POD speed",
+        meta: { align: "right" },
+        cell: ({ row }) => {
+          const h = row.original.avg_pod_hours;
+          if (h == null) return <span className="text-zinc-600">—</span>;
+          return <span className={`font-mono tabular-nums ${h > 24 ? "text-amber-400" : "text-emerald-400"}`}>{h.toFixed(1)}h</span>;
+        },
+      },
+      {
+        accessorKey: "open_alerts",
+        header: "Alerts",
+        meta: { align: "right" },
+        cell: ({ row }) => row.original.open_alerts > 0 ? <Badge variant="rose">{row.original.open_alerts}</Badge> : <span className="text-zinc-600">0</span>,
+      },
+    ],
+    [],
+  );
+  return <DataTable columns={columns} data={rows} searchPlaceholder="Filter driver…" emptyTitle="No active drivers found" />;
 }
