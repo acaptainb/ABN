@@ -132,3 +132,27 @@ def test_reefer_pod_and_lumper_checks():
     assert pod["Signed by the receiver"] is True and pod["No shortage or damage noted"] is False
     assert checks(doc_kind="pod", pod={"signed": None})["Signed by the receiver"] is False
     assert checks(doc_kind="lumper_receipt", lumper={"amount": 185.0}, text="TOTAL PAID $185.00")["Lumper amount found"] is True
+
+
+def test_a_stuck_model_is_asked_once_more_differently(monkeypatch):
+    import io
+    import json
+    import urllib.error
+
+    from ingest import ai_client
+    tries = []
+
+    def answer(first):
+        def fake(req, timeout):
+            tries.append(json.loads(req.data)["options"])
+            if len(tries) == 1:
+                if first == "repeat":
+                    raise urllib.error.HTTPError("u", 500, "x", {}, io.BytesIO(b'{"error":"prediction aborted, token repeat limit reached"}'))
+                return io.BytesIO(json.dumps({"message": {"content": '{"ok": '}}).encode())
+            return io.BytesIO(json.dumps({"message": {"content": '{"ok": 1}'}}).encode())
+        return fake
+    for first in ("repeat", "damaged"):
+        tries.clear()
+        monkeypatch.setattr(ai_client.urllib.request, "urlopen", answer(first))
+        assert ai_client._ollama("m", "s", "p", {}, []) == {"ok": 1}
+        assert len(tries) == 2 and tries[0]["temperature"] == 0 and tries[1]["temperature"] > 0

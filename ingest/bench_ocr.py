@@ -139,7 +139,9 @@ def run(cases: list[dict], model: bool) -> dict:
             t0 = time.perf_counter()
             try:
                 answer = _norm(_ask_model(c["data"], c["mime"], c["name"]).replace(",", ""))
-                right = sum(1 for v in c["truth"].values() if _norm(re.sub(r"(\.\d)0$|\.00$", r"\1", str(v).replace(",", ""))) in answer)
+                wrong = [k for k, v in c["truth"].items() if _norm(re.sub(r"(\.\d)0$|\.00$", r"\1", str(v).replace(",", ""))) not in answer]
+                right = len(c["truth"]) - len(wrong)
+                g["missed"] += [f"{c['name']}: AI answer lacks {k}" for k in wrong]
             except Exception as e:  # noqa: BLE001
                 right = 0
                 g["missed"].append(f"{c['name']}: AI failed ({str(e)[:80]})")

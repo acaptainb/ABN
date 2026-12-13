@@ -84,8 +84,10 @@ def _ollama(model: str, system: str, prompt: str, schema: dict, attachments: lis
     if images:
         user["images"] = images
     limit = int(os.environ.get("OLLAMA_NUM_PREDICT", "2048")) * (1 if retry else 3)
+    # the second try must differ: at temperature 0 the same question gets stuck at the same place again
+    vary = {"temperature": 0} if retry else {"temperature": 0.2, "repeat_penalty": 1.15, "seed": 7}
     body = {"model": model, "stream": False, "format": schema, "think": os.environ.get("OLLAMA_THINK") == "1", "keep_alive": os.environ.get("OLLAMA_KEEP_ALIVE", "24h"),
-            "options": {"temperature": 0, "num_ctx": int(os.environ.get("OLLAMA_NUM_CTX", "16384")),
+            "options": {**vary, "num_ctx": int(os.environ.get("OLLAMA_NUM_CTX", "16384")),
                         "num_predict": limit},   # hard cap: a looping model can't run forever
             "messages": [{"role": "system", "content": system}, user]}
     req = urllib.request.Request(f"{url}/api/chat", data=json.dumps(body).encode(), headers={"content-type": "application/json"})
@@ -96,6 +98,8 @@ def _ollama(model: str, system: str, prompt: str, schema: dict, attachments: lis
         detail = e.read().decode("utf-8", "replace")[:300]
         if images and "image" in detail.lower():
             raise RuntimeError(f"The local model '{model}' can't read images — use a vision model (e.g. qwen3-vl:8b-instruct)") from e
+        if retry and "repeat" in detail.lower():      # the model got stuck repeating itself
+            return _ollama(model, system, prompt, schema, attachments, retry=False)
         raise RuntimeError(f"Local AI error {e.code}: {detail}") from e
     except urllib.error.URLError as e:
         raise RuntimeError(f"Local AI isn't running at {url} (start Ollama)") from e
@@ -105,7 +109,12 @@ def _ollama(model: str, system: str, prompt: str, schema: dict, attachments: lis
         if retry:         # a long multi-stop document: once more with room for the whole answer
             return _ollama(model, system, prompt, schema, attachments, retry=False)
         raise RuntimeError("The local AI's answer was cut off (too long) — try again or use a larger OLLAMA_NUM_PREDICT")
-    return json.loads(out["message"]["content"])
+    try:
+        return json.loads(out["message"]["content"])
+    except ValueError:
+        if retry:
+            return _ollama(model, system, prompt, schema, attachments, retry=False)
+        raise RuntimeError("The local AI's answer was damaged. Try again") from None
 
 
 def _fixture(attachments: list[Attachment], prompt: str) -> dict:
