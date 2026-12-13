@@ -1,5 +1,5 @@
-"""Pull searchable text out of uploaded documents (PDF text layer; plain text/CSV).
-Scanned PDFs and photos have no text layer — the AI document reader handles those later."""
+"""Searchable text for uploaded documents: the text layer of digital PDFs and text files at once (`extract`), and OCR of scans
+and photos in the background worker (`run`)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -26,7 +26,7 @@ def extract(path: str, mime: str) -> str:
 
 def run(conn, doc_id: int | None = None) -> dict:
     rows = conn.execute(
-        "select id, stored_path, mime from documents where (%s::bigint is null and text_extracted_at is null) or id = %s limit 500",
+        "select id, stored_path, mime from documents where (%s::bigint is null and text_extracted_at is null) or id = %s limit 100",
         (doc_id, doc_id)).fetchall()
     done = 0
     for r in rows:
@@ -34,7 +34,13 @@ def run(conn, doc_id: int | None = None) -> dict:
             text = extract(r["stored_path"], r["mime"]).replace("\x00", "")
         except Exception:
             text = ""
+        if len(text.strip()) < 40 and (r["mime"] == "application/pdf" or r["mime"].startswith("image/")):
+            from . import ocr
+            try:
+                text = ocr.read(Path(r["stored_path"]).read_bytes(), r["mime"]).text[:MAX_CHARS] or text
+            except Exception:  # noqa: BLE001 — unreadable file: keep it, just not searchable
+                pass
         conn.execute("update documents set text_content = nullif(%s, ''), text_extracted_at = now() where id = %s", (text.strip(), r["id"]))
+        conn.commit()          # a slow scan shouldn't hold up (or lose) the ones already done
         done += 1
-    conn.commit()
     return {"documents": done}
