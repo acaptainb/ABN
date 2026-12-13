@@ -2,6 +2,7 @@ import QRCode from "qrcode";
 import { db } from "@/lib/auth";
 import { otpauthUrl } from "@/lib/totp";
 import { PageHeader } from "@/components/PageHeader";
+import { TelegramPairCard, type TelegramLinkRow } from "@/components/TelegramPairCard";
 import { changePassword, confirmTwoStep, startTwoStep, stopTwoStep } from "./actions";
 
 export const metadata = { title: "Account" };
@@ -11,9 +12,19 @@ export default async function Account(props: PageProps<"/account">) {
   const d = await db(async (q, u) => {
     const [t] = await q<{ totp_secret: string | null; totp_enabled: boolean }>("select * from app.my_totp()");
     const setup = !t.totp_enabled && t.totp_secret && sp.setup;
-    return { u, enabled: t.totp_enabled, secret: setup ? t.totp_secret : null };
+    const telegramLinks = await q<{ id: number; username: string | null; first_name: string | null; language: string; linked_at: Date; last_seen_at: Date | null }>(
+      `select id, username, first_name, language, linked_at, last_seen_at from telegram_links
+        where active and user_id = $1 order by linked_at desc`,
+      [u.id],
+    );
+    return { u, enabled: t.totp_enabled, secret: setup ? t.totp_secret : null, telegramLinks };
   });
   const qr = d.secret ? await QRCode.toDataURL(otpauthUrl(d.secret, d.u.email), { margin: 1, width: 200 }) : null;
+  const serializedTelegram: TelegramLinkRow[] = d.telegramLinks.map((tl) => ({
+    ...tl,
+    linked_at: tl.linked_at.toISOString(),
+    last_seen_at: tl.last_seen_at ? tl.last_seen_at.toISOString() : null,
+  }));
   return (
     <>
       <PageHeader title="Your account" showFilters={false} />
@@ -55,6 +66,9 @@ export default async function Account(props: PageProps<"/account">) {
             <form action={startTwoStep} className="mt"><button className="primary">Set up two-step sign-in</button></form>
           )}
         </div>
+      </div>
+      <div style={{ marginTop: 16 }}>
+        <TelegramPairCard links={serializedTelegram} />
       </div>
     </>
   );

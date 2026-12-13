@@ -3,6 +3,7 @@ import { db, has } from "@/lib/auth";
 import { CATEGORY_LABEL, DOC_TYPES, typeLabel } from "@/lib/documents";
 import { PageHeader } from "@/components/PageHeader";
 import { readWithAI } from "../inbox/actions";
+import { runPython } from "@/lib/python";
 import { DocumentsTable, type DocumentRow } from "./DocumentsTable";
 
 export const metadata = { title: "Documents" };
@@ -29,6 +30,17 @@ export default async function Documents(props: PageProps<"/documents">) {
     trucks: await qq<{ id: number; unit_no: string }>("select id, unit_no from trucks where active order by unit_no"),
     people: await qq<{ id: number; full_name: string }>("select id, full_name from people where active order by full_name"),
   }), "documents.view");
+  let passages: { document_id: number; title: string; page_no: number; section_title?: string; text: string; unit_no?: string; full_name?: string; load_number?: string }[] = [];
+  if (q.trim().length >= 2) {
+    const truckUnit = truck ? d.trucks.find((t) => String(t.id) === truck)?.unit_no : undefined;
+    const personName = person ? d.people.find((p) => String(p.id) === person)?.full_name : undefined;
+    const args = ["search-chunks", "--query", q.trim()];
+    if (truckUnit) args.push("--truck", truckUnit);
+    if (personName) args.push("--person", personName);
+    const r = await runPython(args, d.u.id).catch(() => null);
+    const parsed = r?.ok ? (r.json as { passages?: typeof passages }) : null;
+    if (Array.isArray(parsed?.passages)) passages = parsed.passages;
+  }
   const total = d.counts.reduce((s, c) => s + c.n, 0);
   const link = (extra: Record<string, string>) => `/documents?${new URLSearchParams({ ...Object.fromEntries(Object.entries({ cat, q, truck, person, view }).filter(([, v]) => v)), ...extra })}`;
   const serialized: DocumentRow[] = d.docs.map((x) => ({
@@ -62,6 +74,34 @@ export default async function Documents(props: PageProps<"/documents">) {
           <div className="panel">
             <DocumentsTable docs={serialized} readWithAIAction={readWithAI} />
           </div>
+          {passages.length > 0 && (
+            <div className="panel space-y-2.5">
+              <div className="panel-head mb-0">
+                <h2>Matching passages inside documents</h2>
+                <span className="badge">{passages.length} passage{passages.length === 1 ? "" : "s"}</span>
+              </div>
+              <div className="divide-y divide-[#27272A]">
+                {passages.map((p, idx) => (
+                  <div key={`${p.document_id}-${p.page_no}-${idx}`} className="py-2 text-xs space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <a
+                        href={`/api/documents/${p.document_id}#page=${p.page_no}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-medium text-zinc-100 hover:underline"
+                      >
+                        {p.title} · <span className="font-mono text-zinc-400">p. {p.page_no}</span>
+                      </a>
+                      <span className="font-mono text-[11px] text-zinc-500">
+                        {[p.load_number, p.unit_no, p.full_name, p.section_title].filter(Boolean).join(" · ")}
+                      </span>
+                    </div>
+                    <p className="text-zinc-300 leading-relaxed line-clamp-3">{p.text}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
         <div className="stack">
           {d.expiring > 0 && (

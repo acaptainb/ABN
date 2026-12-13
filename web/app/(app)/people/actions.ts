@@ -36,7 +36,8 @@ export async function createPersonTelegramCode(personId: number) {
 export async function unlinkPersonTelegram(personId: number, linkId: number) {
   try {
     await db(async (q) => {
-      await q("update telegram_links set active = false, revoked_at = now() where id = $1 and person_id = $2 and active", [linkId, personId]);
+      const [r] = await q<{ ok: boolean }>("select app.unlink_telegram($1) ok", [linkId]);
+      if (!r?.ok) throw new Error("Telegram link not found or not allowed");
     }, "drivers.edit", "employees.edit");
     revalidatePath(`/people/${personId}`);
     return {};

@@ -4,6 +4,7 @@ import { db, has } from "@/lib/auth";
 import { date, moneyExact } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
 import { addInvoiceLine, dropInvoiceLine, recordPayment, setInvoiceStatus } from "../../actions";
+import { BillingPacketCard } from "./BillingPacketCard";
 
 export default async function InvoicePage(props: PageProps<"/finance/invoices/[id]">) {
   const { id: raw } = await props.params;
@@ -58,6 +59,7 @@ export default async function InvoicePage(props: PageProps<"/finance/invoices/[i
           )}
         </div>
         <div className="stack">
+          <BillingPacketCard invoiceId={id} invoiceNumber={i.invoice_number} canEdit={canEdit} />
           {canEdit && i.status === "draft" && (
             <div className="panel">
               <h2>Send</h2>
