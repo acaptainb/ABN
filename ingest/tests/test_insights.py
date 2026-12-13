@@ -1,7 +1,7 @@
 """Phase 5 detectors — pure functions, no database."""
 from datetime import date, datetime, timedelta
 
-from ingest.insights import broker_drift, card_clusters, expense_spikes, idle_trucks, lane_floor, losing, mpg_drift, off_hours_fuel, repairs, truck_cost_high
+from ingest.insights import break_even, broker_drift, card_clusters, expense_spikes, idle_trucks, lane_floor, losing, mpg_drift, off_hours_fuel, repairs, truck_cost_high
 
 
 def weeks(mpgs, truck=1):
@@ -93,9 +93,15 @@ def test_broker_paying_short():
     assert broker_drift([], [{**row, "loads": 2}])[0]["amount_cents"] == 15000
 
 
-def test_lane_below_cost():
+def test_break_even_includes_driver_pay():
+    # $1.00 a mile of truck costs and a driver on 30%: the load must pay 1.00 / 0.70
+    b = break_even(1_000_000, 600_000, 2_000_000, 10_000, 12_500)
+    assert round(b["loaded"], 2) == 142.86 and round(b["total"], 2) == 114.29
+    assert break_even(1_000_000, 600_000, 2_000_000, 3_000, 3_000) is None and break_even(None, None, None, None, None) is None
+
+
+def test_lane_below_break_even():
     lane = {"lane": "IL→TX", "loads": 4, "revenue_cents": 720_000, "miles": 4000}              # $1.80 a mile
-    out = lane_floor([lane], 2_000_000, 10_000)                                               # $2.00 a mile
+    out = lane_floor([lane], 200.0)
     assert out[0]["amount_cents"] == 80_000 and "$1.80/mile" in out[0]["title"] and "$2.00" in out[0]["title"]
-    assert lane_floor([lane], 1_800_000, 10_000) == [] and lane_floor([{**lane, "loads": 2}], 2_000_000, 10_000) == []
-    assert lane_floor([lane], 900_000, 3_000) == [] and lane_floor([lane], None, None) == []    # too little history to know the cost
+    assert lane_floor([lane], 180.0) == [] and lane_floor([{**lane, "loads": 2}], 200.0) == [] and lane_floor([lane], None) == []

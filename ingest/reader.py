@@ -121,6 +121,13 @@ def run_checks(x: dict, doc_text: str, conn) -> tuple[list[dict], dict]:
         add("Appointment times readable", "bad" not in times, "")
         real = [t for t in times if isinstance(t, datetime)]
         add("Stops are in time order", real == sorted(real), "")
+        pu, de = next((s for s in stops if s["kind"] == "pickup"), {}), next((s for s in reversed(stops) if s["kind"] == "delivery"), {})
+        r = conn.execute("select * from app.rate_check(%s::bigint, %s::numeric, %s, %s, %s, %s)", (
+            round((rate or 0) * 100), x.get("loaded_miles"), pu.get("city"), pu.get("state"), de.get("city"), de.get("state"))).fetchone()
+        if r:
+            src = {"given": "", "past loads": " (miles from your past loads)", "map distance": " (miles estimated from the map)"}[r["miles_from"]]
+            add("Rate covers your costs", r["covers_costs"], f"${r['rate_per_mile_cents'] / 100:.2f} a mile over {r['miles']:,.0f} miles{src}; you need about ${r['floor_per_mile_cents'] / 100:.2f}"
+                + ("" if r["covers_costs"] else f". Ask for ${r['short_cents'] / 100:,.0f} more"))
         ln = x.get("load_number")
         if ln:
             dup = conn.execute("select id from loads where load_number = %s or trip_id = %s limit 1", (ln, ln)).fetchone()
