@@ -145,7 +145,7 @@ Key views (prefer these; they apply ABN's business rules):
 - truck_last_position(truck_id, unit_no, ts, lat, lon, speed_mph, heading)
 - maintenance_forecast(plan_id, truck_id, unit_no, kind, title, odometer, next_due_miles, miles_left, next_due_on, days_left, status, miles_per_day, est_due_on)
 - expirations(kind 'truck'|'person'|'document', ref_id, label, item, expires_on)
-- ifta_by_entity(quarter, entity_id, entity, usdot, state, miles, gallons) — IFTA is filed per company; ifta_by_truck adds truck_id, unit_no; ifta_by_state is the whole fleet
+- ifta_by_entity(quarter, entity_id, entity, usdot, state, miles, gallons, gps_miles) — IFTA is filed per company; ifta_by_truck adds truck_id, unit_no; ifta_by_state is the whole fleet. gps_miles = part of miles taken from GPS (days without an ELD report); state 'ZZ' = outside the US
 - bank_tx_lines(bank_tx_id, split_id, posted_date, description, payee, amount_cents (negative = money out), category_id, entity_id, truck_id, person_id, load_id, is_personal) — use this, not bank_tx, for money by category or truck: split payments are already divided
 - data_freshness(source, latest_date, last_import) — how current each source is
 Key tables:

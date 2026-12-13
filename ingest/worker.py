@@ -8,6 +8,7 @@ Jobs (each isolated: a failure is logged and retried next round, never stops the
   every 60 s   look up locations of new stops (only when ABN_GEOCODER=census)
   within seconds of a new email (IMAP IDLE), else every 2 min: read the mailboxes set in Admin → Email
   every 10 min extract text from new documents
+  hourly       miles by state from GPS, for IFTA
   every 6 h    fraud and leak rules for this month and the last one (also runs with the button on the Alerts page)
   every 5 min  scheduled reports whose time has come (ingest/reports.py)
   every 60 s   email notifications to people who turned that on (never from a DEMO database)
@@ -203,6 +204,11 @@ def job_rules(conn) -> dict:
     return {"new_alerts": sum(r["created"] for r in got), "closed": sum(r["closed"] for r in got)}
 
 
+def job_state_miles(conn) -> dict:
+    from .state_miles import run
+    return run(conn)
+
+
 def mailboxes() -> list[dict]:
     """Every company's active mailboxes with their passwords, for the IDLE watcher. Kept in memory only."""
     out = []
@@ -224,7 +230,7 @@ def main() -> int:
     jobs: list[tuple[str, float, object]] = [("ontime", 30, job_ontime), ("notifications", 60, job_notifications), ("prune", 86400, job_prune),
                                              ("doctext", 600, per_org(job_doctext)), ("chunks", 60, per_org(job_chunks)), ("insights", 1800, per_org(job_insights)),
                                              ("reports", 300, per_org(job_reports)), ("rules", 6 * 3600, per_org(job_rules)),
-                                             ("proposals", 300, per_org(job_proposals))]
+                                             ("proposals", 300, per_org(job_proposals)), ("state-miles", 3600, per_org(job_state_miles))]
     jobs.append(("email", 120, per_org(job_email)))      # every company's mailboxes (Admin → Email); nothing to do until one is added
     if os.environ.get("ABN_GEOCODER") == "census":
         jobs.append(("geocode", 60, per_org(job_geocode)))

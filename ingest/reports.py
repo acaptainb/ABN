@@ -207,10 +207,12 @@ def ifta(conn, start: date, end: date):
     due, out = ifta_due(end), []
     for who in dict.fromkeys((r["entity"], r["usdot"]) for r in rows):
         mine = [r for r in rows if (r["entity"], r["usdot"]) == who]
-        miles, gallons = sum(r["miles"] for r in mine), sum(r["gallons"] for r in mine)
+        miles, gallons, gps = (sum(r[k] for r in mine) for k in ("miles", "gallons", "gps_miles"))
         name = f"{who[0]}" + (f" (USDOT {who[1]})" if who[1] else "") if who[0] else "Not linked to a truck"
-        out.append(section(name, [[r["state"], num(r["miles"]), f"{r['gallons']:,.1f}"] for r in mine] + [["Total", num(miles), f"{gallons:,.1f}"]], ["State", "Miles", "Gallons"],
+        out.append(section(name, [["Outside US" if r["state"] == "ZZ" else r["state"], num(r["miles"]), f"{r['gallons']:,.1f}"] for r in mine] + [["Total", num(miles), f"{gallons:,.1f}"]], ["State", "Miles", "Gallons"],
                            note=f"{miles / gallons:.2f} miles per gallon. Normal is about 5 to 9; outside that, miles or fuel are missing." if gallons and miles else "Miles or gallons are missing completely."))
+        if gps:
+            out[-1]["note"] += f" {num(gps)} of these miles come from GPS, for days without an ELD report. Use the ELD report for filing when you can."
     gaps = conn.execute("""select truck_id, unit_no, sum(miles) miles, sum(gallons) gallons from ifta_by_truck where quarter = %s and truck_id is not null
                             group by 1, 2 having sum(miles) = 0 or sum(gallons) = 0 order by 2""", (start,)).fetchall()
     out.append(section("Trucks with only half the data", [[g["unit_no"], "fuel but no miles" if not g["miles"] else "miles but no fuel"] for g in gaps], ["Truck", ""],
