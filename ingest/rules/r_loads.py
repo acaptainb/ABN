@@ -31,12 +31,13 @@ def detect_r4(rows: list[dict], params: dict) -> list[Alert]:
 
 
 def load_r1(ctx: RuleContext, params: dict):
-    # Only once settlements are being run in ABN for that company; otherwise every load would fire.
+    # Only from the first settlement made in ABN for that company: loads before it were paid outside ABN, and imported history would all fire.
     return ctx.q("""select l.id, l.trip_id, l.load_id, l.pu_date, l.revenue_cents, l.truck_id, l.person_id, l.dispatched_name
                       from valid_loads l
                      where l.pu_date between %(start)s and %(end)s and l.revenue_cents > 0
                        and not (l.pod_hold_pay and not l.pod_verified)   -- held on purpose until the POD is in
                        and l.pu_date < current_date - %(grace)s::int
+                       and l.pu_date >= (select min(s.period_start) from settlements s where s.entity_id = l.entity_id and s.status <> 'void')
                        and exists (select 1 from settlements s where s.entity_id = l.entity_id and s.status <> 'void' and s.period_end >= l.pu_date)
                        and not exists (select 1 from settlement_lines sl join settlements s on s.id = sl.settlement_id
                                         where sl.load_id = l.id and s.status <> 'void')""", {"grace": int(params.get("grace_days", 21))})

@@ -1,15 +1,16 @@
-"""F4 — cash advance or a non-fuel item on a fuel card."""
+"""F4 — cash advance, or a non-fuel item worth looking at, on a fuel card (transaction fees and discounts are left out)."""
 from .base import Alert, RuleContext
 
 CODE = "F4"
 
 
 def detect(fills: list[dict], params: dict) -> list[Alert]:
+    small = int(params.get("min_other_cents", 2000))
     return [Alert(CODE, str(f["id"]), f"{f['product'].replace('_', ' ')} on fuel card ····{f['card_last4']}",
                   truck_id=f["truck_id"], person_id=f["person_id"], amount_cents=f["amount_cents"],
                   period_start=f["ts"].date(), evidence={"fuel_tx_ids": [f["id"]], "rows": [
                       {"when": f["ts"], "merchant": f["merchant"], "product": f["product"], "amount_cents": f["amount_cents"]}]})
-            for f in fills if f["product"] in ("cash_advance", "other")]
+            for f in fills if f["product"] == "cash_advance" and f["amount_cents"] > 0 or f["product"] == "other" and f["amount_cents"] >= small]
 
 
 def load(ctx: RuleContext):

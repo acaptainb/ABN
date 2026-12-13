@@ -40,5 +40,7 @@ def load_d1(ctx: RuleContext):
 
 
 def load_d2(ctx: RuleContext):
+    # From the first whole month with settlements made in ABN, and two weeks after the month: the last week's settlement comes later
     return ctx.q("""select o.*, p.fuel_cents from owner_recovery o join truck_month_pnl p on p.truck_id = o.truck_id and p.month = o.month
-                     where o.month = %(start)s and o.month < date_trunc('month', current_date)""")
+                     where o.month = %(start)s and o.month + interval '1 month 14 days' <= current_date
+                       and o.month >= (select min(s.period_start) from settlements s where s.entity_id = o.entity_id and s.status <> 'void')""")
