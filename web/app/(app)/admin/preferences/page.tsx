@@ -113,6 +113,7 @@ export default async function PreferencesPage(props: PageProps<"/admin/preferenc
               <label className="check small"><input type="checkbox" name="report_week_money" defaultChecked={map.get("report_off:week_money") !== true} /> Weekly money (Monday revenue, driver pay, fuel)</label>
               <label className="check small"><input type="checkbox" name="report_month_close" defaultChecked={map.get("report_off:month_close") !== true} /> Monthly closing checklist (1st of month)</label>
               <label className="check small"><input type="checkbox" name="report_ifta" defaultChecked={map.get("report_off:ifta") !== true} /> Quarterly IFTA miles &amp; gallons summary</label>
+              <label className="check small"><input type="checkbox" name="pod_reminders" defaultChecked={num("pod_reminders", 1) !== 0} /> Telegram POD reminders to drivers (45m after delivery + next morning, 7:00–21:00)</label>
             </div>
           </div>
         </div>

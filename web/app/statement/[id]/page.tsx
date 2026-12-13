@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { db } from "@/lib/auth";
-import { moneyExact, date } from "@/lib/format";
+import { moneyExact, date, mcNumber } from "@/lib/format";
 import { PrintButton } from "./PrintButton";
 
 export const metadata = { title: "Settlement Statement" };
@@ -27,7 +27,7 @@ export default async function Statement(props: PageProps<"/statement/[id]">) {
       <style>{`
         .statement { background: #fff; color: #111; max-width: 800px; margin: 0 auto; padding: 40px; font-family: var(--font-body); min-height: 100vh; }
         .statement h1 { font-size: 22px; } .statement table { width: 100%; border-collapse: collapse; margin-top: 8px; }
-        .statement th, .statement td { border-bottom: 1px solid #ddd; padding: 6px 4px; color: #111; text-align: left; }
+        .statement th, .statement td { border-bottom: 1px solid #ddd; padding: 6px 4px; background: none; color: #111; text-align: left; }
         .statement .r { text-align: right; font-variant-numeric: tabular-nums; } .statement .muted { color: #555; }
         .statement .total td { font-weight: 700; font-size: 16px; border-top: 2px solid #111; }
         .statement .draft { color: #b45309; border: 2px solid #b45309; padding: 2px 8px; display: inline-block; font-weight: 700; }
@@ -35,7 +35,7 @@ export default async function Statement(props: PageProps<"/statement/[id]">) {
       `}</style>
       <div className="noprint" style={{ marginBottom: 20 }}><PrintButton /></div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-        <div><h1>{s.name}</h1><div className="muted">{[s.address, s.phone].filter(Boolean).join(" · ")}</div><div className="muted">{[s.usdot && `USDOT ${s.usdot}`, s.mc && `MC ${s.mc}`].filter(Boolean).join(" · ")}</div></div>
+        <div><h1>{s.name}</h1><div className="muted">{[s.address, s.phone].filter(Boolean).join(" · ")}</div><div className="muted">{[s.usdot && `USDOT ${s.usdot}`, mcNumber(s.mc)].filter(Boolean).join(" · ")}</div></div>
         <div style={{ textAlign: "right" }}><h1>Settlement Statement</h1>{s.status !== "approved" && s.status !== "paid" && <div className="draft">{s.status.toUpperCase()} — NOT FINAL</div>}</div>
       </div>
       <table style={{ marginTop: 24 }}><tbody>

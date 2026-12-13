@@ -50,7 +50,7 @@ export type FactorItem = {
   note: string | null;
   days_out: number;
   recourse_on: string;
-  paid_to_us: number;
+  paid_to_us: boolean;
 };
 
 export type EligibleInvoice = {
@@ -402,7 +402,8 @@ export function FactoringClient({
             Submitted batches and funded invoices will appear here.
           </div>
         ) : (
-          <table className="mt">
+          <div className="mt" style={{ overflowX: "auto" }}>
+          <table>
             <thead>
               <tr>
                 <th>Invoice</th>
@@ -413,7 +414,7 @@ export function FactoringClient({
                 <th className="num">Advance</th>
                 <th className="num">Reserve</th>
                 <th className="num">Fees</th>
-                <th className="num">Paid to us</th>
+                <th>Direct payment</th>
                 <th>Dates / Recourse</th>
                 {canEdit && <th></th>}
               </tr>
@@ -444,7 +445,9 @@ export function FactoringClient({
                       <td className="num">{moneyExact(item.advance_cents)}</td>
                       <td className="num">{moneyExact(item.reserve_cents)}</td>
                       <td className="num">{moneyExact(item.fee_cents + item.closing_fee_cents)}</td>
-                      <td className="num">{moneyExact(item.paid_to_us)}</td>
+                      <td>
+                        {item.paid_to_us ? <span className="badge err">Paid to us by mistake?</span> : <span className="muted small">—</span>}
+                      </td>
                       <td className="small muted">
                         Sub {date(item.submitted_on)}
                         {item.funded_on && <> · Fund {date(item.funded_on)}</>}
@@ -548,6 +551,7 @@ export function FactoringClient({
               })}
             </tbody>
           </table>
+          </div>
         )}
       </div>
     </div>

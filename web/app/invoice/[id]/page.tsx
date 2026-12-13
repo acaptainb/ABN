@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { db } from "@/lib/auth";
-import { date, moneyExact } from "@/lib/format";
+import { date, mcNumber, moneyExact } from "@/lib/format";
 import { PrintButton } from "../../statement/[id]/PrintButton";
 
 export const metadata = { title: "Invoice" };
@@ -27,17 +27,17 @@ export default async function PrintInvoice(props: PageProps<"/invoice/[id]">) {
       <style>{`
         .statement { background: #fff; color: #111; max-width: 800px; margin: 0 auto; padding: 40px; font-family: var(--font-body); min-height: 100vh; }
         .statement h1 { font-size: 22px; color: #111; } .statement table { width: 100%; border-collapse: collapse; margin-top: 8px; }
-        .statement th, .statement td { border-bottom: 1px solid #ddd; padding: 7px 4px; color: #111; text-align: left; text-transform: none; letter-spacing: 0; font-size: 13px; }
+        .statement th, .statement td { border-bottom: 1px solid #ddd; padding: 7px 4px; background: none; color: #111; text-align: left; text-transform: none; letter-spacing: 0; font-size: 13px; }
         .statement .r { text-align: right; font-variant-numeric: tabular-nums; } .statement .muted { color: #555; }
         .statement .total td { font-weight: 700; font-size: 16px; border-top: 2px solid #111; }
         body { background: #fff !important; } @media print { .noprint { display: none; } .statement { padding: 0; } }
       `}</style>
       <div className="noprint" style={{ marginBottom: 20 }}><PrintButton /></div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-        <div><h1>{i.e_name}</h1><div className="muted">{[i.e_address, i.e_phone].filter(Boolean).join(" · ")}</div><div className="muted">{[i.usdot && `USDOT ${i.usdot}`, i.mc && `MC ${i.mc}`].filter(Boolean).join(" · ")}</div></div>
+        <div><h1>{i.e_name}</h1><div className="muted">{[i.e_address, i.e_phone].filter(Boolean).join(" · ")}</div><div className="muted">{[i.usdot && `USDOT ${i.usdot}`, mcNumber(i.mc)].filter(Boolean).join(" · ")}</div></div>
         <div style={{ textAlign: "right" }}><h1>INVOICE</h1><div><b>{i.invoice_number}</b></div><div className="muted">Issued {date(i.issue_date)}</div><div className="muted">Due {date(i.due_date)}</div></div>
       </div>
-      <div style={{ marginTop: 24 }}><div className="muted">Bill to</div><b>{i.c_name}</b>{i.c_mc && <span className="muted"> · MC {i.c_mc}</span>}<div className="muted">{i.c_address}</div></div>
+      <div style={{ marginTop: 24 }}><div className="muted">Bill to</div><b>{i.c_name}</b>{mcNumber(i.c_mc) && <span className="muted"> · {mcNumber(i.c_mc)}</span>}<div className="muted">{i.c_address}</div></div>
       {d.factoring && (
         <div style={{ marginTop: 18, padding: 12, border: "2px solid #111", background: "#f9fafb", fontSize: 13 }}>
           <b>NOTICE OF ASSIGNMENT:</b> This invoice has been assigned. Pay only to:{" "}

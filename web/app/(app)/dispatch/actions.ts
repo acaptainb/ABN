@@ -151,6 +151,10 @@ export async function saveLoad(id: number | null, fd: FormData) {
         lid = r.id;
         await q("insert into load_events (load_id, kind, to_status, body) values ($1, 'status', $2, 'Load created')", [lid, status]);
       } else {
+        const overrideReason = s(fd.get("override_reason"));
+        if (overrideReason && (truck || person)) {
+          await q("select app.allow_assignment($1, $2, $3, $4)", [lid, truck, person, overrideReason]);
+        }
         await q(
           `update loads set trip_id = $1, load_number = $1, customer_id = $2, entity_id = $3, truck_id = $4, person_id = $5, revenue_cents = $6,
                   equipment = $7, weight_lbs = $8, commodity = $9, instructions = $10, reference_numbers = $11, loaded_miles = $12,
@@ -372,4 +376,59 @@ export async function checkLoadRate(input: {
   } catch {
     return null;
   }
+}
+
+export async function checkAssignmentAction(input: {
+  truckId: number | null;
+  personId: number | null;
+  pickupDate: string | null;
+  deliveryDate: string | null;
+  loadId: number | null;
+}): Promise<{ blockers: string[]; warnings: string[] } | null> {
+  if (!input.truckId && !input.personId) return null;
+  try {
+    return await db(async (q) => {
+      const [r] = await q<{ res: { blockers: string[]; warnings: string[] } }>(
+        "select app.assignment_check($1::bigint, $2::bigint, $3::date, $4::date, $5::bigint) as res",
+        [input.truckId, input.personId, input.pickupDate || null, input.deliveryDate || null, input.loadId],
+      );
+      return r?.res ?? null;
+    }, "dispatch.view");
+  } catch {
+    return null;
+  }
+}
+
+export async function allowAndAssignLoad(fd: FormData) {
+  const loadId = Number(fd.get("load_id") ?? 0);
+  const truckRaw = String(fd.get("truck_id") ?? "").trim();
+  const personRaw = String(fd.get("person_id") ?? "").trim();
+  const truckId = truckRaw ? Number(truckRaw) : null;
+  const personId = personRaw ? Number(personRaw) : null;
+  const reason = String(fd.get("reason") ?? fd.get("override_reason") ?? "").trim();
+  const returnTo = String(fd.get("redirect_to") ?? "").trim() || `/dispatch/loads/${loadId}`;
+  try {
+    if (!Number.isInteger(loadId) || loadId <= 0) throw new Error("Invalid load.");
+    await db(async (q) => {
+      await q("select app.allow_assignment($1::bigint, $2::bigint, $3::bigint, $4::text)", [
+        loadId,
+        truckId,
+        personId,
+        reason,
+      ]);
+      await q(
+        `update loads
+            set truck_id = $2,
+                person_id = $3,
+                dispatch_status = case when ($2::bigint is not null or $3::bigint is not null) and dispatch_status in ('new','available') then 'assigned' else dispatch_status end
+          where id = $1 and batch_id is null`,
+        [loadId, truckId, personId],
+      );
+    }, "dispatch.edit");
+  } catch (e) {
+    back(returnTo, (e as Error).message.split("\n")[0], true);
+  }
+  revalidatePath("/dispatch");
+  revalidatePath(`/dispatch/loads/${loadId}`);
+  back(returnTo, "Assignment allowed with logged owner override.");
 }

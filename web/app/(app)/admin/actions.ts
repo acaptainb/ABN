@@ -223,3 +223,22 @@ export async function forceSignOut(id: string) {
   await db(async (q) => { await q("update users set sessions_revoked_at = now() where id = $1", [id]); }, "employees.manage");
   redirect(`/admin/users/${id}?saved=signed+out`);
 }
+
+export async function mergeCustomers(dupId: number, fd: FormData) {
+  const keepId = Number(fd.get("keep_id") ?? 0);
+  if (!Number.isInteger(keepId) || keepId <= 0 || keepId === dupId) {
+    redirect(`/admin/customers/${dupId}?error=${encodeURIComponent("Choose a different customer to merge into.")}`);
+  }
+  try {
+    await db(async (q, u) => {
+      if (!has(u, "dispatch.edit") || !has(u, "finance.edit")) {
+        throw new UserError("Your role needs both dispatch.edit and finance.edit to merge customers.");
+      }
+      await q("select app.merge_customers($1::bigint, $2::bigint)", [keepId, dupId]);
+    });
+  } catch (e) {
+    redirect(`/admin/customers/${dupId}?error=${encodeURIComponent(friendly(e))}`);
+  }
+  revalidatePath("/", "layout");
+  redirect(`/admin/customers/${keepId}?saved=merged`);
+}

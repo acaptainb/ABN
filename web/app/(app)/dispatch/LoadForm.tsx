@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { IconPlus, IconTrash, IconArrowUp } from "@tabler/icons-react";
-import { checkLoadRate } from "./actions";
+import { checkAssignmentAction, checkLoadRate } from "./actions";
 
 type Opt = { id: number; label: string };
 type Truck = Opt & { driver_id: number | null };
@@ -17,10 +17,10 @@ export type LoadIn = {
 const blank = (kind: string): StopIn => ({ kind, facility: "", address: "", city: "", state: "", zip: "", appt_start: "", appt_end: "", notes: "" });
 
 export function LoadForm({
-  action, initial, entities, customers, trucks, people, submit, hidden,
+  action, initial, entities, customers, trucks, people, submit, hidden, loadId, isOwner = false,
 }: {
   action: (fd: FormData) => void; initial?: LoadIn; entities: Opt[]; customers: Opt[]; trucks: Truck[]; people: Opt[]; submit: string;
-  hidden?: Record<string, string>;
+  hidden?: Record<string, string>; loadId?: number; isOwner?: boolean;
 }) {
   const [stops, setStops] = useState<StopIn[]>(initial?.stops?.length ? initial.stops : [blank("pickup"), blank("delivery")]);
   const [truck, setTruck] = useState<string>(initial?.truck_id ? String(initial.truck_id) : "");
@@ -28,6 +28,8 @@ export function LoadForm({
   const [rateVal, setRateVal] = useState<string>(initial?.rate ?? "");
   const [milesVal, setMilesVal] = useState<string>(initial?.loaded_miles ?? "");
   const [rateCheck, setRateCheck] = useState<Awaited<ReturnType<typeof checkLoadRate>>>(null);
+  const [assignCheck, setAssignCheck] = useState<Awaited<ReturnType<typeof checkAssignmentAction>>>(null);
+  const [allowAnyway, setAllowAnyway] = useState(false);
   const set = (i: number, k: keyof StopIn, v: string) => setStops((xs) => xs.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   const move = (i: number) => setStops((xs) => { const c = [...xs]; [c[i - 1], c[i]] = [c[i], c[i - 1]]; return c; });
 
@@ -37,6 +39,25 @@ export function LoadForm({
   const fromState = firstStop?.state ?? "";
   const toCity = lastStop?.city ?? "";
   const toState = lastStop?.state ?? "";
+  const pickupDate = firstStop?.appt_start ? firstStop.appt_start.slice(0, 10) : "";
+  const deliveryDate = lastStop?.appt_end ? lastStop.appt_end.slice(0, 10) : lastStop?.appt_start ? lastStop.appt_start.slice(0, 10) : "";
+
+  useEffect(() => {
+    if (!truck && !person) {
+      return;
+    }
+    const t = setTimeout(async () => {
+      const res = await checkAssignmentAction({
+        truckId: truck ? Number(truck) : null,
+        personId: person ? Number(person) : null,
+        pickupDate: pickupDate || null,
+        deliveryDate: deliveryDate || null,
+        loadId: loadId ?? null,
+      });
+      setAssignCheck(res);
+    }, 250);
+    return () => clearTimeout(t);
+  }, [truck, person, pickupDate, deliveryDate, loadId]);
 
   useEffect(() => {
     const cleaned = rateVal.replace(/[$,\s]/g, "");
@@ -91,6 +112,29 @@ export function LoadForm({
           <div className="field"><label htmlFor="person_id">Driver</label>
             <select id="person_id" name="person_id" value={person} onChange={(e) => setPerson(e.target.value)}><option value="">Not assigned yet</option>{people.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select>
             <span className="hint">Picking a truck fills in its current driver</span></div>
+          {(truck || person) && assignCheck && (assignCheck.blockers.length > 0 || assignCheck.warnings.length > 0) && (
+            <div className="field full" style={{ padding: 10, borderRadius: 6, border: "1px solid var(--line)", background: "rgba(255,255,255,0.02)" }}>
+              {assignCheck.blockers.map((b) => (
+                <div key={b} className="small text-rose-400">✕ {b}</div>
+              ))}
+              {assignCheck.warnings.map((w) => (
+                <div key={w} className="small text-amber-400">! {w}</div>
+              ))}
+              {assignCheck.blockers.length > 0 && isOwner && loadId && (
+                <div className="mt" style={{ paddingTop: 8, borderTop: "1px solid var(--line)" }}>
+                  <label className="check small">
+                    <input type="checkbox" checked={allowAnyway} onChange={(e) => setAllowAnyway(e.target.checked)} /> Allow anyway (owner override — logged on load timeline)
+                  </label>
+                  {allowAnyway && (
+                    <div className="field mt">
+                      <label htmlFor="override_reason">Override reason *</label>
+                      <input id="override_reason" name="override_reason" minLength={5} required placeholder="Reason for assigning with expired paper (5+ chars)…" />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           <div className="field"><label htmlFor="equipment">Equipment</label><input id="equipment" name="equipment" placeholder="Reefer 53', Dry van…" defaultValue={initial?.equipment} /></div>
           <div className="field"><label htmlFor="loaded_miles">Loaded miles</label><input id="loaded_miles" name="loaded_miles" inputMode="numeric" value={milesVal} onChange={(e) => setMilesVal(e.target.value)} /></div>
           <div className="field"><label htmlFor="commodity">Commodity</label><input id="commodity" name="commodity" defaultValue={initial?.commodity} /></div>

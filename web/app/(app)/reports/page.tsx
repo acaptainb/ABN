@@ -2,7 +2,7 @@ import Link from "next/link";
 import { db, has } from "@/lib/auth";
 import { entitiesQ, entityCond } from "@/lib/queries";
 import { readFilters, href } from "@/lib/filters";
-import { money, monthLabel } from "@/lib/format";
+import { money, moneyExact, monthLabel } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
 import {
   BridgeTable,
@@ -61,10 +61,16 @@ export default async function Reports(props: PageProps<"/reports">) {
               avg_days_to_pay::float8, avg_days_late::float8, paid_on_time_pct::float8, open_cents, overdue_cents,
               short_pay_loads, short_pay_cents
          from broker_scorecard order by revenue_cents desc`) : [],
-    ytd: canMoneyReports && has(u, "settlements.view") ? await q<YtdPayRow>(
-      `select p.full_name, p.role, sum(s.net_cents)::bigint net_cents, count(*)::int n from settlements s join people p on p.id = s.person_id
-        where s.status in ('approved','paid') and extract(year from s.period_end) = $1 and ${entityCond("s.entity_id", 2)}
-        group by 1, 2 order by 1`, [Number(year), f.entityId]) : [],
+    ytd: canMoneyReports && has(u, "settlements.view") && r === "ytd" ? await q<YtdPayRow>(
+      `select company, person_id, full_name, role, employment_type, address, settlements, pay_cents, additions_cents, deductions_cents, net_cents
+         from contractor_year
+        where year = $1 and ${entityCond("entity_id", 2)}
+        order by company, full_name, person_id`, [Number(year), f.entityId]) : [],
+    notPaid: canMoneyReports && has(u, "settlements.view") && r === "ytd" ? (await q<{ settlements: number; net_cents: number }>(
+      `select count(*)::int settlements, coalesce(sum(net_cents), 0)::bigint net_cents
+         from settlements
+        where status = 'approved' and extract(year from period_end) = $1 and ${entityCond("entity_id", 2)}`,
+      [Number(year), f.entityId]))[0] : { settlements: 0, net_cents: 0 },
     profit: canMoneyReports && ["loads", "drivers", "customers", "lanes"].includes(r) ? await q<ProfitReportRow>(
       r === "loads" ? `select lp.load_id::text key, lp.load_number || ' · ' || coalesce(lp.origin_city,'') || ' → ' || coalesce(lp.dest_city,'') label, '/dispatch/loads/' || lp.load_id href,
                               1 n, lp.revenue_cents revenue, lp.pay_cents pay, lp.expense_cents expenses, lp.fuel_share_cents fuel, lp.loaded_miles::float8 miles,
@@ -79,9 +85,9 @@ export default async function Reports(props: PageProps<"/reports">) {
           where lp.month = $1 and ${entityCond("lp.entity_id", 2)} group by 1, 2, 3
           order by sum(lp.revenue_cents - lp.pay_cents - lp.expense_cents - lp.fuel_share_cents) limit 300`, [f.month, f.entityId]) : [],
     ifta: canMoneyReports && r === "ifta" ? await q<IftaRow>(
-      "select state, miles::float8, gallons::float8 from ifta_by_state where quarter = date_trunc('quarter', $1::date)::date order by state", [f.month]) : [],
+      "select state, miles::float8, gallons::float8, gps_miles::float8 from ifta_by_state where quarter = date_trunc('quarter', $1::date)::date order by state", [f.month]) : [],
     iftaEntity: canMoneyReports && r === "ifta" ? await q<IftaEntityRow>(
-      `select entity, usdot, state, miles::float8, gallons::float8 from ifta_by_entity
+      `select entity, usdot, state, miles::float8, gallons::float8, gps_miles::float8 from ifta_by_entity
         where quarter = date_trunc('quarter', $1::date)::date and ${entityCond("entity_id", 2)}
         order by entity nulls last, state`, [f.month, f.entityId]) : [],
     unmatched: canMoneyReports ? await q<UnmatchedLoadRow>(
@@ -208,7 +214,7 @@ export default async function Reports(props: PageProps<"/reports">) {
           <div className="panel">
             <div className="panel-head"><h2>IFTA by Company / USDOT — quarter of {monthLabel(f.month)}</h2><a className="btn small" href={`/api/reports?type=ifta&q=${f.month}`}>Download CSV</a></div>
             <p className="muted small mb-3">
-              Filed per LLC / USDOT using tractor diesel gallons only (excluding reefer &amp; DEF).
+              Filed per LLC / USDOT using tractor diesel gallons only (excluding reefer &amp; DEF). Days without an ELD report are filled from GPS (labeled <b>from GPS</b>; <b>ZZ</b> = outside US).
             </p>
             <IftaEntityTable rows={d.iftaEntity} />
           </div>
@@ -242,7 +248,21 @@ export default async function Reports(props: PageProps<"/reports">) {
       )}
       {r === "ytd" && (
         <div className="panel">
-          <div className="panel-head"><h2>Year-to-date pay, {year}</h2><span className="muted small">approved and paid settlements · for 1099s</span></div>
+          <div className="panel-head">
+            <div>
+              <h2>Contractor pay (1099), {year}</h2>
+              <p className="muted small" style={{ marginTop: 2 }}>
+                Paid in the year, by payment date. Your accountant decides which column goes on the form.
+              </p>
+            </div>
+            <a className="btn small" href={`/api/insights/contractors?year=${year}&format=csv`}>Download CSV</a>
+          </div>
+          {d.notPaid.settlements > 0 && (
+            <div className="notice small mb-3">
+              {d.notPaid.settlements} approved settlement{d.notPaid.settlements === 1 ? "" : "s"} ({moneyExact(d.notPaid.net_cents)}) from {year}{" "}
+              {d.notPaid.settlements === 1 ? "is" : "are"} not marked paid yet and won&apos;t appear until a payment date is recorded.
+            </div>
+          )}
           <YtdPayTable rows={d.ytd} />
         </div>
       )}

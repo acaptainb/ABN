@@ -74,7 +74,7 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
         <PageHeader title={`Edit load ${l.load_number ?? l.trip_id}`} showFilters={false} />
         <p className="muted" style={{ marginTop: -8 }}><Link href="/dispatch">Dispatch</Link> / <Link href={`/dispatch/loads/${id}`}>Load {l.load_number}</Link></p>
         {sp.error && <div className="error" style={{ marginBottom: 12 }}>{String(sp.error)}</div>}
-        <LoadForm action={saveLoad.bind(null, id)} submit="Save changes" {...d.opts} initial={{
+        <LoadForm action={saveLoad.bind(null, id)} submit="Save changes" {...d.opts} loadId={id} isOwner={d.u.isOwner} initial={{
           load_number: l.load_number ?? l.trip_id ?? "", customer_id: l.customer_id, entity_id: l.entity_id, truck_id: l.truck_id, person_id: l.person_id,
           rate: (l.revenue_cents / 100).toFixed(2), equipment: l.equipment ?? "", weight_lbs: l.weight_lbs?.toString() ?? "", commodity: l.commodity ?? "",
           instructions: l.instructions ?? "", reference_numbers: l.reference_numbers ?? "", loaded_miles: l.loaded_miles?.toString() ?? "",
@@ -145,7 +145,7 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
             )}
           </div>
 
-          {d.suggest.length > 0 && <Suggestions loadId={id} rows={d.suggest} canEdit={canEdit} currentTruck={l.truck_id} />}
+          {d.suggest.length > 0 && <Suggestions loadId={id} rows={d.suggest} canEdit={canEdit} isOwner={d.u.isOwner} currentTruck={l.truck_id} />}
 
           <div className="panel">
             <h2>Details &amp; Cold-Chain</h2>

@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
     if (type === "ifta") {
       const qd = p.get("q") ?? new Date().toISOString().slice(0, 10);
       name = `abn-ifta-${qd.slice(0, 7)}`;
-      rows = await q("select state, round(miles::numeric, 1) miles, round(gallons::numeric, 3) gallons from ifta_by_state where quarter = date_trunc('quarter', $1::date)::date order by state", [qd]);
+      rows = await q("select state, round(miles::numeric, 1) miles, round(gps_miles::numeric, 1) gps_miles, round(gallons::numeric, 3) gallons from ifta_by_state where quarter = date_trunc('quarter', $1::date)::date order by state", [qd]);
       return;
     }
     if (type === "qb_bank") {

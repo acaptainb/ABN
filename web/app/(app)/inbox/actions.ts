@@ -28,7 +28,7 @@ export async function createCustomerFromItem(id: number) {
       if (!b.name) throw new Error("No broker name on this document.");
       const [c] = await q<{ id: number }>(
         `insert into customers (name, kind, mc, email, phone) values ($1, 'broker', $2, $3, $4)
-         on conflict (org_id, name) do update set mc = coalesce(customers.mc, excluded.mc) returning id`, [b.name, b.mc ?? null, b.email ?? null, b.phone ?? null]);
+         on conflict (org_id, name) do update set mc = coalesce(customers.mc, excluded.mc) returning coalesce(merged_into, id) id`, [b.name, b.mc ?? null, b.email ?? null, b.phone ?? null]);
       await q("update ai_inbox set suggestions = suggestions || jsonb_build_object('customer_id', $2::bigint), updated_at = now() where id = $1", [id, c.id]);
     }, "dispatch.edit", "dispatch.create");
   } catch (e) {
@@ -149,6 +149,14 @@ export async function approveInvoiceDraft(id: number, fd: FormData) {
       const sg = it.suggestions ?? {};
       if (!sg.load_id || !sg.entity_id || !sg.customer_id || !sg.rate_cents) {
         throw new Error("Missing load, company, or customer details.");
+      }
+      const [currentLoad] = await q<{ customer_id: number | null; revenue_cents: number }>(
+        "select customer_id, revenue_cents from loads where id = $1",
+        [sg.load_id],
+      );
+      if (!currentLoad) throw new Error("Load not found.");
+      if (currentLoad.customer_id !== sg.customer_id || Number(currentLoad.revenue_cents) !== Number(sg.rate_cents)) {
+        throw new Error("The load's customer or rate changed after this proposal was created — reject this item or wait for the refreshed proposal.");
       }
       const [numRow] = await q<{ next: string }>(
         `select 'INV-' || lpad((coalesce(max(nullif(regexp_replace(invoice_number, '\\D', '', 'g'), '')::bigint), 1000) + 1)::text, 5, '0') next from invoices`,

@@ -6,7 +6,7 @@ import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTit
 import { Badge } from "@/components/ui/badge";
 import { PROGRESS, STATUS_LABEL, type LoadStatus } from "@/lib/dispatch";
 import { ArrowUpRight } from "lucide-react";
-import { quickAssignTruck } from "./actions";
+import { allowAndAssignLoad, checkAssignmentAction, quickAssignTruck } from "./actions";
 
 export type SerializedCard = {
   id: number;
@@ -132,6 +132,7 @@ export function DispatchBoard({
   allTrucks = [],
   drivers = [],
   canEdit = false,
+  isOwner = false,
   shopCount,
   outCount,
 }: {
@@ -142,18 +143,41 @@ export function DispatchBoard({
   allTrucks?: DispatchTruckRow[];
   drivers?: { id: number; full_name: string }[];
   canEdit?: boolean;
+  isOwner?: boolean;
   shopCount: number;
   outCount: number;
 }) {
   const [selectedLoad, setSelectedLoad] = React.useState<SerializedCard | null>(null);
   const [assignTruckId, setAssignTruckId] = React.useState<string>("");
   const [assignDriverId, setAssignDriverId] = React.useState<string>("");
+  const [assignCheck, setAssignCheck] = React.useState<{ blockers: string[]; warnings: string[] } | null>(null);
+  const [allowReason, setAllowReason] = React.useState("");
+
+  React.useEffect(() => {
+    if (!selectedLoad || (!assignTruckId && !assignDriverId)) {
+      return;
+    }
+    const t = setTimeout(async () => {
+      const res = await checkAssignmentAction({
+        truckId: assignTruckId ? Number(assignTruckId) : null,
+        personId: assignDriverId ? Number(assignDriverId) : null,
+        pickupDate: selectedLoad.first_appt ? selectedLoad.first_appt.slice(0, 10) : null,
+        deliveryDate: selectedLoad.last_appt ? selectedLoad.last_appt.slice(0, 10) : null,
+        loadId: selectedLoad.id,
+      });
+      setAssignCheck(res);
+    }, 200);
+    return () => clearTimeout(t);
+  }, [selectedLoad, assignTruckId, assignDriverId]);
+
+  const effectiveAssignCheck = selectedLoad && (assignTruckId || assignDriverId) ? assignCheck : null;
 
   function openLoad(c: SerializedCard) {
     setSelectedLoad(c);
     setAssignTruckId(c.truck_id ? String(c.truck_id) : "");
     const tMatch = allTrucks.find((t) => t.truck_id === c.truck_id);
     setAssignDriverId(tMatch?.driver_id ? String(tMatch.driver_id) : "");
+    setAllowReason("");
   }
 
   return (
@@ -376,7 +400,37 @@ export function DispatchBoard({
                         ))}
                       </select>
                     </div>
-                    <button className="primary w-full justify-center">Save assignment</button>
+                    {effectiveAssignCheck && (effectiveAssignCheck.blockers.length > 0 || effectiveAssignCheck.warnings.length > 0) && (
+                      <div className="space-y-1 rounded border border-zinc-800 bg-zinc-950 p-2">
+                        {effectiveAssignCheck.blockers.map((b) => (
+                          <div key={b} className="text-[11px] text-rose-400">✕ {b}</div>
+                        ))}
+                        {effectiveAssignCheck.warnings.map((w) => (
+                          <div key={w} className="text-[11px] text-amber-400">! {w}</div>
+                        ))}
+                      </div>
+                    )}
+                    {effectiveAssignCheck && effectiveAssignCheck.blockers.length > 0 && isOwner ? (
+                      <div className="space-y-1.5">
+                        <input type="hidden" name="redirect_to" value="/dispatch" />
+                        <input
+                          name="reason"
+                          value={allowReason}
+                          onChange={(e) => setAllowReason(e.target.value)}
+                          placeholder="Reason to allow anyway (5+ chars)…"
+                          className="w-full"
+                        />
+                        <button
+                          formAction={allowAndAssignLoad}
+                          disabled={allowReason.trim().length < 5}
+                          className="danger w-full justify-center"
+                        >
+                          Allow anyway &amp; save
+                        </button>
+                      </div>
+                    ) : (
+                      <button className="primary w-full justify-center">Save assignment</button>
+                    )}
                   </form>
                 )}
 

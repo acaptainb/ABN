@@ -3,7 +3,12 @@ set -euo pipefail
 
 # Weekly automated scratch-DB restore drill for ABN encrypted restic backups.
 # Restores the latest snapshot's pg_dump into a temporary database, verifies core
-# table row counts, drops the scratch DB, and alerts the owner on Telegram if anything fails.
+# table row counts and abn_app grants/RLS access, drops the scratch DB, and alerts on failure.
+#
+# Fresh-host prerequisite (before pg_restore):
+#   CREATE ROLE abn_app LOGIN PASSWORD '<secret>';
+#   CREATE ROLE abn_ai NOLOGIN;
+#   GRANT abn_ai TO abn_app WITH INHERIT FALSE, SET TRUE;
 #
 # Required env:
 #   RESTIC_REPOSITORY      restic repo URL
@@ -57,12 +62,33 @@ if [ -z "$DUMP_PATH" ]; then
   exit 1
 fi
 
+echo "[$(date -Is)] Ensuring abn_app and abn_ai roles exist..."
+psql "$PGADMIN_URL" -v ON_ERROR_STOP=1 -c "
+  DO \$\$
+  BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'abn_ai') THEN
+      CREATE ROLE abn_ai NOLOGIN;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'abn_app') THEN
+      CREATE ROLE abn_app LOGIN;
+    END IF;
+  END \$\$;
+  GRANT abn_ai TO abn_app WITH INHERIT FALSE, SET TRUE;
+"
+
 echo "[$(date -Is)] Creating scratch DB $SCRATCH_DB..."
 psql "$PGADMIN_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"$SCRATCH_DB\";"
 
 SCRATCH_URL="${PGADMIN_URL%/*}/$SCRATCH_DB"
 echo "[$(date -Is)] Running pg_restore into $SCRATCH_DB..."
-pg_restore --no-owner --no-privileges --exit-on-error --dbname="$SCRATCH_URL" "$DUMP_PATH"
+pg_restore --no-owner --exit-on-error --dbname="$SCRATCH_URL" "$DUMP_PATH"
+
+echo "[$(date -Is)] Verifying abn_app privileges (app.needs_setup = false)..."
+NEEDS_SETUP="$(psql "$SCRATCH_URL" -X -q -t -A -v ON_ERROR_STOP=1 -c "SET ROLE abn_app" -c "SELECT app.needs_setup()")"
+if [ "$NEEDS_SETUP" != "f" ]; then
+  echo "error: app.needs_setup() as abn_app returned '$NEEDS_SETUP' (expected 'f')" >&2
+  exit 1
+fi
 
 echo "[$(date -Is)] Verifying core tables..."
 COUNTS="$(psql "$SCRATCH_URL" -t -A -v ON_ERROR_STOP=1 -c "

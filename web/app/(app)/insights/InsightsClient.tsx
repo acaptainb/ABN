@@ -84,6 +84,7 @@ const KIND_LABEL: Record<string, string> = {
   repair_cost_rising: "Rising repairs",
   broker_slow_pay: "Broker slow / short pay",
   lane_rate_floor: "Lane rate floor",
+  duplicate_customer: "Possible duplicate customer",
 };
 const SEV: Record<string, { variant: "rose" | "amber" | "neutral"; label: string }> = {
   high: { variant: "rose", label: "Urgent" },
@@ -212,6 +213,15 @@ export function FindingsList({
                     </span>
                   </div>
                 ) : null}
+                {selected.kind === "duplicate_customer" && selected.evidence?.duplicate_id != null && selected.evidence?.keep_id != null && (
+                  <div className="rounded-md border border-[#27272A] bg-[#111114] p-3 flex items-center justify-between gap-2 text-xs">
+                    <span className="text-zinc-300">Open duplicate to merge into #{String(selected.evidence.keep_id)}</span>
+                    <div className="flex gap-2">
+                      <Link className="btn small" href={`/admin/customers/${String(selected.evidence.keep_id)}`}>Keep #{String(selected.evidence.keep_id)}</Link>
+                      <Link className="btn small primary" href={`/admin/customers/${String(selected.evidence.duplicate_id)}`}>Merge duplicate →</Link>
+                    </div>
+                  </div>
+                )}
                 <div className="rounded-md border border-[#27272A] bg-[#111114] overflow-hidden">
                   <div className="border-b border-[#27272A] px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                     Deterministic Evidence Payload

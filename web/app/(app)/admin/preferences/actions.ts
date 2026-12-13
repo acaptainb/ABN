@@ -41,6 +41,7 @@ export async function savePreferences(fd: FormData) {
     ["report_off:week_money", fd.get("report_week_money") !== "on"],
     ["report_off:month_close", fd.get("report_month_close") !== "on"],
     ["report_off:ifta", fd.get("report_ifta") !== "on"],
+    ["pod_reminders", fd.get("pod_reminders") === "on" ? 1 : 0],
     ...(appUrl ? [["app_url", appUrl] as [string, unknown]] : []),
   ];
 

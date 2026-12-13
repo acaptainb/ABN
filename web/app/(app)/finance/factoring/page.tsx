@@ -25,7 +25,7 @@ export default async function FactoringPage() {
               amount_cents, advance_cents, fee_cents, reserve_cents, closing_fee_cents,
               collected_cents, reserve_paid_cents, status,
               submitted_on::text, funded_on::text, closed_on::text, note,
-              days_out::int, recourse_on::text, paid_to_us::bigint
+              days_out::int, recourse_on::text, paid_to_us
          from factoring_items
         order by case status when 'submitted' then 0 when 'funded' then 1 else 2 end,
                  submitted_on desc, id desc
