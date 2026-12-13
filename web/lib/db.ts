@@ -10,9 +10,8 @@ function exact(v: string): number {
   return n;
 }
 types.setTypeParser(20, exact); // int8
-// numeric = miles, gallons, percents. Still numbers here: the pages format them as numbers. This line goes away
-// (pg then keeps numeric as exact text) once every page casts the decimals it shows to ::float8.
-types.setTypeParser(1700, exact); // numeric
+// numeric = miles, gallons, percents: stays exact text ("4500.50"), which is pg's default. A query whose value is used for
+// math or formatting must cast it: miles::float8, or ::bigint for cents.
 types.setTypeParser(1082, (v) => v); // date stays 'YYYY-MM-DD'
 
 const globalForPool = globalThis as unknown as { abnPool?: Pool };
