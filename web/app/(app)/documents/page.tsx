@@ -30,7 +30,7 @@ export default async function Documents(props: PageProps<"/documents">) {
     trucks: await qq<{ id: number; unit_no: string }>("select id, unit_no from trucks where active order by unit_no"),
     people: await qq<{ id: number; full_name: string }>("select id, full_name from people where active order by full_name"),
   }), "documents.view");
-  let passages: { document_id: number; title: string; page_no: number; section_title?: string; text: string; unit_no?: string; full_name?: string; load_number?: string }[] = [];
+  let passages: { source_kind?: string; document_id?: number; email_id?: number; load_id?: number; title: string; page_no: number; section_title?: string; text: string; from_addr?: string; unit_no?: string; full_name?: string; load_number?: string }[] = [];
   if (q.trim().length >= 2) {
     const truckUnit = truck ? d.trucks.find((t) => String(t.id) === truck)?.unit_no : undefined;
     const personName = person ? d.people.find((p) => String(p.id) === person)?.full_name : undefined;
@@ -77,21 +77,31 @@ export default async function Documents(props: PageProps<"/documents">) {
           {passages.length > 0 && (
             <div className="panel space-y-2.5">
               <div className="panel-head mb-0">
-                <h2>Matching passages inside documents</h2>
+                <h2>Matching passages (documents, emails &amp; load notes)</h2>
                 <span className="badge">{passages.length} passage{passages.length === 1 ? "" : "s"}</span>
               </div>
               <div className="divide-y divide-[#27272A]">
                 {passages.map((p, idx) => (
-                  <div key={`${p.document_id}-${p.page_no}-${idx}`} className="py-2 text-xs space-y-1">
+                  <div key={`${p.source_kind ?? "doc"}-${p.document_id ?? p.email_id ?? p.load_id ?? idx}-${p.page_no}-${idx}`} className="py-2 text-xs space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <a
-                        href={`/api/documents/${p.document_id}#page=${p.page_no}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="font-medium text-zinc-100 hover:underline"
-                      >
-                        {p.title} · <span className="font-mono text-zinc-400">p. {p.page_no}</span>
-                      </a>
+                      {p.source_kind === "load_note" && p.load_id ? (
+                        <Link href={`/dispatch/loads/${p.load_id}`} className="font-medium text-zinc-100 hover:underline">
+                          {p.title}
+                        </Link>
+                      ) : p.source_kind === "email" ? (
+                        <span className="font-medium text-zinc-100">
+                          Email: {p.title}{p.from_addr ? ` (${p.from_addr})` : ""}
+                        </span>
+                      ) : (
+                        <a
+                          href={`/api/documents/${p.document_id}#page=${p.page_no}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-medium text-zinc-100 hover:underline"
+                        >
+                          {p.title} · <span className="font-mono text-zinc-400">p. {p.page_no}</span>
+                        </a>
+                      )}
                       <span className="font-mono text-[11px] text-zinc-500">
                         {[p.load_number, p.unit_no, p.full_name, p.section_title].filter(Boolean).join(" · ")}
                       </span>
