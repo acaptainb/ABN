@@ -1,12 +1,21 @@
 import Link from "next/link";
-import { requireUser, has, type Perm } from "@/lib/auth";
+import { db, has, type Perm } from "@/lib/auth";
 import { SECTIONS, secPerms } from "@/lib/admin-config";
+import { dateTime } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
 
 export const metadata = { title: "Admin" };
 
 export default async function AdminHome() {
-  const u = await requireUser(...([...new Set(SECTIONS.map((s) => secPerms(s).view))] as Perm[]));
+  const { u, beats } = await db(async (q, user) => ({
+    u: user,
+    beats: has(user, "settings.view", "settings.manage")
+      ? await q<{ worker: string; beat_at: Date; status: string }>(
+          "select worker, beat_at, status from worker_heartbeats order by worker",
+        )
+      : [],
+  }), ...([...new Set(SECTIONS.map((s) => secPerms(s).view))] as Perm[]));
+
   const visible = SECTIONS.filter((s) => has(u, secPerms(s).view as Perm, secPerms(s).edit as Perm));
   const groups = ["Fleet", "Money", "System"] as const;
   return (
@@ -15,6 +24,16 @@ export default async function AdminHome() {
       <p className="muted small" style={{ marginTop: -8, marginBottom: 14 }}>
         {u.orgName} · signed in as <span className="text-zinc-200">{u.roleName}</span>. You see the sections your role allows.
       </p>
+      {beats.length > 0 && (
+        <div className="panel mb-4 flex flex-wrap items-center gap-3">
+          <span className="text-xs font-semibold uppercase tracking-wider text-zinc-500">Workers</span>
+          {beats.map((b) => (
+            <span key={b.worker} className={`badge font-mono ${b.status === "ok" ? "ok" : "high"}`}>
+              {b.worker}: {b.status} · {dateTime(b.beat_at)}
+            </span>
+          ))}
+        </div>
+      )}
       <div className="stack">
         {groups.map((g) => (
           <section key={g}>

@@ -18,6 +18,9 @@ type Extracted = {
   evidence: { field: string; quote: string }[]; uncertain: string[];
 };
 
+type DiffRow = { field: string; old: unknown; new: unknown };
+type FmcsaCheck = { status?: string; authority_age_days?: number; domain_match?: boolean; reason?: string; mc?: string };
+
 export default async function InboxItem(props: PageProps<"/inbox/[id]">) {
   const { id: raw } = await props.params;
   const id = Number(raw);
@@ -26,8 +29,12 @@ export default async function InboxItem(props: PageProps<"/inbox/[id]">) {
     const [it] = await q<{ id: number; kind: string; doc_kind: string | null; title: string; status: string; extracted: Extracted; checks: { name: string; ok: boolean; detail: string }[];
       suggestions: { customer_id?: number; load_id?: number; existing_load_id?: number; payments?: { invoice_id: number | null; invoice_number: string | null; amount_cents: number; balance_cents: number | null }[] };
       document_id: number | null; email_id: number | null; provider: string | null; model: string | null; created_at: Date; result_load_id: number | null; result_note: string | null;
+      proposal_type: string | null; diff_json: DiffRow[] | null; fmcsa_check: FmcsaCheck | null; ocr_engine: string | null; blur_score: number | null;
       from_addr: string | null; from_name: string | null; subject: string | null; body_text: string | null; mime: string | null }>(
-      `select i.*, e.from_addr, e.from_name, e.subject, left(e.body_text, 4000) body_text, doc.mime
+      `select i.id, i.kind, i.doc_kind, i.title, i.status, i.extracted, i.checks, i.suggestions,
+              i.document_id, i.email_id, i.provider, i.model, i.created_at, i.result_load_id, i.result_note,
+              i.proposal_type, i.diff_json, i.fmcsa_check, i.ocr_engine, i.blur_score::float8,
+              e.from_addr, e.from_name, e.subject, left(e.body_text, 4000) body_text, doc.mime
          from ai_inbox i left join email_messages e on e.id = i.email_id left join documents doc on doc.id = i.document_id where i.id = $1`, [id]);
     if (!it) return null;
     return {
@@ -53,9 +60,17 @@ export default async function InboxItem(props: PageProps<"/inbox/[id]">) {
     <>
       <PageHeader title={it.title} showFilters={false}>
         <span className="badge">{it.status}</span>
+        {it.proposal_type === "load_revision" && <span className="badge med">Rate con revision</span>}
+        {it.fmcsa_check?.status && (
+          <span className={`badge ${it.fmcsa_check.status === "active" && it.fmcsa_check.domain_match !== false ? "ok" : it.fmcsa_check.status === "active" ? "med" : "high"}`}>
+            FMCSA: {it.fmcsa_check.status}
+          </span>
+        )}
       </PageHeader>
-      <p className="muted" style={{ marginTop: -8 }}>
+      <p className="muted small" style={{ marginTop: -8 }}>
         <Link href="/inbox">AI inbox</Link> / read by {it.provider === "ollama" ? "local model" : it.provider === "fixture" ? "saved demo answer" : it.provider} ({it.model}) · {dateTime(it.created_at)}
+        {it.ocr_engine ? ` · OCR: ${it.ocr_engine}` : ""}
+        {it.blur_score != null ? ` · blur ${it.blur_score.toFixed(0)}` : ""}
         {it.result_note ? ` · ${it.result_note}` : ""}
       </p>
       {sp.error && <div className="error" style={{ marginBottom: 12 }}>{String(sp.error)}</div>}
@@ -95,6 +110,43 @@ export default async function InboxItem(props: PageProps<"/inbox/[id]">) {
         <div className="stack">
           {it.kind === "load_draft" && (
             <>
+              {it.proposal_type === "load_revision" && Array.isArray(it.diff_json) && it.diff_json.length > 0 && (
+                <div className="panel" style={{ borderColor: "var(--med)" }}>
+                  <div className="panel-head">
+                    <h2>Rate Con Revision Diff</h2>
+                    <span className="badge med">{it.diff_json.length} change{it.diff_json.length === 1 ? "" : "s"}</span>
+                  </div>
+                  <div className="divide-y divide-[#27272A] mt-2">
+                    {it.diff_json.map((df, idx) => (
+                      <div key={idx} className="py-2 text-xs space-y-1">
+                        <div className="font-mono font-semibold text-zinc-200">{df.field}</div>
+                        <div className="grid grid-cols-2 gap-2 font-mono">
+                          <div className="rounded bg-rose-500/10 border border-rose-500/20 px-2 py-1 text-rose-300">
+                            − {df.old == null ? "—" : String(df.old)}
+                          </div>
+                          <div className="rounded bg-emerald-500/10 border border-emerald-500/20 px-2 py-1 text-emerald-300">
+                            + {df.new == null ? "—" : String(df.new)}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {it.fmcsa_check && (
+                <div className="panel">
+                  <div className="panel-head">
+                    <h2>FMCSA Broker Verification</h2>
+                    <span className={`badge ${it.fmcsa_check.status === "active" ? "ok" : "high"}`}>{it.fmcsa_check.status ?? "unknown"}</span>
+                  </div>
+                  <dl className="kv small">
+                    {it.fmcsa_check.mc && <><dt>MC</dt><dd className="mono">{it.fmcsa_check.mc}</dd></>}
+                    {it.fmcsa_check.authority_age_days != null && <><dt>Authority age</dt><dd className="mono">{it.fmcsa_check.authority_age_days} days</dd></>}
+                    {it.fmcsa_check.domain_match != null && <><dt>Email domain</dt><dd>{it.fmcsa_check.domain_match ? <span className="pos">verified match</span> : <span className="neg">mismatch</span>}</dd></>}
+                    {it.fmcsa_check.reason && <><dt>Note</dt><dd>{it.fmcsa_check.reason}</dd></>}
+                  </dl>
+                </div>
+              )}
               <div className="panel">
                 <h2>Proposed load</h2>
                 <dl className="kv mt">

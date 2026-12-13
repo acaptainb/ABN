@@ -20,6 +20,36 @@ export type ProfitReportRow = {
   est: number;
 };
 export type IftaRow = { state: string; miles: number; gallons: number };
+export type IftaEntityRow = { entity: string | null; usdot: string | null; state: string; miles: number; gallons: number };
+export type BridgeRow = {
+  short_name: string;
+  month: string;
+  booked_cents: number;
+  in_transit_start_cents: number;
+  in_transit_end_cents: number;
+  in_transit_end_loads: number;
+  delivered_cents: number;
+  cash_cents: number;
+  receivable_change_cents: number;
+};
+export type BrokerScoreRow = {
+  customer_id: number;
+  name: string;
+  mc: string | null;
+  payment_terms_days: number;
+  fmcsa_status: string | null;
+  loads: number;
+  revenue_cents: number;
+  invoices: number;
+  invoices_paid: number;
+  avg_days_to_pay: number | null;
+  avg_days_late: number | null;
+  paid_on_time_pct: number | null;
+  open_cents: number;
+  overdue_cents: number;
+  short_pay_loads: number;
+  short_pay_cents: number;
+};
 export type YtdPayRow = { full_name: string; role: string; net_cents: number; n: number };
 export type UnmatchedLoadRow = { id: number; trip_id: string; pu_date: string; dispatched_name: string | null; revenue_cents: number; unit_no: string | null };
 
@@ -201,7 +231,7 @@ export function IftaTable({ rows, fleetMpg }: { rows: IftaRow[]; fleetMpg: numbe
       },
       {
         accessorKey: "gallons",
-        header: "Gallons bought",
+        header: "Tractor gal bought",
         meta: { align: "right" },
         cell: ({ row }) => <span className="font-mono tabular-nums">{Number(row.original.gallons).toFixed(1)}</span>,
       },
@@ -235,6 +265,144 @@ export function IftaTable({ rows, fleetMpg }: { rows: IftaRow[]; fleetMpg: numbe
     [fleetMpg],
   );
   return <DataTable columns={columns} data={rows} searchPlaceholder="Filter state…" />;
+}
+
+export function IftaEntityTable({ rows }: { rows: IftaEntityRow[] }) {
+  const columns = React.useMemo<ColumnDef<IftaEntityRow>[]>(
+    () => [
+      {
+        id: "entity",
+        header: "Company / USDOT",
+        accessorFn: (r) => `${r.entity ?? "Unassigned"} ${r.usdot ?? ""}`,
+        cell: ({ row }) => (
+          <span>
+            <span className="font-medium text-zinc-100">{row.original.entity ?? "Unassigned"}</span>
+            {row.original.usdot && <span className="ml-1.5 font-mono text-[11px] text-zinc-500">DOT {row.original.usdot}</span>}
+          </span>
+        ),
+      },
+      { accessorKey: "state", header: "State", cell: ({ row }) => <span className="font-mono font-semibold">{row.original.state}</span> },
+      { accessorKey: "miles", header: "Miles", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono tabular-nums">{Math.round(Number(row.original.miles)).toLocaleString()}</span> },
+      { accessorKey: "gallons", header: "Tractor gal", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono tabular-nums">{Number(row.original.gallons).toFixed(1)}</span> },
+    ],
+    [],
+  );
+  return <DataTable columns={columns} data={rows} searchPlaceholder="Filter company, DOT, state…" maxHeightClass="max-h-[420px]" />;
+}
+
+export function BridgeTable({ rows }: { rows: BridgeRow[] }) {
+  const columns = React.useMemo<ColumnDef<BridgeRow>[]>(
+    () => [
+      { accessorKey: "month", header: "Month", cell: ({ row }) => <span className="font-mono text-xs text-zinc-300">{row.original.month.slice(0, 7)}</span> },
+      { accessorKey: "short_name", header: "Company", cell: ({ row }) => <span className="font-medium text-zinc-100">{row.original.short_name}</span> },
+      { accessorKey: "booked_cents", header: "Booked", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono tabular-nums">{fmtUsd(row.original.booked_cents)}</span> },
+      { accessorKey: "in_transit_start_cents", header: "+ Transit Start", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono tabular-nums text-zinc-300">{fmtUsd(row.original.in_transit_start_cents)}</span> },
+      {
+        accessorKey: "in_transit_end_cents",
+        header: "− Transit End",
+        meta: { align: "right" },
+        cell: ({ row }) => (
+          <span className="font-mono tabular-nums text-amber-400">
+            {fmtUsd(row.original.in_transit_end_cents)}{" "}
+            <span className="text-[10.5px] text-zinc-500">({row.original.in_transit_end_loads})</span>
+          </span>
+        ),
+      },
+      { accessorKey: "delivered_cents", header: "= Delivered", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono font-semibold tabular-nums text-zinc-100">{fmtUsd(row.original.delivered_cents)}</span> },
+      { accessorKey: "cash_cents", header: "− Cash In", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono tabular-nums text-emerald-400">{fmtUsd(row.original.cash_cents)}</span> },
+      {
+        accessorKey: "receivable_change_cents",
+        header: "= AR Change",
+        meta: { align: "right" },
+        cell: ({ row }) => (
+          <span className={`font-mono font-semibold tabular-nums ${row.original.receivable_change_cents > 0 ? "text-amber-400" : "text-emerald-400"}`}>
+            {fmtUsd(row.original.receivable_change_cents, true)}
+          </span>
+        ),
+      },
+    ],
+    [],
+  );
+  return <DataTable columns={columns} data={rows} searchPlaceholder="Filter month or company…" />;
+}
+
+export function BrokerScorecardTable({ rows }: { rows: BrokerScoreRow[] }) {
+  const columns = React.useMemo<ColumnDef<BrokerScoreRow>[]>(
+    () => [
+      {
+        accessorKey: "name",
+        header: "Broker / Customer",
+        cell: ({ row }) => (
+          <div>
+            <div className="font-medium text-zinc-100">{row.original.name}</div>
+            <div className="font-mono text-[10.5px] text-zinc-500">
+              {row.original.mc ? `MC ${row.original.mc}` : "No MC"} · terms {row.original.payment_terms_days}d
+            </div>
+          </div>
+        ),
+      },
+      {
+        accessorKey: "fmcsa_status",
+        header: "FMCSA",
+        cell: ({ row }) => {
+          const s = row.original.fmcsa_status;
+          if (!s) return <span className="text-zinc-600">—</span>;
+          return <Badge variant={s === "active" ? "emerald" : "rose"}>{s}</Badge>;
+        },
+      },
+      { accessorKey: "loads", header: "Loads", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.loads}</span> },
+      { accessorKey: "revenue_cents", header: "Revenue", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono tabular-nums">{fmtUsd(row.original.revenue_cents)}</span> },
+      {
+        accessorKey: "avg_days_to_pay",
+        header: "Avg pay",
+        meta: { align: "right" },
+        cell: ({ row }) => (
+          <span className="font-mono tabular-nums text-zinc-200">
+            {row.original.avg_days_to_pay != null ? `${row.original.avg_days_to_pay}d` : "—"}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "paid_on_time_pct",
+        header: "On-time %",
+        meta: { align: "right" },
+        cell: ({ row }) => (
+          <span
+            className={`font-mono tabular-nums ${
+              row.original.paid_on_time_pct != null && row.original.paid_on_time_pct < 80 ? "text-amber-400" : "text-emerald-400"
+            }`}
+          >
+            {row.original.paid_on_time_pct != null ? `${row.original.paid_on_time_pct}%` : "—"}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "overdue_cents",
+        header: "Overdue",
+        meta: { align: "right" },
+        cell: ({ row }) => (
+          <span className={`font-mono tabular-nums ${row.original.overdue_cents > 0 ? "text-rose-400 font-semibold" : "text-zinc-500"}`}>
+            {fmtUsd(row.original.overdue_cents)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "short_pay_cents",
+        header: "Short-paid",
+        meta: { align: "right" },
+        cell: ({ row }) =>
+          row.original.short_pay_loads > 0 ? (
+            <span className="font-mono tabular-nums text-rose-400">
+              {fmtUsd(row.original.short_pay_cents)} <span className="text-[10.5px]">({row.original.short_pay_loads})</span>
+            </span>
+          ) : (
+            <span className="text-zinc-600">—</span>
+          ),
+      },
+    ],
+    [],
+  );
+  return <DataTable columns={columns} data={rows} searchPlaceholder="Filter broker, MC…" />;
 }
 
 export function YtdPayTable({ rows }: { rows: YtdPayRow[] }) {

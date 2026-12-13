@@ -20,3 +20,27 @@ export async function addLedgerEntry(personId: number, fd: FormData) {
   revalidatePath(`/people/${personId}`);
   redirect(`/people/${personId}?tab=ledger&saved=1`);
 }
+
+export async function createPersonTelegramCode(personId: number) {
+  try {
+    const r = await db(async (q) => {
+      const [row] = await q<{ code: string; expires_at: Date }>("select code, expires_at from app.create_telegram_code($1)", [personId]);
+      return row;
+    }, "drivers.edit", "employees.edit");
+    return { code: r.code, expires_at: r.expires_at.toISOString() };
+  } catch (e) {
+    return { error: (e as Error).message.split("\n")[0] };
+  }
+}
+
+export async function unlinkPersonTelegram(personId: number, linkId: number) {
+  try {
+    await db(async (q) => {
+      await q("update telegram_links set active = false, revoked_at = now() where id = $1 and person_id = $2 and active", [linkId, personId]);
+    }, "drivers.edit", "employees.edit");
+    revalidatePath(`/people/${personId}`);
+    return {};
+  } catch (e) {
+    return { error: (e as Error).message.split("\n")[0] };
+  }
+}

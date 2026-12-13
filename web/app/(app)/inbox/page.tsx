@@ -14,7 +14,8 @@ export default async function Inbox(props: PageProps<"/inbox">) {
   const d = await db(async (q, u) => ({
     u,
     items: await q<Omit<InboxRow, "created_at"> & { created_at: Date }>(
-      `select i.id, i.kind, i.doc_kind, i.title, i.source, i.status, i.created_at, i.checks, e.from_addr, e.subject, i.result_load_id
+      `select i.id, i.kind, i.doc_kind, i.title, i.source, i.status, i.created_at, i.checks, e.from_addr, e.subject, i.result_load_id,
+              i.proposal_type, i.ocr_engine, i.blur_score::float8, i.fmcsa_check->>'status' fmcsa_status
          from ai_inbox i left join email_messages e on e.id = i.email_id
         where ($1 = 'all' or i.status = $1) order by i.created_at desc limit 200`, [status]),
     counts: await q<{ status: string; n: number }>("select status, count(*)::int n from ai_inbox group by 1"),

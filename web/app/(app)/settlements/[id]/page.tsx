@@ -13,14 +13,18 @@ export default async function SettlementReview(props: PageProps<"/settlements/[i
     const [s] = await q<{ id: number; person_id: number; full_name: string; role: string; unit_no: string; truck_id: number; short_name: string; period_start: string; period_end: string;
       gross_cents: number; tier_percent: number; pay_cents: number; additions_cents: number; deductions_cents: number; net_cents: number; status: string; review_notes: string | null;
       team_split: boolean; void_reason: string | null; paid_at: string | null; paid_method: string | null; approver: string | null; approved_at: Date | null }>(
-      `select s.*, p.full_name, p.role, t.unit_no, e.short_name, us.name approver from settlements s join people p on p.id = s.person_id
+      `select s.id, s.person_id, s.truck_id, s.entity_id, s.period_start, s.period_end, s.gross_cents, s.tier_percent::float8 tier_percent,
+              s.pay_cents, s.additions_cents, s.deductions_cents, s.net_cents, s.status, s.review_notes, s.team_split, s.void_reason,
+              s.paid_at, s.paid_method, s.approved_at, p.full_name, p.role, t.unit_no, e.short_name, us.name approver
+         from settlements s join people p on p.id = s.person_id
          join trucks t on t.id = s.truck_id join entities e on e.id = s.entity_id left join users us on us.id = s.approved_by where s.id = $1`, [id]);
     if (!s) return null;
     return {
       u, s,
       lines: await q<{ id: number; type: string; label: string; amount_cents: number; tier_percent: number | null; pay_cents: number | null; confirm_state: string | null; note: string | null; recurring_cost_id: number | null;
         trip_id: string | null; pu_date: string | null; rate_verified: boolean | null; load_count_in_trip: number | null; status: string | null }>(
-        `select sl.*, l.trip_id, l.pu_date, l.rate_verified, l.load_count_in_trip, l.status from settlement_lines sl left join loads l on l.id = sl.load_id
+        `select sl.id, sl.type, sl.label, sl.amount_cents, sl.tier_percent::float8 tier_percent, sl.pay_cents, sl.confirm_state, sl.note, sl.recurring_cost_id,
+                l.trip_id, l.pu_date, l.rate_verified, l.load_count_in_trip, l.status from settlement_lines sl left join loads l on l.id = sl.load_id
           where sl.settlement_id = $1 order by sl.type <> 'load', l.pu_date, sl.id`, [id]),
       balance: (await q<{ b: number }>("select coalesce(sum(amount_cents),0)::bigint b from person_ledger where person_id = $1", [s.person_id]))[0].b,
     };

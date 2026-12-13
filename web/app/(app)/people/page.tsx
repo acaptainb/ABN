@@ -16,10 +16,10 @@ export default async function People(props: PageProps<"/people">) {
     entities: await entitiesQ(q),
     rows: await q<PersonRow>(
       `select p.id, p.full_name, p.role, e.short_name, p.active, t.unit_no, t.id truck_id, a.seat,
-              app.pay_percent(p.id, $2, a.pay_tier_id) pct,
+              app.pay_percent(p.id, $2, a.pay_tier_id)::float8 pct,
               ${has(u, "settlements.view") ? `pm.pay_cents, pm.deductions_cents,
-              (select coalesce(sum(o.expected_recurring_cents + 0),0) from owner_recovery o where o.truck_id = t.id and o.month = $1 and p.role = 'owner') owed_cents,
-              (select coalesce(sum(amount_cents),0) from person_ledger l where l.person_id = p.id) balance_cents` : "null pay_cents, null deductions_cents, null owed_cents, null balance_cents"}
+              (select coalesce(sum(o.expected_recurring_cents + 0),0)::bigint from owner_recovery o where o.truck_id = t.id and o.month = $1 and p.role = 'owner') owed_cents,
+              (select coalesce(sum(amount_cents),0)::bigint from person_ledger l where l.person_id = p.id) balance_cents` : "null pay_cents, null deductions_cents, null owed_cents, null balance_cents"}
          from people p join entities e on e.id = p.entity_id
          left join truck_assignments a on a.person_id = p.id and $2::date between a.start_date and coalesce(a.end_date, 'infinity')
          left join trucks t on t.id = a.truck_id

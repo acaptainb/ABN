@@ -20,6 +20,10 @@ export type InboxRow = {
   from_addr: string | null;
   subject: string | null;
   result_load_id: number | null;
+  proposal_type: string | null;
+  ocr_engine: string | null;
+  blur_score: number | null;
+  fmcsa_status: string | null;
 };
 
 const KIND_META: Record<string, { label: string; variant: "sky" | "emerald" | "amber" | "neutral" }> = {
@@ -48,7 +52,17 @@ export function InboxTable({ items }: { items: InboxRow[] }) {
         header: "Type",
         cell: ({ row }) => {
           const m = KIND_META[row.original.kind] ?? { label: row.original.kind, variant: "neutral" as const };
-          return <Badge variant={m.variant}>{m.label}</Badge>;
+          return (
+            <div className="flex items-center gap-1">
+              <Badge variant={m.variant}>{m.label}</Badge>
+              {row.original.proposal_type === "load_revision" && <Badge variant="amber">revision</Badge>}
+              {row.original.fmcsa_status && (
+                <Badge variant={row.original.fmcsa_status === "active" ? "emerald" : "rose"}>
+                  FMCSA: {row.original.fmcsa_status}
+                </Badge>
+              )}
+            </div>
+          );
         },
       },
       {

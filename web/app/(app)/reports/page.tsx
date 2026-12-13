@@ -5,11 +5,17 @@ import { readFilters, href } from "@/lib/filters";
 import { money, monthLabel } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
 import {
+  BridgeTable,
+  BrokerScorecardTable,
+  IftaEntityTable,
   IftaTable,
   PnlTable,
   ProfitReportTable,
   UnmatchedTable,
   YtdPayTable,
+  type BridgeRow,
+  type BrokerScoreRow,
+  type IftaEntityRow,
   type IftaRow,
   type PnlReportRow,
   type ProfitReportRow,
@@ -33,29 +39,49 @@ export default async function Reports(props: PageProps<"/reports">) {
     cash: await q<{ short_name: string; booked_cents: number; cash_cents: number; uncollected_cents: number }>(
       `select e.short_name, c.booked_cents, c.cash_cents, c.uncollected_cents from cash_vs_booked c join entities e on e.id = c.entity_id
         where c.month = $1 and ${entityCond("c.entity_id", 2)}`, [f.month, f.entityId]),
+    bridge: r === "bridge" ? await q<BridgeRow>(
+      `select e.short_name, b.month::text, b.booked_cents, b.in_transit_start_cents, b.in_transit_end_cents, b.in_transit_end_loads,
+              b.delivered_cents, b.cash_cents, b.receivable_change_cents
+         from month_in_transit_bridge b join entities e on e.id = b.entity_id
+        where extract(year from b.month) = $1 and ${entityCond("b.entity_id", 2)}
+        order by b.month desc, e.id`, [Number(year), f.entityId]) : [],
+    brokers: r === "brokers" ? await q<BrokerScoreRow>(
+      `select customer_id, name, mc, payment_terms_days, fmcsa_status, loads, revenue_cents, invoices, invoices_paid,
+              avg_days_to_pay::float8, avg_days_late::float8, paid_on_time_pct::float8, open_cents, overdue_cents,
+              short_pay_loads, short_pay_cents
+         from broker_scorecard order by revenue_cents desc`) : [],
     ytd: has(u, "settlements.view") ? await q<YtdPayRow>(
       `select p.full_name, p.role, sum(s.net_cents)::bigint net_cents, count(*)::int n from settlements s join people p on p.id = s.person_id
         where s.status in ('approved','paid') and extract(year from s.period_end) = $1 and ${entityCond("s.entity_id", 2)}
         group by 1, 2 order by 1`, [Number(year), f.entityId]) : [],
     profit: ["loads", "drivers", "customers", "lanes"].includes(r) ? await q<ProfitReportRow>(
       r === "loads" ? `select lp.load_id::text key, lp.load_number || ' · ' || coalesce(lp.origin_city,'') || ' → ' || coalesce(lp.dest_city,'') label, '/dispatch/loads/' || lp.load_id href,
-                              1 n, lp.revenue_cents revenue, lp.pay_cents pay, lp.expense_cents expenses, lp.fuel_share_cents fuel, lp.loaded_miles miles,
+                              1 n, lp.revenue_cents revenue, lp.pay_cents pay, lp.expense_cents expenses, lp.fuel_share_cents fuel, lp.loaded_miles::float8 miles,
                               (lp.revenue_status = 'estimated')::int est
                          from load_profit lp where lp.month = $1 and ${entityCond("lp.entity_id", 2)} order by (lp.revenue_cents - lp.pay_cents - lp.expense_cents - lp.fuel_share_cents) limit 300`
       : `select ${r === "drivers" ? "coalesce(p.full_name, 'No driver')" : r === "customers" ? "coalesce(c.name, 'No customer')" : "coalesce(lp.origin_state,'?') || ' → ' || coalesce(lp.dest_state,'?')"} label,
                 ${r === "drivers" ? "lp.person_id::text" : r === "customers" ? "lp.customer_id::text" : "coalesce(lp.origin_state,'?') || coalesce(lp.dest_state,'?')"} key,
                 ${r === "drivers" ? "case when lp.person_id is null then null else '/people/' || lp.person_id end" : "null"} href,
                 count(*)::int n, sum(lp.revenue_cents)::bigint revenue, sum(lp.pay_cents)::bigint pay, sum(lp.expense_cents)::bigint expenses,
-                sum(lp.fuel_share_cents)::bigint fuel, sum(lp.loaded_miles) miles, sum((lp.revenue_status = 'estimated')::int)::int est
+                sum(lp.fuel_share_cents)::bigint fuel, sum(lp.loaded_miles)::float8 miles, sum((lp.revenue_status = 'estimated')::int)::int est
            from load_profit lp left join people p on p.id = lp.person_id left join customers c on c.id = lp.customer_id
           where lp.month = $1 and ${entityCond("lp.entity_id", 2)} group by 1, 2, 3
           order by sum(lp.revenue_cents - lp.pay_cents - lp.expense_cents - lp.fuel_share_cents) limit 300`, [f.month, f.entityId]) : [],
     ifta: r === "ifta" ? await q<IftaRow>(
-      "select state, miles, gallons from ifta_by_state where quarter = date_trunc('quarter', $1::date)::date order by state", [f.month]) : [],
+      "select state, miles::float8, gallons::float8 from ifta_by_state where quarter = date_trunc('quarter', $1::date)::date order by state", [f.month]) : [],
+    iftaEntity: r === "ifta" ? await q<IftaEntityRow>(
+      `select entity, usdot, state, miles::float8, gallons::float8 from ifta_by_entity
+        where quarter = date_trunc('quarter', $1::date)::date and ${entityCond("entity_id", 2)}
+        order by entity nulls last, state`, [f.month, f.entityId]) : [],
     unmatched: await q<UnmatchedLoadRow>(
       `select l.id, l.trip_id, l.pu_date::text, l.dispatched_name, l.revenue_cents, t.unit_no from q_unmatched_loads l left join trucks t on t.id = l.truck_id order by l.pu_date desc limit 200`),
   }), "reports.view");
-  const tabs: [string, string][] = [["pnl", "Monthly P&L"], ["loads", "Profit by load"], ["drivers", "By driver"], ["customers", "By customer"], ["lanes", "By lane"], ["ifta", "IFTA"], ["qb", "QuickBooks"], ["cash", "Cash vs. booked"], ["ytd", "YTD pay (1099)"], ["cpa", "CPA export"], ["unmatched", `Unmatched loads (${d.unmatched.length})`]];
+  const tabs: [string, string][] = [
+    ["pnl", "Monthly P&L"], ["bridge", "In-Transit Bridge"], ["brokers", "Broker Scorecard"],
+    ["loads", "Profit by load"], ["drivers", "By driver"], ["customers", "By customer"], ["lanes", "By lane"],
+    ["ifta", "IFTA"], ["qb", "QuickBooks"], ["cash", "Cash vs. booked"], ["ytd", "YTD pay (1099)"],
+    ["cpa", "CPA export"], ["unmatched", `Unmatched loads (${d.unmatched.length})`],
+  ];
 
   const iftaMiles = d.ifta.reduce((a, x) => a + Number(x.miles), 0);
   const iftaGal = d.ifta.reduce((a, x) => a + Number(x.gallons), 0);
@@ -71,6 +97,18 @@ export default async function Reports(props: PageProps<"/reports">) {
           <PnlTable rows={d.pnl} />
         </div>
       )}
+      {r === "bridge" && (
+        <div className="panel">
+          <div className="panel-head"><h2>Month-End In-Transit Bridge, {year}</h2><span className="muted small">Booked + Transit Start − Transit End = Delivered − Cash = AR Change</span></div>
+          <BridgeTable rows={d.bridge} />
+        </div>
+      )}
+      {r === "brokers" && (
+        <div className="panel">
+          <div className="panel-head"><h2>Broker Payment Scorecard (last 365 days)</h2><span className="muted small">FMCSA authority · avg days to pay · short-pay leakage</span></div>
+          <BrokerScorecardTable rows={d.brokers} />
+        </div>
+      )}
       {["loads", "drivers", "customers", "lanes"].includes(r) && (
         <div className="panel">
           <div className="panel-head"><h2>{tabs.find((t) => t[0] === r)?.[1]} · {monthLabel(f.month)}</h2><span className="muted small">sortable · pay by pay terms · fuel shared by miles</span></div>
@@ -78,15 +116,18 @@ export default async function Reports(props: PageProps<"/reports">) {
         </div>
       )}
       {r === "ifta" && (
-        <div className="panel">
-          <div className="panel-head"><h2>IFTA — quarter of {monthLabel(f.month)}</h2><a className="btn small" href={`/api/reports?type=ifta&q=${f.month}`}>Download CSV</a></div>
-          <p className="muted small mb-3">
-            Miles by state from ELD imports, diesel gallons bought by state from fuel cards.{" "}
-            <span className="font-mono text-zinc-200">
-              Total: {Math.round(iftaMiles).toLocaleString()} mi · {iftaGal.toFixed(1)} gal · fleet MPG {iftaMpg ? iftaMpg.toFixed(2) : "—"}
-            </span>
-          </p>
-          <IftaTable rows={d.ifta} fleetMpg={iftaMpg} />
+        <div className="stack">
+          <div className="panel">
+            <div className="panel-head"><h2>IFTA by Company / USDOT — quarter of {monthLabel(f.month)}</h2><a className="btn small" href={`/api/reports?type=ifta&q=${f.month}`}>Download CSV</a></div>
+            <p className="muted small mb-3">
+              Filed per LLC / USDOT using tractor diesel gallons only (excluding reefer &amp; DEF).
+            </p>
+            <IftaEntityTable rows={d.iftaEntity} />
+          </div>
+          <div className="panel">
+            <div className="panel-head"><h2>IFTA Fleet Summary by State</h2><span className="font-mono small text-zinc-300">{Math.round(iftaMiles).toLocaleString()} mi · {iftaGal.toFixed(1)} tractor gal · {iftaMpg ? iftaMpg.toFixed(2) : "—"} MPG</span></div>
+            <IftaTable rows={d.ifta} fleetMpg={iftaMpg} />
+          </div>
         </div>
       )}
       {r === "qb" && (

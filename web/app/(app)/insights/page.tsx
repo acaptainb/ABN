@@ -24,10 +24,14 @@ export default async function Insights(props: PageProps<"/insights">) {
         where ($1 and status <> 'open') or (not $1 and status = 'open')
         order by case severity when 'high' then 0 when 'warn' then 1 else 2 end, coalesce(amount_cents, 0) desc, first_seen desc limit 200`, [closed]) : [],
     perf: tab === "trucks" ? await q<TruckPerfRow>(
-      "select * from app.truck_performance($1) order by profit_per_day_cents desc nulls last", [days]) : [],
+      `select truck_id, unit_no, loads, revenue_cents::bigint revenue_cents, profit_cents::bigint profit_cents,
+              loaded_miles::float8 loaded_miles, deadhead_miles::float8 deadhead_miles, deadhead_pct::float8 deadhead_pct,
+              busy_days, utilization_pct::float8 utilization_pct, profit_per_day_cents::bigint profit_per_day_cents,
+              revenue_per_mile_cents, on_time_pct::float8 on_time_pct, stops_measured
+         from app.truck_performance_cached($1) order by profit_per_day_cents desc nulls last`, [days]) : [],
     forecast: tab === "maintenance" ? await q<ForecastRow>(
-      "select plan_id, truck_id, unit_no, title, status, miles_left, days_left, miles_per_day, miles_source, est_due_on::text from maintenance_forecast order by est_due_on nulls last, unit_no") : [],
-    intervals: tab === "maintenance" ? await q<{ kind: string; intervals: number; avg_days: number | null }>("select * from repair_intervals where intervals > 0 order by avg_days") : [],
+      "select plan_id, truck_id, unit_no, title, status, miles_left::float8 miles_left, days_left, miles_per_day::float8 miles_per_day, miles_source, est_due_on::text from maintenance_forecast order by est_due_on nulls last, unit_no") : [],
+    intervals: tab === "maintenance" ? await q<{ kind: string; intervals: number; avg_days: number | null }>("select kind, intervals, avg_days::float8 avg_days from repair_intervals where intervals > 0 order by avg_days") : [],
     counts: await q<{ category: string; n: number; cents: number }>("select category, count(*)::int n, coalesce(sum(amount_cents), 0)::bigint cents from insights where status = 'open' group by 1"),
   }), "dashboard.view", "reports.view", "finance.view", "maintenance.view");
   const canMoney = has(d.u, "finance.view", "dashboard.view");

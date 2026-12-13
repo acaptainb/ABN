@@ -16,6 +16,9 @@ export type FuelFillRow = {
   state: string;
   product: string;
   gallons: number | null;
+  tractor_gal: number | null;
+  reefer_gal: number | null;
+  def_gal: number | null;
   amount_cents: number;
   card_last4: string;
   provider: string;
@@ -89,14 +92,24 @@ export function FuelTable({ rows, flaggedOnly }: { rows: FuelFillRow[]; flaggedO
           ),
       },
       {
-        accessorKey: "gallons",
-        header: "Gallons",
+        id: "gallons",
+        header: "Gal (Trk / Rfr / DEF)",
         meta: { align: "right" },
-        cell: ({ row }) => (
-          <span className="font-mono tabular-nums text-zinc-200">
-            {row.original.gallons != null ? Number(row.original.gallons).toFixed(1) : "—"}
-          </span>
-        ),
+        accessorFn: (r) => r.gallons ?? 0,
+        cell: ({ row }) => {
+          const x = row.original;
+          const parts = [
+            x.tractor_gal ? `T ${x.tractor_gal.toFixed(1)}` : null,
+            x.reefer_gal ? `R ${x.reefer_gal.toFixed(1)}` : null,
+            x.def_gal ? `D ${x.def_gal.toFixed(1)}` : null,
+          ].filter(Boolean);
+          return (
+            <div className="text-right font-mono tabular-nums">
+              <div className="text-zinc-200">{x.gallons != null ? x.gallons.toFixed(1) : "—"}</div>
+              {parts.length > 0 && <div className="text-[10px] text-zinc-500">{parts.join(" · ")}</div>}
+            </div>
+          );
+        },
       },
       {
         accessorKey: "amount_cents",
@@ -110,7 +123,8 @@ export function FuelTable({ rows, flaggedOnly }: { rows: FuelFillRow[]; flaggedO
         accessorFn: (x) => (x.flags ?? []).join(" "),
         cell: ({ row }) => {
           const x = row.original;
-          const over = x.tank && x.gallons && Number(x.gallons) > x.tank * 1.05;
+          const tractor = x.tractor_gal ?? x.gallons;
+          const over = x.tank && tractor && tractor > x.tank * 1.05;
           return (
             <div className="flex flex-wrap gap-1">
               {over && <Badge variant="rose">over tank</Badge>}

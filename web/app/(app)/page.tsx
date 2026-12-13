@@ -29,24 +29,24 @@ export default async function Overview(props: PageProps<"/">) {
   const d = await db(async (q, u) => {
     const entities = await entitiesQ(q);
     const [p] = await q<Pnl>(
-      `select coalesce(sum(gross_cents),0) gross_cents, coalesce(sum(owner_pay_cents),0) owner_pay_cents,
-              coalesce(sum(driver_pay_cents),0) driver_pay_cents, coalesce(sum(fuel_cents),0) fuel_cents,
-              coalesce(sum(truck_payment_cents),0) truck_payment_cents, coalesce(sum(insurance_cents),0) insurance_cents,
-              coalesce(sum(repairs_cents),0) repairs_cents, coalesce(sum(trailer_cents),0) trailer_cents,
-              coalesce(sum(other_cents),0) other_cents, coalesce(sum(recovered_cents),0) recovered_cents,
-              coalesce(sum(overhead_cents),0) overhead_cents, coalesce(sum(net_cents),0) net_cents, sum(miles) miles
+      `select coalesce(sum(gross_cents),0)::bigint gross_cents, coalesce(sum(owner_pay_cents),0)::bigint owner_pay_cents,
+              coalesce(sum(driver_pay_cents),0)::bigint driver_pay_cents, coalesce(sum(fuel_cents),0)::bigint fuel_cents,
+              coalesce(sum(truck_payment_cents),0)::bigint truck_payment_cents, coalesce(sum(insurance_cents),0)::bigint insurance_cents,
+              coalesce(sum(repairs_cents),0)::bigint repairs_cents, coalesce(sum(trailer_cents),0)::bigint trailer_cents,
+              coalesce(sum(other_cents),0)::bigint other_cents, coalesce(sum(recovered_cents),0)::bigint recovered_cents,
+              coalesce(sum(overhead_cents),0)::bigint overhead_cents, coalesce(sum(net_cents),0)::bigint net_cents, sum(miles)::float8 miles
          from entity_month_pnl where month = $1 and ${entityCond("entity_id", 2)}`,
       [f.month, f.entityId],
     );
     const [unowned] = f.entityId
       ? [{ c: 0 }]
-      : await q<{ c: number }>("select coalesce(sum(overhead_cents),0) c from month_overhead where month = $1 and entity_id is null", [f.month]);
+      : await q<{ c: number }>("select coalesce(sum(overhead_cents),0)::bigint c from month_overhead where month = $1 and entity_id is null", [f.month]);
     const [target] = await q<{ target_net_cents: number; basis: string | null }>(
       `select target_net_cents, basis from profit_targets where month = $1 and entity_id is not distinct from $2`,
       [f.month, f.entityId],
     );
     const [prev] = await q<{ net: number | null }>(
-      `select sum(net_cents) net from entity_month_pnl where month = ($1::date - interval '1 month')::date and ${entityCond("entity_id", 2)}`,
+      `select sum(net_cents)::bigint net from entity_month_pnl where month = ($1::date - interval '1 month')::date and ${entityCond("entity_id", 2)}`,
       [f.month, f.entityId],
     );
     const alerts = !has(u, "alerts.view") ? [] : await q<{ id: number; rule_code: string; severity: string; title: string; amount_cents: number | null; unit_no: string | null }>(
@@ -56,14 +56,14 @@ export default async function Overview(props: PageProps<"/">) {
       [f.entityId],
     );
     const [alertSum] = !has(u, "alerts.view") ? [{ n: 0, c: 0 }] : await q<{ n: number; c: number }>(
-      `select count(*)::int n, coalesce(sum(abs(amount_cents)),0) c from alerts where status = 'open' and ${entityCond("entity_id", 1)}`,
+      `select count(*)::int n, coalesce(sum(abs(amount_cents)),0)::bigint c from alerts where status = 'open' and ${entityCond("entity_id", 1)}`,
       [f.entityId],
     );
     const trucks = await q<DashboardTruckRow>(
       `select t.id, t.unit_no, e.short_name, t.ownership,
               (select string_agg(distinct a.seat, ',') from truck_assignments a where a.truck_id = t.id
                  and $2::date between a.start_date and coalesce(a.end_date, 'infinity')) setup,
-              p.miles, p.gross_cents, p.truck_net_cents, p.overhead_share_cents, p.mpg, p.loaded_pct, p.company_costs_cents,
+              p.miles::float8 miles, p.gross_cents, p.truck_net_cents, p.overhead_share_cents, p.mpg::float8 mpg, p.loaded_pct::float8 loaded_pct, p.company_costs_cents,
               p.owner_pay_cents, p.driver_pay_cents, p.fuel_cents, p.truck_payment_cents, p.insurance_cents, p.repairs_cents,
               p.trailer_cents, p.other_cents, p.recovered_cents,
               (select count(*)::int from alerts al where al.truck_id = t.id and al.status = 'open') open_alerts
@@ -74,12 +74,12 @@ export default async function Overview(props: PageProps<"/">) {
       [f.month, f.monthEnd, f.entityId],
     );
     const recovery = await q<{ unit_no: string; paid_chargeable_cents: number; expected_recurring_cents: number; recovered_cents: number; short_cents: number; recovery_pct: number | null }>(
-      `select unit_no, paid_chargeable_cents, expected_recurring_cents, recovered_cents, short_cents, recovery_pct
+      `select unit_no, paid_chargeable_cents, expected_recurring_cents, recovered_cents, short_cents, recovery_pct::float8 recovery_pct
          from owner_recovery where month = $1 and ${entityCond("entity_id", 2)} order by short_cents desc`,
       [f.month, f.entityId],
     );
     const byCompany = await q<{ short_name: string; gross_cents: number; net_cents: number }>(
-      `select e.short_name, coalesce(p.gross_cents,0) gross_cents, coalesce(p.net_cents,0) net_cents
+      `select e.short_name, coalesce(p.gross_cents,0)::bigint gross_cents, coalesce(p.net_cents,0)::bigint net_cents
          from entities e left join entity_month_pnl p on p.entity_id = e.id and p.month = $1 where e.active order by e.id`,
       [f.month],
     );

@@ -20,14 +20,16 @@ export default async function Maintenance(props: PageProps<"/maintenance">) {
     u,
     due: await q<{ plan_id: number; truck_id: number; unit_no: string; title: string; every_miles: number | null; every_days: number | null; last_done_on: string | null;
       last_done_miles: number | null; odometer: number | null; miles_left: number | null; next_due_on: string | null; days_left: number | null; status: string }>(
-      `select * from maintenance_due where ($1::bigint is null or truck_id = $1)
+      `select plan_id, truck_id, unit_no, title, every_miles::float8, every_days, last_done_on, last_done_miles::float8,
+              odometer::float8, miles_left::float8, next_due_on, days_left, status
+         from maintenance_due where ($1::bigint is null or truck_id = $1)
         order by case status when 'overdue' then 0 when 'due_soon' then 1 when 'unknown' then 2 else 3 end, least(coalesce(days_left, 99999), coalesce(miles_left / 100, 99999)), unit_no`, [truck]),
     open: await q<{ id: number; truck_id: number; unit_no: string; title: string; kind: string; opened_on: string; shop: string | null; cost_cents: number; out_of_service: boolean; days: number }>(
       `select r.id, r.truck_id, t.unit_no, r.title, r.kind, r.opened_on::text, s.name shop, r.cost_cents, r.out_of_service, current_date - r.opened_on days
          from service_records r join trucks t on t.id = r.truck_id left join shops s on s.id = r.shop_id
         where r.closed_on is null and ($1::bigint is null or r.truck_id = $1) order by r.opened_on`, [truck]),
     history: await q<MaintHistoryRow>(
-      `select r.id, t.unit_no, r.title, r.kind, r.opened_on::text, r.closed_on::text, s.name shop, r.cost_cents, r.odometer
+      `select r.id, t.unit_no, r.title, r.kind, r.opened_on::text, r.closed_on::text, s.name shop, r.cost_cents, r.odometer::float8
          from service_records r join trucks t on t.id = r.truck_id left join shops s on s.id = r.shop_id
         where r.closed_on is not null and ($1::bigint is null or r.truck_id = $1) order by r.closed_on desc limit 60`, [truck]),
     costs: await q<MaintCostRow>(
@@ -35,7 +37,7 @@ export default async function Maintenance(props: PageProps<"/maintenance">) {
               coalesce(sum(case when r.out_of_service then coalesce(r.closed_on, current_date) - r.opened_on end), 0)::int down_days
          from trucks t left join service_records r on r.truck_id = t.id and r.opened_on > current_date - 365
         where t.active group by 1, 2 order by 3 desc`),
-    trucks: await q<{ id: number; unit_no: string; odometer: number | null }>("select id, unit_no, odometer from trucks where active order by unit_no"),
+    trucks: await q<{ id: number; unit_no: string; odometer: number | null }>("select id, unit_no, odometer::float8 from trucks where active order by unit_no"),
     plans: await q<{ id: number; label: string }>("select p.id, t.unit_no || ' · ' || p.title label from maintenance_plans p join trucks t on t.id = p.truck_id where p.active order by 2"),
     shops: await q<{ id: number; name: string }>("select id, name from shops where active order by name"),
   }), "maintenance.view", "fleet.view");

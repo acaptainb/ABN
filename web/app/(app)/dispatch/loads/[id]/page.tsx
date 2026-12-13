@@ -8,14 +8,16 @@ import { PageHeader } from "@/components/PageHeader";
 import { DocsPanel } from "@/components/DocsPanel";
 import { LoadForm } from "../../LoadForm";
 import { loadFormOptions } from "../../options";
-import { addLoadExpense, addLoadNote, dropLoadExpense, saveLoad, setLoadStatus, stopTime } from "../../actions";
+import { addLoadExpense, addLoadNote, dropLoadExpense, saveLoad, setLoadStatus, stopTime, togglePodFlags } from "../../actions";
 
 type Load = {
   id: number; load_number: string | null; trip_id: string | null; source: string; batch_id: number | null; dispatch_status: LoadStatus;
   customer_id: number | null; customer: string | null; entity_id: number; entity: string; truck_id: number | null; unit_no: string | null;
-  person_id: number | null; driver: string | null; revenue_cents: number; loaded_miles: number | null; equipment: string | null;
-  weight_lbs: number | null; commodity: string | null; instructions: string | null; reference_numbers: string | null; status: string;
-  dispatcher: string | null; delivered_at: Date | null;
+  person_id: number | null; driver: string | null; revenue_cents: number; loaded_miles: number | null; route_miles: number | null;
+  equipment: string | null; weight_lbs: number | null; commodity: string | null; instructions: string | null; reference_numbers: string | null;
+  status: string; dispatcher: string | null; delivered_at: Date | null;
+  reefer_temp_f: number | null; reefer_mode: string | null; precool_required: boolean; seal_number: string | null;
+  pod_verified: boolean; pod_hold_pay: boolean; rate_con_cents: number | null; short_pay_reason: string | null;
 };
 type Stop = { late: boolean; id: number; seq: number; kind: string; facility: string | null; address: string | null; city: string; state: string; zip: string | null;
   appt_start: Date | null; appt_end: Date | null; arrived_at: Date | null; departed_at: Date | null; arrival_source: string | null; notes: string | null };
@@ -26,7 +28,12 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
   const sp = await props.searchParams;
   const d = await db(async (q, u) => {
     const [l] = await q<Load>(
-      `select l.*, c.name customer, e.short_name entity, t.unit_no, p.full_name driver, us.name dispatcher
+      `select l.id, l.load_number, l.trip_id, l.source, l.batch_id, l.dispatch_status, l.customer_id, l.entity_id,
+              l.truck_id, l.person_id, l.revenue_cents, l.loaded_miles::float8, l.route_miles::float8,
+              l.equipment, l.weight_lbs::float8, l.commodity, l.instructions, l.reference_numbers, l.status, l.delivered_at,
+              l.reefer_temp_f, l.reefer_mode, l.precool_required, l.seal_number, l.pod_verified, l.pod_hold_pay,
+              l.rate_con_cents, l.short_pay_reason,
+              c.name customer, e.short_name entity, t.unit_no, p.full_name driver, us.name dispatcher
          from loads l join entities e on e.id = l.entity_id left join customers c on c.id = l.customer_id
          left join trucks t on t.id = l.truck_id left join people p on p.id = l.person_id left join users us on us.id = l.dispatcher_id
         where l.id = $1`, [id]);
@@ -40,7 +47,9 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
       pay: await q<{ pay_cents: number; fuel_share_cents: number; expense_cents: number; revenue_status: string }>(
         "select pay_cents, fuel_share_cents, expense_cents, revenue_status from load_profit where load_id = $1", [id]),
       suggest: ["new", "available", "assigned", "on_hold"].includes(l.dispatch_status) && has(u, "dispatch.view")
-        ? await q<Suggestion>("select * from app.suggest_trucks($1)", [id]) : [],
+        ? await q<Suggestion>(
+            `select truck_id, unit_no, drivers, person_id, from_where, from_source, empty_miles::float8, eta_pickup, can_make_it, blockers, warnings, profit_per_day_cents
+               from app.suggest_trucks($1)`, [id]) : [],
       expenses: await q<{ id: number; kind: string; amount_cents: number; paid_by: string; billable: boolean; reimburse: boolean; note: string | null }>(
         "select id, kind, amount_cents, paid_by, billable, reimburse, note from load_expenses where load_id = $1 order by id", [id]),
     };
@@ -63,6 +72,9 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
           load_number: l.load_number ?? l.trip_id ?? "", customer_id: l.customer_id, entity_id: l.entity_id, truck_id: l.truck_id, person_id: l.person_id,
           rate: (l.revenue_cents / 100).toFixed(2), equipment: l.equipment ?? "", weight_lbs: l.weight_lbs?.toString() ?? "", commodity: l.commodity ?? "",
           instructions: l.instructions ?? "", reference_numbers: l.reference_numbers ?? "", loaded_miles: l.loaded_miles?.toString() ?? "",
+          reefer_temp_f: l.reefer_temp_f?.toString() ?? "", reefer_mode: l.reefer_mode ?? "", precool_required: l.precool_required,
+          seal_number: l.seal_number ?? "", rate_con: l.rate_con_cents != null ? (l.rate_con_cents / 100).toFixed(2) : "",
+          short_pay_reason: l.short_pay_reason ?? "", pod_hold_pay: l.pod_hold_pay, pod_verified: l.pod_verified,
           stops: d.stops.map((x) => ({ kind: x.kind, facility: x.facility ?? "", address: x.address ?? "", city: x.city, state: x.state, zip: x.zip ?? "",
             appt_start: toLocalInput(x.appt_start), appt_end: toLocalInput(x.appt_end), notes: x.notes ?? "" })),
         }} />
@@ -73,10 +85,11 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
   return (
     <>
       <PageHeader title={`Load ${l.load_number ?? l.trip_id}`} showFilters={false}>
-        <span className={`badge ${statusTone(l.dispatch_status)}`} style={{ fontSize: 13, padding: "4px 12px" }}>{STATUS_LABEL[l.dispatch_status]}</span>
+        <span className={`badge ${statusTone(l.dispatch_status)}`} style={{ fontSize: 12, padding: "4px 10px" }}>{STATUS_LABEL[l.dispatch_status]}</span>
+        {l.pod_verified ? <span className="badge ok">POD verified</span> : l.pod_hold_pay ? <span className="badge warn">Hold: Missing POD</span> : null}
         {canEdit && <Link className="btn" href={`/dispatch/loads/${id}?edit=1`}>Edit</Link>}
       </PageHeader>
-      <p className="muted" style={{ marginTop: -8 }}>
+      <p className="muted small" style={{ marginTop: -8, marginBottom: 12 }}>
         <Link href="/dispatch">Dispatch</Link> / {l.customer ?? "No customer"} · {l.entity} · {l.source === "dispatch" ? `entered by ${l.dispatcher ?? "dispatch"}` : `imported (${l.source})`}
       </p>
       {sp.error && <div className="error" style={{ marginBottom: 12 }}>{String(sp.error)}</div>}
@@ -85,19 +98,24 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
       <div className="grid g-wide">
         <div className="stack">
           <div className="panel">
-            <div className="panel-head"><h2>Route</h2><span className="muted small">{num(l.loaded_miles)} loaded mi</span></div>
-            {d.stops.length === 0 ? <p className="muted">No stops recorded{l.batch_id ? " (imported load)" : ""}.</p> : (
+            <div className="panel-head">
+              <h2>Route</h2>
+              <span className="muted small font-mono">
+                {num(l.loaded_miles)} loaded mi{l.route_miles != null ? ` · ${num(l.route_miles, 1)} Valhalla truck mi` : ""}
+              </span>
+            </div>
+            {d.stops.length === 0 ? <p className="muted small">No stops recorded{l.batch_id ? " (imported load)" : ""}.</p> : (
               <div className="stack" style={{ gap: 0 }}>
                 {d.stops.map((st, i) => (
                   <div key={st.id} className="row" style={{ alignItems: "flex-start", gap: 14, padding: "12px 0", borderTop: i ? "1px solid var(--line)" : 0 }}>
                     <span className={`dot-status ${st.departed_at ? "green" : st.arrived_at ? "cyan" : late(st) ? "orange" : ""}`} style={{ marginTop: 6 }} />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div><b style={{ textTransform: "capitalize" }}>{st.kind}</b> · {st.facility ?? ""} <span className="muted">{[st.address, `${st.city}, ${st.state}`, st.zip].filter(Boolean).join(" · ")}</span></div>
-                      <div className="small muted">
-                        Appointment {st.appt_start ? dateTime(st.appt_start) : "not set"}{st.appt_end ? ` – ${dateTime(st.appt_end)}` : ""}
+                      <div className="small muted font-mono">
+                        Appt {st.appt_start ? dateTime(st.appt_start) : "not set"}{st.appt_end ? ` – ${dateTime(st.appt_end)}` : ""}
                         {late(st) && <span className="neg"> · late, not arrived</span>}
                       </div>
-                      <div className="small">
+                      <div className="small font-mono">
                         {st.arrived_at && <>Arrived {dateTime(st.arrived_at)} <span className="faint">({st.arrival_source})</span></>}
                         {st.departed_at && <> · Left {dateTime(st.departed_at)}</>}
                       </div>
@@ -118,13 +136,20 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
           {d.suggest.length > 0 && <Suggestions loadId={id} rows={d.suggest} canEdit={canEdit} currentTruck={l.truck_id} />}
 
           <div className="panel">
-            <h2>Details</h2>
+            <h2>Details &amp; Cold-Chain</h2>
             <dl className="kv mt">
-              <dt>Truck</dt><dd>{l.truck_id ? <Link href={`/trucks/${l.truck_id}`}>{l.unit_no}</Link> : <span className="neg">not assigned</span>}</dd>
+              <dt>Truck</dt><dd>{l.truck_id ? <Link href={`/trucks/${l.truck_id}`} className="font-mono">{l.unit_no}</Link> : <span className="neg">not assigned</span>}</dd>
               <dt>Driver</dt><dd>{l.person_id ? <Link href={`/people/${l.person_id}`}>{l.driver}</Link> : <span className="neg">not assigned</span>}</dd>
               <dt>Equipment</dt><dd>{l.equipment ?? "—"}</dd>
+              <dt>Reefer</dt>
+              <dd className="font-mono">
+                {l.reefer_temp_f != null ? `${l.reefer_temp_f}°F` : "—"}
+                {l.reefer_mode ? ` · ${l.reefer_mode}` : ""}
+                {l.precool_required ? " · precool req." : ""}
+              </dd>
+              <dt>Seal #</dt><dd className="mono">{l.seal_number ?? "—"}</dd>
               <dt>Commodity / weight</dt><dd>{l.commodity ?? "—"}{l.weight_lbs ? ` · ${num(l.weight_lbs)} lbs` : ""}</dd>
-              <dt>References</dt><dd>{l.reference_numbers ?? "—"}</dd>
+              <dt>References</dt><dd className="mono">{l.reference_numbers ?? "—"}</dd>
               <dt>Instructions</dt><dd style={{ whiteSpace: "pre-wrap" }}>{l.instructions ?? "—"}</dd>
             </dl>
           </div>
@@ -135,7 +160,7 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
         <div className="stack">
           {canEdit && (
             <div className="panel">
-              <h2>Status</h2>
+              <h2>Status &amp; POD Gate</h2>
               {next && (
                 <form action={setLoadStatus.bind(null, id)} className="mt">
                   <input type="hidden" name="status" value={next} />
@@ -152,20 +177,46 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
                 <input name="note" placeholder="Note (optional) — e.g. reason for hold" />
                 <label className="check small muted"><input type="checkbox" name="paid_cancel" /> If cancelling: still paid (TONU / cancellation fee)</label>
               </form>
+              <div className="row mt" style={{ borderTop: "1px solid var(--line)", paddingTop: 10 }}>
+                <form action={togglePodFlags.bind(null, id)} style={{ flex: 1 }}>
+                  <input type="hidden" name="field" value="pod_verified" />
+                  <input type="hidden" name="value" value={String(!l.pod_verified)} />
+                  <button className={`small w-full justify-center ${l.pod_verified ? "" : "primary"}`}>
+                    {l.pod_verified ? "Clear POD verified" : "Verify signed POD"}
+                  </button>
+                </form>
+                <form action={togglePodFlags.bind(null, id)} style={{ flex: 1 }}>
+                  <input type="hidden" name="field" value="pod_hold_pay" />
+                  <input type="hidden" name="value" value={String(!l.pod_hold_pay)} />
+                  <button className="small w-full justify-center">
+                    {l.pod_hold_pay ? "Release POD pay hold" : "Hold pay on POD"}
+                  </button>
+                </form>
+              </div>
             </div>
           )}
           <div className="panel">
             <h2>Money</h2>
             <table className="mt"><tbody>
               <tr><td className="muted">Rate</td><td className="num"><b>{moneyExact(l.revenue_cents)}</b></td></tr>
+              {l.rate_con_cents != null && (
+                <tr>
+                  <td className="muted">Rate con</td>
+                  <td className={`num ${l.rate_con_cents > l.revenue_cents ? "neg" : ""}`}>
+                    {moneyExact(l.rate_con_cents)}
+                    {l.rate_con_cents > l.revenue_cents && <span className="small"> (short {moneyExact(l.rate_con_cents - l.revenue_cents)})</span>}
+                  </td>
+                </tr>
+              )}
+              {l.short_pay_reason && <tr><td className="muted">Short-pay reason</td><td className="small neg" style={{ textAlign: "right" }}>{l.short_pay_reason}</td></tr>}
               {l.loaded_miles ? <tr><td className="muted">Rate per loaded mile</td><td className="num">{money(l.revenue_cents / Number(l.loaded_miles))}</td></tr> : null}
               {lp && <>
-                <tr><td className="muted">Driver/owner pay (by pay terms)</td><td className="num">−{moneyExact(lp.pay_cents)}</td></tr>
+                <tr><td className="muted">Driver/owner pay</td><td className="num">−{moneyExact(lp.pay_cents)}</td></tr>
                 <tr><td className="muted">Load expenses</td><td className="num">−{moneyExact(lp.expense_cents)}</td></tr>
-                <tr><td className="muted">Fuel share (truck&apos;s month, by miles)</td><td className="num">−{moneyExact(lp.fuel_share_cents)}</td></tr>
+                <tr><td className="muted">Fuel share (truck&apos;s month)</td><td className="num">−{moneyExact(lp.fuel_share_cents)}</td></tr>
                 <tr><td><b>Load profit</b></td><td className={`num ${profit != null && profit < 0 ? "neg" : "pos"}`}><b>{moneyExact(profit)}</b></td></tr>
               </>}
-              <tr><td className="muted">Revenue</td><td className="num"><span className={`badge ${lp?.revenue_status === "final" ? "ok" : lp?.revenue_status === "pending" ? "med" : "info"}`}>{lp?.revenue_status ?? "—"}</span></td></tr>
+              <tr><td className="muted">Revenue status</td><td className="num"><span className={`badge ${lp?.revenue_status === "final" ? "ok" : lp?.revenue_status === "pending" ? "med" : "info"}`}>{lp?.revenue_status ?? "—"}</span></td></tr>
             </tbody></table>
             <p className="small faint mt">Estimated until delivered · pending until the customer pays · final when paid.</p>
           </div>
@@ -205,7 +256,7 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
             <div className="stack mt" style={{ gap: 10 }}>
               {d.events.map((e, i) => (
                 <div key={i} className="small">
-                  <div className="muted">{dateTime(e.ts)} · {e.name ?? e.source}</div>
+                  <div className="muted font-mono">{dateTime(e.ts)} · {e.name ?? e.source}</div>
                   <div>
                     {e.kind === "status" ? <>Status → <b>{STATUS_LABEL[e.to_status as LoadStatus] ?? e.to_status}</b>{e.body ? ` — ${e.body}` : ""}</> : e.body}
                   </div>

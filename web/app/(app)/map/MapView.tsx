@@ -5,6 +5,7 @@ import Link from "next/link";
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { LiveTruck } from "@/lib/fleet-live";
+import { parseRoutePolyline } from "./polyline";
 
 // MapLibre v6 runs map rendering work in a web worker; let the bundler emit it as an asset.
 maplibregl.setWorkerUrl(new URL("maplibre-gl/dist/maplibre-gl-worker.mjs", import.meta.url).toString());
@@ -173,6 +174,7 @@ export function MapView({
   detentions = [],
   alerts = [],
   driversByTruck = {},
+  routePolylines = {},
   kpis,
 }: {
   trucks: LiveTruck[];
@@ -186,6 +188,7 @@ export function MapView({
   detentions?: MapDetention[];
   alerts?: MapAlertItem[];
   driversByTruck?: Record<number, MapDriverMeta>;
+  routePolylines?: Record<number, string>;
   kpis?: MapKpis;
 }) {
   const el = useRef<HTMLDivElement>(null);
@@ -302,18 +305,22 @@ export function MapView({
       "routes",
       fc(
         withPos
-          .filter((t) => t.stop_lat != null)
-          .map((t) => ({
-            type: "Feature",
-            geometry: {
-              type: "LineString",
-              coordinates: [
-                [Number(t.lon), Number(t.lat)],
-                [Number(t.stop_lon), Number(t.stop_lat)],
-              ],
-            },
-            properties: { color: RISK_COLOR[t.stop_risk ?? "ok"] ?? RISK_COLOR.ok },
-          })),
+          .filter((t) => t.stop_lat != null || (t.load_id && routePolylines[t.load_id]))
+          .map((t) => {
+            const decoded = t.load_id ? parseRoutePolyline(routePolylines[t.load_id]) : [];
+            const coords =
+              decoded.length >= 2
+                ? decoded
+                : [
+                    [Number(t.lon), Number(t.lat)],
+                    [Number(t.stop_lon), Number(t.stop_lat)],
+                  ];
+            return {
+              type: "Feature" as const,
+              geometry: { type: "LineString" as const, coordinates: coords },
+              properties: { color: RISK_COLOR[t.stop_risk ?? "ok"] ?? RISK_COLOR.ok },
+            };
+          }),
       ),
     );
 
@@ -460,7 +467,7 @@ export function MapView({
     m.setLayoutProperty("routes", "visibility", showRoutes ? "visible" : "none");
     m.setLayoutProperty("stops", "visibility", showRoutes ? "visible" : "none");
     m.setLayoutProperty("fraud-arcs", "visibility", showFraudArcs ? "visible" : "none");
-  }, [ready, visible, fills, showFills, showRoutes, showFraudArcs, trail, replay, fraudArcs]);
+  }, [ready, visible, fills, showFills, showRoutes, showFraudArcs, trail, replay, fraudArcs, routePolylines]);
 
   // HTML Truck Markers + 24px circular Driver Avatar + click Popover
   useEffect(() => {

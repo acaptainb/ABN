@@ -16,13 +16,20 @@ export default async function MapPage(props: PageProps<"/map">) {
     const entities = await entitiesQ(q);
     const trucks = await liveTrucksQ(q, { month: f.month, entityId: f.entityId });
     const fills = await q<{ id: number; lat: number; lon: number; unit_no: string | null; ts: Date; merchant: string | null; gallons: number | null; amount_cents: number; product: string; flagged: boolean }>(
-      `select f.id, f.lat, f.lon, t.unit_no, f.ts, f.merchant, f.gallons, f.amount_cents, f.product,
+      `select f.id, f.lat::float8, f.lon::float8, t.unit_no, f.ts, f.merchant, f.gallons::float8, f.amount_cents, f.product,
               exists (select 1 from alerts a where a.evidence->'fuel_tx_ids' @> to_jsonb(f.id)) flagged
          from fuel_tx f left join trucks t on t.id = f.truck_id
         where f.lat is not null and f.ts >= $1::date and f.ts < ($2::date + 1) and ($3::bigint is null or t.entity_id = $3)
         limit 5000`,
       [f.month, f.monthEnd, f.entityId],
     );
+    const loadIds = trucks.map((t) => t.load_id).filter((id): id is number => id != null);
+    const polyRows = loadIds.length
+      ? await q<{ id: number; route_polyline: string }>(
+          "select id, route_polyline from loads where id = any($1) and route_polyline is not null",
+          [loadIds],
+        )
+      : [];
 
     const canAlerts = has(u, "alerts.view");
     const alertsRaw = canAlerts
@@ -88,8 +95,11 @@ export default async function MapPage(props: PageProps<"/map">) {
         )
       : [{ n: 0, c: 0 }];
 
-    return { entities, trucks, fills, alertsRaw, detentions, driverRows, pnl, onTime, leak };
+    return { entities, trucks, fills, polyRows, alertsRaw, detentions, driverRows, pnl, onTime, leak };
   }, "fleet.view", "dispatch.view");
+
+  const routePolylines: Record<number, string> = {};
+  for (const r of d.polyRows) routePolylines[r.id] = r.route_polyline;
 
   const fraudArcs: MapFraudArc[] = [];
   const alerts: MapAlertItem[] = d.alertsRaw.map((a) => {
@@ -169,6 +179,7 @@ export default async function MapPage(props: PageProps<"/map">) {
         detentions={d.detentions}
         alerts={alerts}
         driversByTruck={driversByTruck}
+        routePolylines={routePolylines}
         kpis={kpis}
       />
     </>

@@ -17,7 +17,7 @@ export default async function Trucks(props: PageProps<"/trucks">) {
               (select count(*)::int from expirations x where x.kind = 'truck' and x.ref_id = t.id and x.expires_on <= current_date + 30) expiring,
               (select string_agg(p.full_name, ' & ' order by a.seat) from truck_assignments a join people p on p.id = a.person_id
                 where a.truck_id = t.id and $2::date between a.start_date and coalesce(a.end_date,'infinity')) people,
-              m.gross_cents, m.truck_net_cents, m.overhead_share_cents, m.miles, m.mpg, m.loaded_pct,
+              m.gross_cents, m.truck_net_cents, m.overhead_share_cents, m.miles::float8, m.mpg::float8, m.loaded_pct::float8,
               (select array_agg(coalesce(x.truck_net_cents,0) order by g.mm)
                  from generate_series(($1::date - interval '5 months'), $1::date, interval '1 month') g(mm)
                  left join truck_month_pnl x on x.truck_id = t.id and x.month = g.mm::date) trend,

@@ -8,6 +8,8 @@ export type StopIn = { kind: string; facility: string; address: string; city: st
 export type LoadIn = {
   load_number: string; customer_id: number | null; entity_id: number | null; truck_id: number | null; person_id: number | null;
   rate: string; equipment: string; weight_lbs: string; commodity: string; instructions: string; reference_numbers: string; loaded_miles: string;
+  reefer_temp_f?: string; reefer_mode?: string; precool_required?: boolean; seal_number?: string;
+  rate_con?: string; short_pay_reason?: string; pod_hold_pay?: boolean; pod_verified?: boolean;
   stops: StopIn[];
 };
 
@@ -57,12 +59,32 @@ export function LoadForm({
       </div>
 
       <div className="panel">
+        <div className="panel-head"><h2>Reefer, Rate Con &amp; Pay Protection</h2><span className="muted small">Optional cold-chain, seal, and POD hold controls</span></div>
+        <div className="form mt">
+          <div className="field"><label htmlFor="reefer_temp_f">Reefer temp (°F)</label><input id="reefer_temp_f" name="reefer_temp_f" inputMode="numeric" placeholder="e.g. 34 or -10" defaultValue={initial?.reefer_temp_f} /></div>
+          <div className="field"><label htmlFor="reefer_mode">Reefer mode</label>
+            <select id="reefer_mode" name="reefer_mode" defaultValue={initial?.reefer_mode ?? ""}>
+              <option value="">Not reefer / N/A</option>
+              <option value="continuous">Continuous</option>
+              <option value="cycle">Start-stop cycle</option>
+            </select>
+          </div>
+          <div className="field"><label htmlFor="seal_number">Seal number</label><input id="seal_number" name="seal_number" placeholder="Trailer seal #" defaultValue={initial?.seal_number} /></div>
+          <div className="field"><label htmlFor="rate_con">Original rate con ($)</label><input id="rate_con" name="rate_con" inputMode="decimal" placeholder="If different from final rate" defaultValue={initial?.rate_con} /></div>
+          <div className="field full"><label htmlFor="short_pay_reason">Short-pay reason (if paid below rate con)</label><input id="short_pay_reason" name="short_pay_reason" placeholder="e.g. Late fee, missing lumper receipt, OS&D claim…" defaultValue={initial?.short_pay_reason} /></div>
+          <div className="field"><label className="check small"><input type="checkbox" name="precool_required" defaultChecked={Boolean(initial?.precool_required)} /> Pre-cool required before loading</label></div>
+          <div className="field"><label className="check small"><input type="checkbox" name="pod_hold_pay" defaultChecked={Boolean(initial?.pod_hold_pay)} /> Hold driver pay until signed POD verified</label></div>
+          <div className="field"><label className="check small"><input type="checkbox" name="pod_verified" defaultChecked={Boolean(initial?.pod_verified)} /> Signed POD verified</label></div>
+        </div>
+      </div>
+
+      <div className="panel">
         <div className="panel-head"><h2>Stops</h2><span className="muted small">Times are company time (Central)</span></div>
         <div className="stack">
           {stops.map((x, i) => (
-            <div key={i} style={{ border: "1px solid var(--line)", borderRadius: 12, padding: 12 }}>
+            <div key={i} style={{ border: "1px solid var(--line)", borderRadius: 8, padding: 12 }}>
               <div className="row" style={{ marginBottom: 10 }}>
-                <span className="badge info">#{i + 1}</span>
+                <span className="badge info font-mono">#{i + 1}</span>
                 <select name="stop_kind" value={x.kind} onChange={(e) => set(i, "kind", e.target.value)} aria-label="Stop type">
                   <option value="pickup">Pickup</option><option value="delivery">Delivery</option><option value="stop">Other stop</option>
                 </select>

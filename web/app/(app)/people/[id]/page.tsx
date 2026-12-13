@@ -4,8 +4,9 @@ import { db, has } from "@/lib/auth";
 import { href } from "@/lib/filters";
 import { money, moneyExact, date, signClass } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
-import { addLedgerEntry } from "../actions";
+import { addLedgerEntry, createPersonTelegramCode, unlinkPersonTelegram } from "../actions";
 import { DocsPanel } from "@/components/DocsPanel";
+import { TelegramPairCard, type TelegramLinkRow } from "@/components/TelegramPairCard";
 
 export default async function PersonPage(props: PageProps<"/people/[id]">) {
   const { id } = await props.params;
@@ -24,7 +25,7 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
         `select a.id, t.id truck_id, t.unit_no, a.seat, pt.label || ' ' || pt.percent || '%' tier, a.start_date, a.end_date from truck_assignments a
            join trucks t on t.id = a.truck_id join pay_tiers pt on pt.id = a.pay_tier_id where a.person_id = $1 order by a.start_date desc`, [id]),
       overrides: await q<{ id: number; percent: number; start_date: string; end_date: string | null; reason: string }>(
-        "select id, percent, start_date, end_date, reason from person_pay_overrides where person_id = $1 order by start_date desc", [id]),
+        "select id, percent::float8, start_date, end_date, reason from person_pay_overrides where person_id = $1 order by start_date desc", [id]),
       settlements: money_ok ? await q<{ id: number; period_start: string; period_end: string; gross_cents: number; pay_cents: number; deductions_cents: number; net_cents: number; status: string }>(
         "select id, period_start, period_end, gross_cents, pay_cents, deductions_cents, net_cents, status from settlements where person_id = $1 order by period_end desc limit 52", [id]) : [],
       ledger: money_ok ? await q<{ id: number; ts: string; type: string; amount_cents: number; note: string | null; balance_cents: number; settlement_id: number | null }>(
@@ -32,10 +33,19 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
       cards: await q<{ id: number; provider: string; last4: string; status: string }>("select id, provider, last4, status from fuel_cards where person_id = $1", [id]),
       alerts: has(u, "alerts.view") ? await q<{ id: number; rule_code: string; severity: string; title: string; status: string }>(
         "select id, rule_code, severity, title, status from alerts where person_id = $1 order by created_at desc limit 30", [id]) : [],
+      telegramLinks: await q<{ id: number; username: string | null; first_name: string | null; language: string; linked_at: Date; last_seen_at: Date | null }>(
+        "select id, username, first_name, language, linked_at, last_seen_at from telegram_links where person_id = $1 and active order by linked_at desc",
+        [id],
+      ),
     };
   }, "drivers.view");
   if (!d) notFound();
   const { p } = d;
+  const tgLinks: TelegramLinkRow[] = d.telegramLinks.map((l) => ({
+    ...l,
+    linked_at: l.linked_at.toISOString(),
+    last_seen_at: l.last_seen_at ? l.last_seen_at.toISOString() : null,
+  }));
   const balance = d.ledger[0]?.balance_cents ?? 0;
   const tabs: [string, string][] = [["overview", "Overview"], ...(d.money_ok ? [["settlements", `Settlements (${d.settlements.length})`], ["ledger", "Ledger"]] as [string, string][] : []), ["docs", "Documents"], ["alerts", `Alerts (${d.alerts.length})`]];
   const today = new Date().toISOString().slice(0, 10);
@@ -85,6 +95,13 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
             {d.cards.length === 0 ? <p className="muted">None in their name.</p> : <p>{d.cards.map((c) => `${c.provider} ····${c.last4} (${c.status})`).join(", ")}</p>}
             {p.notes && <><h2 className="mt">Notes</h2><p className="muted">{p.notes}</p></>}
           </div>
+          <TelegramPairCard
+            links={tgLinks}
+            personId={p.id}
+            canManage={has(d.u, "drivers.edit", "employees.edit")}
+            createOfficeCode={createPersonTelegramCode}
+            unlinkOffice={unlinkPersonTelegram}
+          />
         </div>
       )}
 

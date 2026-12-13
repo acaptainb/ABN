@@ -14,14 +14,14 @@ export async function liveTrucksQ(q: Q, opts: { month?: string; entityId?: numbe
   const rows = await q<LiveTruck & { ts: Date | null; stop_eta: Date | null; stop_appt: Date | null }>(
     `select t.id, t.unit_no, e.short_name,
             ${opts.month ? "p.truck_net_cents - coalesce(p.overhead_share_cents,0)" : "null::bigint"} net_cents,
-            t.gps_device_id, lp.lat, lp.lon, lp.ts, lp.speed_mph, lp.heading,
+            t.gps_device_id, lp.lat::float8 lat, lp.lon::float8 lon, lp.ts, lp.speed_mph::float8 speed_mph, lp.heading::float8 heading,
             floor(extract(epoch from now() - lp.ts) / 60)::int age_min,
             case when lp.ts is null then 'none'
                  when lp.ts < now() - make_interval(mins => app.setting_num(t.org_id, 'gps_silent_minutes', 30)::int) then 'silent'
                  when ns.arrived_at is not null then 'at_stop'
                  when coalesce(lp.speed_mph, 0) >= 5 then 'moving' else 'stopped' end state,
             ts.drivers, ts.active_load_id load_id, ts.load_number, ts.dispatch_status,
-            ns.kind stop_kind, ns.city stop_city, ns.state stop_state, ns.lat stop_lat, ns.lon stop_lon, ns.eta stop_eta, ns.risk stop_risk,
+            ns.kind stop_kind, ns.city stop_city, ns.state stop_state, ns.lat::float8 stop_lat, ns.lon::float8 stop_lon, ns.eta stop_eta, ns.risk stop_risk,
             coalesce(ns.appt_end, ns.appt_start) stop_appt
        from trucks t join entities e on e.id = t.entity_id
        left join truck_status_now ts on ts.truck_id = t.id
