@@ -11,5 +11,6 @@ export const NOTIFICATION_KINDS: Record<string, string> = {
   alerts: "New money-leak alerts",
   load_assigned: "My new loads (drivers)",
   insight: "Insights (unusual costs, MPG drops, losing lanes, idle trucks…)",
+  report: "Scheduled reports (daily operations, weekly money, month close, IFTA)",
   driver_message: "Messages and paperwork from drivers",
 };

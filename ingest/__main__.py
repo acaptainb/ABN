@@ -73,6 +73,9 @@ def main(argv=None) -> int:
     bp.add_argument("--invoice-id", type=int, required=True)
     bp.add_argument("--out")
     bp.add_argument("--draft", action="store_true")
+    rp = sub.add_parser("report")
+    rp.add_argument("--id", type=int, required=True)
+    rp.add_argument("--out", required=True)
     sub.add_parser("worker")
     sub.add_parser("telegram")      # the Telegram bot alone (the worker runs it too)
     sub.add_parser("ai-queue")      # run queued AI jobs now
@@ -116,6 +119,9 @@ def main(argv=None) -> int:
             elif a.cmd == "billing-packet":
                 from .billing import run as billing
                 out = billing(conn, a.invoice_id, a.out, a.draft)
+            elif a.cmd == "report":
+                from .reports import to_file
+                out = to_file(conn, a.id, a.out)
             elif a.cmd == "read-doc":       # queue it for the local AI (one job at a time)
                 row = conn.execute("insert into ai_jobs (kind, priority, payload) values ('read_doc', 1, jsonb_build_object('document_id', %s::bigint)) returning id",
                                    (a.id,)).fetchone()
