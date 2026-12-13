@@ -306,3 +306,46 @@ def test_bot_functions_need_the_worker(phone):
                 "select app.stop_tap(1,1,1,1,'arrived',null,null,'telegram')", "select * from telegram_outbox"):
         with pytest.raises(psycopg.Error), f.c.transaction():
             f.c.execute(sql)
+
+
+def company_hour(f, hour):
+    """Makes it this hour of the day for the company, whatever time the test runs."""
+    off = (hour - datetime.now(timezone.utc).hour + 12) % 24 - 12
+    f.c.execute("insert into settings (key, value) values ('timezone', %s) on conflict (org_id, key) do update set value = excluded.value", (f'"Etc/GMT{-off:+d}"',))
+
+
+def as_admin(f, sql, *a):
+    f.c.execute("reset role")
+    f.c.execute(sql, a)
+    f.c.execute("set local role abn_app")
+
+
+def test_driver_is_asked_for_the_pod(phone):
+    f = phone.f
+    phone.link(f.anna)
+    load, _ = add_load(f, "T42-1", status="delivered")
+    as_admin(f, "update loads set delivered_at = now() - interval '20 minutes' where id = %s", load)
+    company_hour(f, 12)
+    assert DRIVER not in phone.outbox()                                         # still at the dock
+    as_admin(f, "update loads set delivered_at = now() - interval '2 hours' where id = %s", load)
+    company_hour(f, 23)
+    assert DRIVER not in phone.outbox()                                         # drivers sleep
+    company_hour(f, 12)
+    assert "T42-1" in phone.outbox()[DRIVER] and DRIVER not in phone.outbox()   # once
+    as_admin(f, "update loads set delivered_at = now() - interval '20 hours' where id = %s", load)
+    assert DRIVER not in phone.outbox()                                         # the first one was just now
+    as_admin(f, "update telegram_outbox set created_at = now() - interval '18 hours' where dedupe_key = 'pod:' || %s", load)
+    second = phone.outbox()[DRIVER]
+    assert "T42-1" in second and DRIVER not in phone.outbox()
+
+
+def test_no_pod_reminder_once_the_paper_is_there(phone):
+    f = phone.f
+    phone.link(f.anna)
+    company_hour(f, 12)
+    load, _ = add_load(f, "T42-2", status="delivered")
+    as_admin(f, "update loads set delivered_at = now() - interval '2 hours' where id = %s", load)
+    f.c.execute("select app.telegram_pod_reminders()")                          # waiting to be sent…
+    f.c.execute("""insert into documents (category, doc_type, title, file_name, mime, size_bytes, sha256, stored_path, load_id)
+                   values ('load', 'pod', 'p', 'p.jpg', 'image/jpeg', 1, 'x', 'x', %s)""", (load,))
+    assert DRIVER not in phone.outbox()                                         # …and the photo came in first

@@ -78,6 +78,10 @@ T = {
     "arrived_ok": {"tg": "📍 Расидан сабт шуд", "en": "📍 Arrival saved"},
     "departed_ok": {"tg": "🚚 Рафтан сабт шуд", "en": "🚚 Departure saved"},
     "already": {"tg": "Аллакай сабт шудааст", "en": "Already saved"},
+    "pod_needed": {"tg": "📄 Бори {ref} расонида шуд. Лутфан акси BOL/POD-и имзошударо ба ин ҷо фиристед.",
+                   "en": "📄 Load {ref} is delivered. Please send a photo of the signed BOL/POD here."},
+    "pod_again": {"tg": "📄 Барои бори {ref} ҳанӯз BOL/POD-и имзошуда нест. Бе он ҳисобнома фиристодан мумкин нест. Лутфан аксашро фиристед.",
+                  "en": "📄 We still have no signed BOL/POD for load {ref}. Without it the load can't be invoiced. Please send a photo."},
     "new_load": {"tg": "🆕 Бори нав", "en": "🆕 New load"},
     "detention": {"tg": "⏱ Вақти ройгон дар {place} баъди 15 дақиқа тамом мешавад (бори {ref}).\nЛутфан дар BOL вақти омадан ва рафтанро нависонед ва имзо гиред. Агар рафта бошед, тугмаро пахш кунед.",
                   "en": "⏱ Free time at {place} ends in 15 minutes (load {ref}).\nAsk them to write and sign your in and out times on the BOL. If you already left, tap the button."},
@@ -310,6 +314,11 @@ class App:
             over = datetime.now().astimezone() >= datetime.fromisoformat(d["since"]).astimezone() + _hours(d["free_hours"])
             text = t("detention_over" if over else "detention", lang, ref=d["ref"], place=d["facility"] or f"{d['city']}, {d['state']}")
             return text, stop_buttons({"id": d["stop_id"], "arrived_at": d["since"]})
+        if m["kind"] == "pod_needed":
+            d, me = m["data"], await self.db.me(m["chat_id"])
+            if any(x["id"] == d["load_id"] and x["has_pod"] for x in (me or {"loads": []})["loads"]):
+                return None                    # it came in while this was waiting
+            return t("pod_again" if d["again"] else "pod_needed", lang, ref=d["ref"]), None
         if m["kind"] == "load_assigned":
             me = await self.db.me(m["chat_id"])
             load = next((x for x in (me or {"loads": []})["loads"] if x["id"] == m["data"]["load_id"]), None)
@@ -323,6 +332,7 @@ class App:
     async def send_waiting(self) -> int:
         """One round of the outbox. Returns how many were sent."""
         await self.db.one("select app.telegram_fill_outbox()")
+        await self.db.one("select app.telegram_pod_reminders()")
         sent = 0
         for m in await self.db.rows("select * from app.telegram_take()"):
             error = None

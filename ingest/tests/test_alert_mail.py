@@ -51,6 +51,7 @@ def mail(db, monkeypatch):  # noqa: F811
     Smtp.sent, Smtp.fail, Smtp.refuse = [], False, False
     alert_mail._wait_until.clear()
     monkeypatch.setattr(smtplib, "SMTP_SSL", Smtp)
+    db.c.execute("delete from notifications")                     # whatever the app left in the scratch database
     db.c.execute("delete from mailboxes")
     db.c.execute("insert into mailboxes (address, app_password) values ('office@example.test', 'app-pass')")
     db.c.execute("select set_config('app.worker', '1', true)")
