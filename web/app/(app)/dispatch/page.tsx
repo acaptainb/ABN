@@ -84,6 +84,7 @@ export default async function Dispatch(props: PageProps<"/dispatch">) {
         allTrucks={d.trucks}
         drivers={d.drivers}
         canEdit={has(d.u, "dispatch.edit")}
+        isOwner={d.u.isOwner}
         shopCount={counts.shop}
         outCount={counts.out}
       />

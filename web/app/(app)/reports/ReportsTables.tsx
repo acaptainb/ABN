@@ -19,8 +19,8 @@ export type ProfitReportRow = {
   miles: number | null;
   est: number;
 };
-export type IftaRow = { state: string; miles: number; gallons: number };
-export type IftaEntityRow = { entity: string | null; usdot: string | null; state: string; miles: number; gallons: number };
+export type IftaRow = { state: string; miles: number; gallons: number; gps_miles: number };
+export type IftaEntityRow = { entity: string | null; usdot: string | null; state: string; miles: number; gallons: number; gps_miles: number };
 export type BridgeRow = {
   short_name: string;
   month: string;
@@ -50,7 +50,19 @@ export type BrokerScoreRow = {
   short_pay_loads: number;
   short_pay_cents: number;
 };
-export type YtdPayRow = { full_name: string; role: string; net_cents: number; n: number };
+export type YtdPayRow = {
+  company: string;
+  person_id: number;
+  full_name: string;
+  role: string;
+  employment_type: string | null;
+  address: string | null;
+  settlements: number;
+  pay_cents: number;
+  additions_cents: number;
+  deductions_cents: number;
+  net_cents: number;
+};
 export type UnmatchedLoadRow = { id: number; trip_id: string; pu_date: string; dispatched_name: string | null; revenue_cents: number; unit_no: string | null };
 export type OnTimeReportRow = {
   key: string;
@@ -269,13 +281,30 @@ export function IftaTable({ rows, fleetMpg }: { rows: IftaRow[]; fleetMpg: numbe
       {
         accessorKey: "state",
         header: "State",
-        cell: ({ row }) => <span className="font-mono font-semibold text-zinc-100">{row.original.state}</span>,
+        cell: ({ row }) => (
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono font-semibold text-zinc-100">{row.original.state}</span>
+            {row.original.state === "ZZ" && <Badge variant="neutral">outside US</Badge>}
+          </div>
+        ),
       },
       {
         accessorKey: "miles",
         header: "Miles",
         meta: { align: "right" },
-        cell: ({ row }) => <span className="font-mono tabular-nums">{Math.round(Number(row.original.miles)).toLocaleString()}</span>,
+        cell: ({ row }) => {
+          const gps = Number(row.original.gps_miles ?? 0);
+          return (
+            <div className="inline-flex items-center gap-1.5 justify-end">
+              <span className="font-mono tabular-nums">{Math.round(Number(row.original.miles)).toLocaleString()}</span>
+              {gps >= 0.5 && (
+                <Badge variant="sky" title={`${Math.round(gps).toLocaleString()} mi filled from GPS`}>
+                  {Math.round(gps) >= Math.round(Number(row.original.miles)) ? "from GPS" : `${Math.round(gps).toLocaleString()} from GPS`}
+                </Badge>
+              )}
+            </div>
+          );
+        },
       },
       {
         accessorKey: "gallons",
@@ -329,8 +358,34 @@ export function IftaEntityTable({ rows }: { rows: IftaEntityRow[] }) {
           </span>
         ),
       },
-      { accessorKey: "state", header: "State", cell: ({ row }) => <span className="font-mono font-semibold">{row.original.state}</span> },
-      { accessorKey: "miles", header: "Miles", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono tabular-nums">{Math.round(Number(row.original.miles)).toLocaleString()}</span> },
+      {
+        accessorKey: "state",
+        header: "State",
+        cell: ({ row }) => (
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono font-semibold">{row.original.state}</span>
+            {row.original.state === "ZZ" && <Badge variant="neutral">outside US</Badge>}
+          </div>
+        ),
+      },
+      {
+        accessorKey: "miles",
+        header: "Miles",
+        meta: { align: "right" },
+        cell: ({ row }) => {
+          const gps = Number(row.original.gps_miles ?? 0);
+          return (
+            <div className="inline-flex items-center gap-1.5 justify-end">
+              <span className="font-mono tabular-nums">{Math.round(Number(row.original.miles)).toLocaleString()}</span>
+              {gps >= 0.5 && (
+                <Badge variant="sky" title={`${Math.round(gps).toLocaleString()} mi filled from GPS`}>
+                  {Math.round(gps) >= Math.round(Number(row.original.miles)) ? "from GPS" : `${Math.round(gps).toLocaleString()} from GPS`}
+                </Badge>
+              )}
+            </div>
+          );
+        },
+      },
       { accessorKey: "gallons", header: "Tractor gal", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono tabular-nums">{Number(row.original.gallons).toFixed(1)}</span> },
     ],
     [],
@@ -456,14 +511,35 @@ export function BrokerScorecardTable({ rows }: { rows: BrokerScoreRow[] }) {
 export function YtdPayTable({ rows }: { rows: YtdPayRow[] }) {
   const columns = React.useMemo<ColumnDef<YtdPayRow>[]>(
     () => [
-      { accessorKey: "full_name", header: "Name", cell: ({ row }) => <span className="font-medium text-zinc-100">{row.original.full_name}</span> },
-      { accessorKey: "role", header: "Role", cell: ({ row }) => <Badge variant="neutral">{row.original.role}</Badge> },
-      { accessorKey: "n", header: "Settlements", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.n}</span> },
+      { accessorKey: "company", header: "Company", cell: ({ row }) => <span className="font-medium text-zinc-200">{row.original.company}</span> },
+      {
+        accessorKey: "full_name",
+        header: "Person",
+        cell: ({ row }) => {
+          const r = row.original;
+          return (
+            <div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <Link href={`/people/${r.person_id}`} className="font-medium text-blue-400 hover:underline">
+                  {r.full_name}
+                </Link>
+                <Badge variant="neutral">{r.role}</Badge>
+                {r.employment_type && <Badge variant="sky">{r.employment_type}</Badge>}
+              </div>
+              {r.address && <div className="text-[11px] text-zinc-500">{r.address}</div>}
+            </div>
+          );
+        },
+      },
+      { accessorKey: "settlements", header: "Settlements", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.settlements}</span> },
+      { accessorKey: "pay_cents", header: "Pay before ded.", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono tabular-nums">{fmtExact(Number(row.original.pay_cents))}</span> },
+      { accessorKey: "additions_cents", header: "Additions", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono tabular-nums text-emerald-400">{fmtExact(Number(row.original.additions_cents))}</span> },
+      { accessorKey: "deductions_cents", header: "Deductions", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono tabular-nums text-rose-400">{fmtExact(Number(row.original.deductions_cents))}</span> },
       { accessorKey: "net_cents", header: "Net paid", meta: { align: "right" }, cell: ({ row }) => <span className="font-mono font-semibold tabular-nums">{fmtExact(Number(row.original.net_cents))}</span> },
     ],
     [],
   );
-  return <DataTable columns={columns} data={rows} searchPlaceholder="Filter name…" />;
+  return <DataTable columns={columns} data={rows} searchPlaceholder="Filter company, person, address…" />;
 }
 
 export function UnmatchedTable({ rows }: { rows: UnmatchedLoadRow[] }) {

@@ -91,6 +91,6 @@ export function cls(...xs: (string | false | null | undefined)[]) {
 }
 
 export function mcNumber(raw: string | null | undefined): string | null {
-  const clean = (raw ?? "").trim().replace(/^mc[\s#:-]*/i, "");
+  const clean = (raw ?? "").trim().replace(/^(?:mc[\s#:-]*)+/i, "");
   return clean ? `MC ${clean}` : null;
 }

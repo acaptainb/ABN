@@ -7,7 +7,7 @@ import { dateTime } from "@/lib/format";
 import { loadRefOptions } from "../../lib";
 import { FieldInput } from "../../Field";
 import { cookies } from "next/headers";
-import { saveRecord, archiveRecord, deleteRecord, forceSignOut, createLink } from "../../actions";
+import { saveRecord, archiveRecord, deleteRecord, forceSignOut, createLink, mergeCustomers } from "../../actions";
 import { CopyLink } from "../../CopyLink";
 
 export default async function SectionRecord(props: PageProps<"/admin/[section]/[id]">) {
@@ -33,7 +33,18 @@ export default async function SectionRecord(props: PageProps<"/admin/[section]/[
       `select a.ts, a.action, us.name user_name, a.before, a.after from audit_log a left join users us on us.id = a.user_id
         where a.table_name = $1 and a.row_id = $2 order by a.ts desc limit 50`, [sec.table, id]);
     const sp_ = secPerms(sec);
-    return { options, row, history, canEdit: has(u, (isNew ? sp_.create : sp_.edit) as Perm, sp_.edit as Perm), isAdmin: has(u, sp_.remove as Perm) };
+    const mergedIntoId = sec.key === "customers" && row?.merged_into ? Number(row.merged_into) : null;
+    const mergedInto = mergedIntoId
+      ? (await q<{ id: number; name: string }>("select id, name from customers where id = $1", [mergedIntoId]))[0] ?? null
+      : null;
+    const canMerge = sec.key === "customers" && !isNew && !mergedIntoId && has(u, "dispatch.edit") && has(u, "finance.edit");
+    const mergeTargets = canMerge
+      ? await q<{ id: number; name: string; mc: string | null }>(
+          "select id, name, mc from customers where id <> $1 and merged_into is null and active order by name limit 500",
+          [id],
+        )
+      : [];
+    return { options, row, history, canEdit: has(u, (isNew ? sp_.create : sp_.edit) as Perm, sp_.edit as Perm), isAdmin: has(u, sp_.remove as Perm), mergedInto, canMerge, mergeTargets };
   }, secPerms(sec).view as Perm, secPerms(sec).edit as Perm);
   if (!isNew && !d.row) notFound();
   const flashLink = sec.key === "users" && sp.link ? (await cookies()).get("abn_flash_link")?.value : undefined;
@@ -50,7 +61,21 @@ export default async function SectionRecord(props: PageProps<"/admin/[section]/[
       </PageHeader>
       <p className="muted" style={{ marginTop: -8 }}><Link href="/admin">Admin</Link> / <Link href={`/admin/${sec.key}`}>{sec.title}</Link></p>
       {sp.error && <div className="error" style={{ marginBottom: 12 }}>{String(sp.error)}</div>}
-      {sp.saved && <div className="success" style={{ marginBottom: 12 }}>{sp.saved === "replaced" ? "Amount changed: the old record was ended and this new one started." : "Saved."}</div>}
+      {sp.saved && (
+        <div className="success" style={{ marginBottom: 12 }}>
+          {sp.saved === "replaced"
+            ? "Amount changed: the old record was ended and this new one started."
+            : sp.saved === "merged"
+              ? "Merged duplicate customer into this record. All loads, invoices, payments, and documents moved."
+              : "Saved."}
+        </div>
+      )}
+      {d.mergedInto && (
+        <div className="notice" style={{ marginBottom: 12 }}>
+          <b>Merged customer:</b> this duplicate was merged into{" "}
+          <Link href={`/admin/customers/${d.mergedInto.id}`}><b>{d.mergedInto.name}</b></Link>. Future imports and AI inbox matches resolve automatically to that customer.
+        </div>
+      )}
       {flashLink && (
         <div className="notice" style={{ marginBottom: 12 }}>
           <b style={{ color: "var(--text)" }}>{sp.link === "invite" ? "Invite link (valid 7 days)" : "Password reset link (valid 24 hours)"}</b> — send it to {String(d.row?.name ?? "them")} privately (text or Telegram DM). It works once and is shown only now.
@@ -94,6 +119,20 @@ export default async function SectionRecord(props: PageProps<"/admin/[section]/[
                   <button className="danger small" title="Only works when nothing references this record">Delete permanently</button>
                 </form>
               )}
+            </div>
+          )}
+          {d.canMerge && d.mergeTargets.length > 0 && (
+            <div className="stack mt" style={{ borderTop: "1px solid var(--line)", paddingTop: 14 }}>
+              <div className="small muted"><b>Duplicate customer?</b> Merge this record into the canonical company (moves all loads, invoices, payments &amp; documents):</div>
+              <form action={mergeCustomers.bind(null, Number(id))} className="row">
+                <select name="keep_id" defaultValue="" required aria-label="Merge into customer" style={{ flex: 1 }}>
+                  <option value="" disabled>Merge into…</option>
+                  {d.mergeTargets.map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}{c.mc ? ` · ${c.mc}` : ""}</option>
+                  ))}
+                </select>
+                <button className="danger small">Merge into selected</button>
+              </form>
             </div>
           )}
         </div>
