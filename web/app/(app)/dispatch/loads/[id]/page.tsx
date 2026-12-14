@@ -15,6 +15,7 @@ import { BrokerEmailCard } from "./BrokerEmailCard";
 type Load = {
   id: number; load_number: string | null; trip_id: string | null; source: string; batch_id: number | null; dispatch_status: LoadStatus;
   customer_id: number | null; customer: string | null; entity_id: number; entity: string; truck_id: number | null; unit_no: string | null;
+  trailer_id: number | null; trailer_number: string | null; trailer_type: string | null;
   person_id: number | null; driver: string | null; revenue_cents: number; loaded_miles: number | null; route_miles: number | null;
   equipment: string | null; weight_lbs: number | null; commodity: string | null; instructions: string | null; reference_numbers: string | null;
   status: string; dispatcher: string | null; delivered_at: Date | null;
@@ -32,13 +33,15 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
   const d = await db(async (q, u) => {
     const [l] = await q<Load>(
       `select l.id, l.load_number, l.trip_id, l.source, l.batch_id, l.dispatch_status, l.customer_id, l.entity_id,
-              l.truck_id, l.person_id, l.revenue_cents, l.loaded_miles::float8, l.route_miles::float8,
+              l.truck_id, l.trailer_id, l.person_id, l.revenue_cents, l.loaded_miles::float8, l.route_miles::float8,
               l.equipment, l.weight_lbs::float8, l.commodity, l.instructions, l.reference_numbers, l.status, l.delivered_at,
               l.reefer_temp_f, l.reefer_mode, l.precool_required, l.seal_number, l.pod_verified, l.pod_hold_pay,
               l.rate_con_cents, l.short_pay_reason,
-              c.name customer, e.short_name entity, t.unit_no, p.full_name driver, us.name dispatcher
+              c.name customer, e.short_name entity, t.unit_no, tr.number trailer_number, tr.type trailer_type,
+              p.full_name driver, us.name dispatcher
          from loads l join entities e on e.id = l.entity_id left join customers c on c.id = l.customer_id
-         left join trucks t on t.id = l.truck_id left join people p on p.id = l.person_id left join users us on us.id = l.dispatcher_id
+         left join trucks t on t.id = l.truck_id left join trailers tr on tr.id = l.trailer_id
+         left join people p on p.id = l.person_id left join users us on us.id = l.dispatcher_id
         where l.id = $1`, [id]);
     if (!l) return null;
     return {
@@ -78,7 +81,7 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
         <p className="muted" style={{ marginTop: -8 }}><Link href="/dispatch">Dispatch</Link> / <Link href={`/dispatch/loads/${id}`}>Load {l.load_number}</Link></p>
         {sp.error && <div className="error" style={{ marginBottom: 12 }}>{String(sp.error)}</div>}
         <LoadForm action={saveLoad.bind(null, id)} submit="Save changes" {...d.opts} loadId={id} isOwner={d.u.isOwner} initial={{
-          load_number: l.load_number ?? l.trip_id ?? "", customer_id: l.customer_id, entity_id: l.entity_id, truck_id: l.truck_id, person_id: l.person_id,
+          load_number: l.load_number ?? l.trip_id ?? "", customer_id: l.customer_id, entity_id: l.entity_id, truck_id: l.truck_id, trailer_id: l.trailer_id, person_id: l.person_id,
           rate: (l.revenue_cents / 100).toFixed(2), equipment: l.equipment ?? "", weight_lbs: l.weight_lbs?.toString() ?? "", commodity: l.commodity ?? "",
           instructions: l.instructions ?? "", reference_numbers: l.reference_numbers ?? "", loaded_miles: l.loaded_miles?.toString() ?? "",
           reefer_temp_f: l.reefer_temp_f?.toString() ?? "", reefer_mode: l.reefer_mode ?? "", precool_required: l.precool_required,
@@ -154,6 +157,7 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
             <h2>Details &amp; Cold-Chain</h2>
             <dl className="kv mt">
               <dt>Truck</dt><dd>{l.truck_id ? <Link href={`/trucks/${l.truck_id}`} className="font-mono">{l.unit_no}</Link> : <span className="neg">not assigned</span>}</dd>
+              <dt>Trailer</dt><dd>{l.trailer_id ? <span className="font-mono">{l.trailer_number}{l.trailer_type ? ` (${l.trailer_type})` : ""}</span> : <span className="muted">—</span>}</dd>
               <dt>Driver</dt><dd>{l.person_id ? <Link href={`/people/${l.person_id}`}>{l.driver}</Link> : <span className="neg">not assigned</span>}</dd>
               <dt>Equipment</dt><dd>{l.equipment ?? "—"}</dd>
               <dt>Reefer</dt>

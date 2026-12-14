@@ -27,3 +27,11 @@ export async function toggleMailbox(id: number, active: boolean) {
   revalidatePath("/admin/email");
   back(active ? "Turned on." : "Turned off.");
 }
+
+export async function retryOutboundEmail(id: number) {
+  await db(async (q) => {
+    await q("update outbound_emails set status = 'queued', attempts = 0, last_error = null where id = $1 and status = 'failed'", [id]);
+  }, "settings.edit", "settings.manage");
+  revalidatePath("/admin/email");
+  back("Re-queued for delivery.");
+}

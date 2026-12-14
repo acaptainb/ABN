@@ -54,6 +54,16 @@ if [[ -n "${ABN_BACKUP_DATABASE_URL:-}" || -n "${DATABASE_URL:-}" ]]; then
   fi
 fi
 
+if [[ -n "${VAPID_PUBLIC_KEY:-}" && -n "${VAPID_PRIVATE_KEY:-}" ]] && command -v node >/dev/null 2>&1; then
+  node --experimental-strip-types "$ROOT/web/scripts/dispatch-push.ts" || \
+    echo "[abn-watchdog] WARN: push dispatcher exited non-zero" >&2
+fi
+
+if [[ -n "${DATABASE_URL:-}${ABN_BACKUP_DATABASE_URL:-}" ]] && command -v node >/dev/null 2>&1; then
+  node --experimental-strip-types "$ROOT/web/scripts/dispatch-mail.ts" || \
+    echo "[abn-watchdog] WARN: mail dispatcher exited non-zero" >&2
+fi
+
 if [[ "$failures" -gt 0 ]]; then
   exit 1
 fi

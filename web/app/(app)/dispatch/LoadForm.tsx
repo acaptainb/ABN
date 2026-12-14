@@ -4,10 +4,10 @@ import { IconPlus, IconTrash, IconArrowUp } from "@tabler/icons-react";
 import { checkAssignmentAction, checkLoadRate } from "./actions";
 
 type Opt = { id: number; label: string };
-type Truck = Opt & { driver_id: number | null };
+type Truck = Opt & { driver_id: number | null; trailer_id?: number | null };
 export type StopIn = { kind: string; facility: string; address: string; city: string; state: string; zip: string; appt_start: string; appt_end: string; notes: string };
 export type LoadIn = {
-  load_number: string; customer_id: number | null; entity_id: number | null; truck_id: number | null; person_id: number | null;
+  load_number: string; customer_id: number | null; entity_id: number | null; truck_id: number | null; trailer_id?: number | null; person_id: number | null;
   rate: string; equipment: string; weight_lbs: string; commodity: string; instructions: string; reference_numbers: string; loaded_miles: string;
   reefer_temp_f?: string; reefer_mode?: string; precool_required?: boolean; seal_number?: string;
   rate_con?: string; short_pay_reason?: string; pod_hold_pay?: boolean; pod_verified?: boolean;
@@ -17,13 +17,14 @@ export type LoadIn = {
 const blank = (kind: string): StopIn => ({ kind, facility: "", address: "", city: "", state: "", zip: "", appt_start: "", appt_end: "", notes: "" });
 
 export function LoadForm({
-  action, initial, entities, customers, trucks, people, submit, hidden, loadId, isOwner = false,
+  action, initial, entities, customers, trucks, trailers = [], people, submit, hidden, loadId, isOwner = false,
 }: {
-  action: (fd: FormData) => void; initial?: LoadIn; entities: Opt[]; customers: Opt[]; trucks: Truck[]; people: Opt[]; submit: string;
+  action: (fd: FormData) => void; initial?: LoadIn; entities: Opt[]; customers: Opt[]; trucks: Truck[]; trailers?: Opt[]; people: Opt[]; submit: string;
   hidden?: Record<string, string>; loadId?: number; isOwner?: boolean;
 }) {
   const [stops, setStops] = useState<StopIn[]>(initial?.stops?.length ? initial.stops : [blank("pickup"), blank("delivery")]);
   const [truck, setTruck] = useState<string>(initial?.truck_id ? String(initial.truck_id) : "");
+  const [trailer, setTrailer] = useState<string>(initial?.trailer_id ? String(initial.trailer_id) : "");
   const [person, setPerson] = useState<string>(initial?.person_id ? String(initial.person_id) : "");
   const [rateVal, setRateVal] = useState<string>(initial?.rate ?? "");
   const [milesVal, setMilesVal] = useState<string>(initial?.loaded_miles ?? "");
@@ -119,9 +120,16 @@ export function LoadForm({
           <div className="field"><label htmlFor="truck_id">Truck</label>
             <select id="truck_id" name="truck_id" value={truck} onChange={(e) => {
               setTruck(e.target.value);
-              const d = trucks.find((t) => String(t.id) === e.target.value)?.driver_id;
-              if (d && !person) setPerson(String(d));
+              const t = trucks.find((x) => String(x.id) === e.target.value);
+              if (t?.driver_id && !person) setPerson(String(t.driver_id));
+              if (t?.trailer_id && !trailer) setTrailer(String(t.trailer_id));
             }}><option value="">Not assigned yet</option>{trucks.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select></div>
+          <div className="field"><label htmlFor="trailer_id">Trailer</label>
+            <select id="trailer_id" name="trailer_id" value={trailer} onChange={(e) => setTrailer(e.target.value)}>
+              <option value="">Not assigned yet</option>
+              {trailers.map((tr) => <option key={tr.id} value={tr.id}>{tr.label}</option>)}
+            </select>
+          </div>
           <div className="field"><label htmlFor="person_id">Driver</label>
             <select id="person_id" name="person_id" value={person} onChange={(e) => setPerson(e.target.value)}><option value="">Not assigned yet</option>{people.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select>
             <span className="hint">Picking a truck fills in its current driver</span></div>

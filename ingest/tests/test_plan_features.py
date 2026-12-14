@@ -1,4 +1,4 @@
-"""Tests for Plan features: lane rate floors & check calls (0051), public website & recruiting (0052), and web push (0053)."""
+"""Tests for Plan features: lane rate floors & check calls (0051), public website & recruiting (0052), web push (0053), trailer loads & push dispatch (0054), trailer compliance & outbound mail queue (0055)."""
 import psycopg
 import pytest
 
@@ -85,3 +85,91 @@ def test_push_subscriptions_rls_and_prefs(db):  # noqa: F811
     # notification_prefs.push defaults to false
     db.c.execute("insert into notification_prefs (kind, in_app) values ('alerts', true)")
     assert db.v("select push from notification_prefs where user_id = %s and kind = 'alerts'", drv_uid) is False
+
+
+@needs_db
+def test_trailer_loads_and_push_dispatch(db):  # noqa: F811
+    tid = db.truck("54")
+    tr_id = db.v("insert into trailers (number, type, owned_by, truck_id) values ('TR54', 'reefer', 'company', %s) returning id", tid)
+    lid = db.v(
+        "insert into loads (source, trip_id, load_id, load_number, entity_id, truck_id, trailer_id, revenue_cents, pu_date, status, dispatch_status) "
+        "values ('dispatch', 'L54', '', 'L54', %s, %s, %s, 200000, current_date, 'completed', 'assigned') returning id",
+        db.ent, tid, tr_id,
+    )
+    assert db.v("select trailer_id from loads where id = %s", lid) == tr_id
+
+    # Push queue RPCs require app.worker = '1'
+    with pytest.raises(psycopg.errors.RaiseException, match="worker only"):
+        with db.c.transaction():
+            db.c.execute("select * from app.pending_push_deliveries(10)")
+
+    # Sub + push opt-in (using real abn_app role on db.owner) + unread notification -> pending delivery
+    owner_uid = db.owner
+    org_id = db.v("select app.org_id()")
+    sub_id = db.v("insert into push_subscriptions (user_id, endpoint, p256dh, auth) values (%s, 'https://push.example/dispatch54', 'p54', 'a54') returning id", owner_uid)
+    db.c.execute(
+        "insert into notification_prefs (kind, in_app, push) values ('alerts', true, true) "
+        "on conflict (user_id, kind) do update set push = true",
+    )
+    db.c.execute("reset role")
+    nid = db.v(
+        "insert into notifications (org_id, user_id, kind, title, body, link, severity, dedupe_key) "
+        "values (%s, %s, 'alerts', 'Test alert 54', 'Body 54', '/alerts', 'warn', 'test54:push') returning id",
+        org_id, owner_uid,
+    )
+    db.c.execute("set local role abn_app")
+
+    db.c.execute("select set_config('app.worker', '1', true)")
+    rows = db.q("select * from app.pending_push_deliveries(50)")
+    matched = [r for r in rows if r["notification_id"] == nid and r["sub_id"] == sub_id]
+    assert len(matched) == 1
+
+    # Transient failure keeps last_error, gone deactivates sub, mark_push_sent clears queue
+    db.c.execute("select app.mark_push_sub_result(%s, false, false, 'timeout')", (sub_id,))
+    assert db.v("select last_error from push_subscriptions where id = %s", sub_id) == "timeout"
+    assert db.v("select active from push_subscriptions where id = %s", sub_id) is True
+
+    db.c.execute("select app.mark_push_sub_result(%s, false, true, '410 Gone')", (sub_id,))
+    assert db.v("select active from push_subscriptions where id = %s", sub_id) is False
+
+    db.c.execute("select app.mark_push_sent(%s)", (nid,))
+    assert db.v("select push_sent_at is not null from notifications where id = %s", nid) is True
+    assert [r for r in db.q("select * from app.pending_push_deliveries(50)") if r["notification_id"] == nid] == []
+
+
+@needs_db
+def test_trailer_compliance_and_outbound_mail_queue(db):  # noqa: F811
+    tr_id = db.v(
+        "insert into trailers (number, type, owned_by, vin, license_plate, registration_expires, inspection_expires, status) "
+        "values ('TR55', 'reefer', 'company', '1GRAA0620X55', 'PL55', current_date + 10, current_date + 180, 'available') returning id",
+    )
+    exp = db.q("select kind, label, item from expirations where kind = 'trailer' and ref_id = %s", tr_id)
+    assert len(exp) == 2
+    assert {r["item"] for r in exp} == {"Registration", "Annual inspection"}
+
+    db.c.execute("select app.make_notifications()")
+    assert db.v("select count(*) from notifications where link = %s and kind = 'expiring'", f"/admin/trailers/{tr_id}") == 1
+
+    # Outbound email queue: web app can queue without reading mailbox password; worker claims & marks
+    with pytest.raises(psycopg.errors.RaiseException, match="worker only"):
+        with db.c.transaction():
+            db.c.execute("select * from app.claim_outbound_emails(10)")
+
+    db.c.execute(
+        "insert into mailboxes (address, app_password, imap_host, active) values ('dispatch55@abn.test', 'abcdabcdabcdabcd', 'imap.gmail.com', true)",
+    )
+    mail_id = db.v(
+        "insert into outbound_emails (recipient, kind, subject, body_text, link_url) "
+        "values ('driver55@abn.test', 'invite', 'Invite', 'Click https://abn.test/link/tok', 'https://abn.test/link/tok') returning id",
+    )
+    assert mail_id > 0
+
+    db.c.execute("select set_config('app.worker', '1', true)")
+    claimed = [r for r in db.q("select * from app.claim_outbound_emails(10)") if r["id"] == mail_id]
+    assert len(claimed) == 1
+    assert claimed[0]["mailbox_address"] == "dispatch55@abn.test"
+    assert claimed[0]["app_password"] == "abcdabcdabcdabcd"
+
+    db.c.execute("select app.mark_outbound_email(%s, true, null)", (mail_id,))
+    assert db.v("select status from outbound_emails where id = %s", mail_id) == "sent"
+    assert db.v("select sent_at is not null from outbound_emails where id = %s", mail_id) is True

@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db, rethrowNext } from "@/lib/auth";
 import type { Q } from "@/lib/db";
-import { STATUSES, type LoadStatus } from "@/lib/dispatch";
+import { STATUSES, STATUS_LABEL, type LoadStatus } from "@/lib/dispatch";
 import { TZ } from "@/lib/format";
 import { decodePolyline6, encodePolyline6 } from "../map/polyline";
 
@@ -120,7 +120,7 @@ export async function saveLoad(id: number | null, fd: FormData) {
     if (!loadNumber) throw new Error("Enter a load number (broker reference or your own).");
     const entity = n(fd.get("entity_id"));
     if (!entity) throw new Error("Choose which company (LLC) runs this load.");
-    const truck = n(fd.get("truck_id")), person = n(fd.get("person_id"));
+    const truck = n(fd.get("truck_id")), trailer = n(fd.get("trailer_id")), person = n(fd.get("person_id"));
     const reeferTempRaw = n(fd.get("reefer_temp_f"));
     const reeferTemp = reeferTempRaw != null && Number.isFinite(reeferTempRaw) ? Math.round(reeferTempRaw) : null;
     const reeferModeRaw = s(fd.get("reefer_mode"));
@@ -136,7 +136,7 @@ export async function saveLoad(id: number | null, fd: FormData) {
         loadNumber, n(fd.get("customer_id")), entity, truck, person, rate ?? 0, s(fd.get("equipment")) || null,
         n(fd.get("weight_lbs")), s(fd.get("commodity")) || null, s(fd.get("instructions")) || null,
         s(fd.get("reference_numbers")) || null, n(fd.get("loaded_miles")),
-        reeferTemp, reeferMode, precool, sealNumber, rateCon, shortPayReason, podHoldPay, podVerified,
+        reeferTemp, reeferMode, precool, sealNumber, rateCon, shortPayReason, podHoldPay, podVerified, trailer,
       ];
       let lid = id;
       const overrideReason = s(fd.get("override_reason"));
@@ -150,9 +150,9 @@ export async function saveLoad(id: number | null, fd: FormData) {
           `insert into loads (source, trip_id, load_id, load_number, customer_id, entity_id, truck_id, person_id, revenue_cents, equipment,
                               weight_lbs, commodity, instructions, reference_numbers, loaded_miles,
                               reefer_temp_f, reefer_mode, precool_required, seal_number, rate_con_cents, short_pay_reason, pod_hold_pay, pod_verified,
-                              status, dispatch_status, rate_verified, dispatcher_id, pu_date, del_date)
-           values ('dispatch', $1, '', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, 'completed', $21, true, app.uid(),
-                   coalesce(($22::timestamp at time zone $24)::date, current_date), ($23::timestamp at time zone $24)::date) returning id`,
+                              trailer_id, status, dispatch_status, rate_verified, dispatcher_id, pu_date, del_date)
+           values ('dispatch', $1, '', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, 'completed', $22, true, app.uid(),
+                   coalesce(($23::timestamp at time zone $25)::date, current_date), ($24::timestamp at time zone $25)::date) returning id`,
           [
             ...vals.slice(0, 3),
             needsOverrideFirst ? null : truck,
@@ -178,8 +178,8 @@ export async function saveLoad(id: number | null, fd: FormData) {
           `update loads set trip_id = $1, load_number = $1, customer_id = $2, entity_id = $3, truck_id = $4, person_id = $5, revenue_cents = $6,
                   equipment = $7, weight_lbs = $8, commodity = $9, instructions = $10, reference_numbers = $11, loaded_miles = $12,
                   reefer_temp_f = $13, reefer_mode = $14, precool_required = $15, seal_number = $16, rate_con_cents = $17,
-                  short_pay_reason = $18, pod_hold_pay = $19, pod_verified = $20
-            where id = $21 and batch_id is null`, [...vals, lid]);
+                  short_pay_reason = $18, pod_hold_pay = $19, pod_verified = $20, trailer_id = $21
+            where id = $22 and batch_id is null`, [...vals, lid]);
         if ((truck || person)) await q("update loads set dispatch_status = 'assigned' where id = $1 and dispatch_status in ('new','available')", [lid]);
       }
       await saveStops(q, lid!, stops);
@@ -208,6 +208,7 @@ export async function setLoadStatus(id: number, fd: FormData) {
   const note = s(fd.get("note"));
   if (!STATUSES.includes(to)) throw new Error("bad status");
   const paidCancel = fd.get("paid_cancel") === "on";
+  const redirectTarget = s(fd.get("redirect_to")) === "/dispatch" ? "/dispatch" : `/dispatch/loads/${id}`;
   try {
     await db(async (q) => {
       await q(
@@ -218,10 +219,11 @@ export async function setLoadStatus(id: number, fd: FormData) {
     }, "dispatch.edit");
   } catch (e) {
     rethrowNext(e);
-    back(`/dispatch/loads/${id}`, (e as Error).message, true);
+    back(redirectTarget, (e as Error).message, true);
   }
   revalidatePath("/dispatch");
-  redirect(`/dispatch/loads/${id}`);
+  revalidatePath(`/dispatch/loads/${id}`);
+  redirect(redirectTarget === "/dispatch" ? `/dispatch?saved=${encodeURIComponent(`Marked ${STATUS_LABEL[to].toLowerCase()}.`)}` : `/dispatch/loads/${id}`);
 }
 
 export async function togglePodFlags(loadId: number, fd: FormData) {
@@ -365,6 +367,7 @@ export async function quickAssignTruck(fd: FormData) {
         `update loads
             set truck_id = $2,
                 person_id = $3,
+                trailer_id = coalesce(trailer_id, (select tr.id from trailers tr where tr.truck_id = $2 and tr.active order by tr.id limit 1)),
                 updated_note = 'Quick-assigned from dispatch board',
                 dispatch_status = case when $2::bigint is not null and dispatch_status in ('new','available') then 'assigned' else dispatch_status end
           where id = $1 and batch_id is null returning id`,
@@ -379,6 +382,47 @@ export async function quickAssignTruck(fd: FormData) {
   revalidatePath("/dispatch");
   revalidatePath(`/dispatch/loads/${loadId}`);
   redirect(`/dispatch?saved=${encodeURIComponent(truckId ? "Truck assigned." : "Assignment cleared.")}`);
+}
+
+export async function dragAssignTruck(
+  loadId: number,
+  truckId: number,
+): Promise<{ ok?: boolean; blocked?: boolean; error?: string }> {
+  if (!Number.isInteger(loadId) || loadId <= 0 || !Number.isInteger(truckId) || truckId <= 0) {
+    return { error: "Invalid load or truck." };
+  }
+  try {
+    await db(async (q) => {
+      const [load] = await q<{ batch_id: number | null; pu_date: string | null; del_date: string | null }>(
+        "select batch_id, pu_date::text, del_date::text from loads where id = $1",
+        [loadId],
+      );
+      if (!load) throw new Error("Load not found.");
+      if (load.batch_id !== null) throw new Error("Imported loads cannot be reassigned from the board.");
+      const [drv] = await q<{ person_id: number | null; trailer_id: number | null }>(
+        `select
+           (select a.person_id from truck_assignments a where a.truck_id = $1 and current_date between a.start_date and coalesce(a.end_date, 'infinity') order by a.seat limit 1) person_id,
+           (select tr.id from trailers tr where tr.truck_id = $1 and tr.active order by tr.id limit 1) trailer_id`,
+        [truckId],
+      );
+      await q(
+        `update loads
+            set truck_id = $2,
+                person_id = $3,
+                trailer_id = coalesce(trailer_id, $4),
+                updated_note = 'Drag-assigned on dispatch board',
+                dispatch_status = case when dispatch_status in ('new','available') then 'assigned' else dispatch_status end
+          where id = $1 and batch_id is null`,
+        [loadId, truckId, drv?.person_id ?? null, drv?.trailer_id ?? null],
+      );
+    }, "dispatch.edit");
+    revalidatePath("/dispatch");
+    revalidatePath(`/dispatch/loads/${loadId}`);
+    return { ok: true };
+  } catch (e) {
+    const msg = (e as Error).message.split("\n")[0];
+    return { error: msg, blocked: /blocked|expired|assigned|leave/i.test(msg) };
+  }
 }
 
 export async function createTrackingLink(loadId: number) {

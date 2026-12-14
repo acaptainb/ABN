@@ -2,11 +2,12 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/badge";
-import { PROGRESS, STATUS_LABEL, type LoadStatus } from "@/lib/dispatch";
+import { NEXT, PROGRESS, STATUS_LABEL, type LoadStatus } from "@/lib/dispatch";
 import { ArrowUpRight } from "lucide-react";
-import { allowAndAssignLoad, checkAssignmentAction, quickAssignTruck } from "./actions";
+import { allowAndAssignLoad, checkAssignmentAction, dragAssignTruck, quickAssignTruck, setLoadStatus } from "./actions";
 
 export type SerializedCard = {
   id: number;
@@ -70,13 +71,31 @@ function statusBadgeVariant(s: LoadStatus): "emerald" | "amber" | "rose" | "sky"
   return "neutral";
 }
 
-function CardButton({ c, compact, onOpen }: { c: SerializedCard; compact?: boolean; onOpen: () => void }) {
+function CardButton({
+  c,
+  compact,
+  onOpen,
+  draggable,
+  onDragStart,
+  onDragEnd,
+}: {
+  c: SerializedCard;
+  compact?: boolean;
+  onOpen: () => void;
+  draggable?: boolean;
+  onDragStart?: React.DragEventHandler<HTMLButtonElement>;
+  onDragEnd?: React.DragEventHandler<HTMLButtonElement>;
+}) {
   const pct = PROGRESS[c.dispatch_status] * 100;
   return (
     <button
       type="button"
       onClick={onOpen}
-      className="block w-full text-left rounded-md border border-[#27272A] bg-[#09090B] p-3 text-zinc-100 transition-colors hover:border-zinc-700 hover:bg-[#18181B]"
+      draggable={draggable}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      title={draggable ? "Click to open details, or drag onto an available truck to assign" : undefined}
+      className={`block w-full text-left rounded-md border border-[#27272A] bg-[#09090B] p-3 text-zinc-100 transition-colors hover:border-zinc-700 hover:bg-[#18181B] ${draggable ? "cursor-grab active:cursor-grabbing" : ""}`}
     >
       <div className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-2 min-w-0">
@@ -148,11 +167,15 @@ export function DispatchBoard({
   shopCount: number;
   outCount: number;
 }) {
+  const router = useRouter();
   const [selectedLoad, setSelectedLoad] = React.useState<SerializedCard | null>(null);
   const [assignTruckId, setAssignTruckId] = React.useState<string>("");
   const [assignDriverId, setAssignDriverId] = React.useState<string>("");
   const [assignCheck, setAssignCheck] = React.useState<{ blockers: string[]; warnings: string[] } | null>(null);
   const [allowReason, setAllowReason] = React.useState("");
+  const [draggingLoadId, setDraggingLoadId] = React.useState<number | null>(null);
+  const [dragOverTruckId, setDragOverTruckId] = React.useState<number | null>(null);
+  const [dragBanner, setDragBanner] = React.useState<{ kind: "ok" | "error"; text: string } | null>(null);
 
   React.useEffect(() => {
     if (!selectedLoad || (!assignTruckId && !assignDriverId)) {
@@ -173,39 +196,93 @@ export function DispatchBoard({
 
   const effectiveAssignCheck = selectedLoad && (assignTruckId || assignDriverId) ? assignCheck : null;
 
-  function openLoad(c: SerializedCard) {
+  function openLoad(c: SerializedCard, overrideTruck?: DispatchTruckRow) {
     setSelectedLoad(c);
-    setAssignTruckId(c.truck_id ? String(c.truck_id) : "");
-    const tMatch = allTrucks.find((t) => t.truck_id === c.truck_id);
+    const tid = overrideTruck ? overrideTruck.truck_id : c.truck_id;
+    setAssignTruckId(tid ? String(tid) : "");
+    const tMatch = overrideTruck ?? allTrucks.find((t) => t.truck_id === c.truck_id);
     setAssignDriverId(tMatch?.driver_id ? String(tMatch.driver_id) : "");
     setAllowReason("");
   }
 
+  async function handleTruckDrop(t: DispatchTruckRow, e: React.DragEvent) {
+    e.preventDefault();
+    setDragOverTruckId(null);
+    const raw = e.dataTransfer.getData("text/plain");
+    const lid = Number(raw) || draggingLoadId;
+    setDraggingLoadId(null);
+    if (!lid || !canEdit) return;
+    const card = [...unassigned, ...active].find((c) => c.id === lid);
+    const res = await dragAssignTruck(lid, t.truck_id);
+    if (res.ok) {
+      setDragBanner({ kind: "ok", text: `Assigned #${card?.load_number ?? card?.trip_id ?? lid} to TRK ${t.unit_no}.` });
+      router.refresh();
+    } else {
+      setDragBanner({ kind: "error", text: res.error ?? "Could not assign truck." });
+      if (card && res.blocked) {
+        openLoad(card, t);
+      }
+    }
+  }
+
   return (
     <>
+      {dragBanner && (
+        <div
+          className={dragBanner.kind === "ok" ? "success" : "error"}
+          style={{ marginBottom: 12, display: "flex", justifyContent: "space-between", alignItems: "center" }}
+        >
+          <span>{dragBanner.text}</span>
+          <button type="button" className="small" onClick={() => setDragBanner(null)}>Dismiss</button>
+        </div>
+      )}
       <div className="grid ops3 dispatch3">
         <div className="panel">
           <div className="panel-head">
             <h2>Available trucks</h2>
             <Badge variant="emerald">{avail.length}</Badge>
           </div>
+          {canEdit && unassigned.length > 0 && avail.length > 0 && (
+            <p className="muted small" style={{ marginBottom: 8 }}>Tip: drag a load card onto a truck below to assign it.</p>
+          )}
           {avail.length === 0 ? (
             <p className="muted small">No trucks free right now.</p>
           ) : (
             <div className="stack" style={{ gap: 6 }}>
-              {avail.map((t) => (
-                <Link
-                  key={t.truck_id}
-                  href={`/trucks/${t.truck_id}`}
-                  className="flex items-center justify-between rounded-md border border-[#27272A] bg-[#09090B] px-3 py-2 text-zinc-100 transition-colors hover:border-zinc-700 hover:bg-[#18181B]"
-                >
-                  <span className="flex items-center gap-2 font-mono text-xs font-semibold">
-                    <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                    {t.unit_no}
-                  </span>
-                  <span className="text-xs text-zinc-400">{t.drivers ?? <span className="text-rose-400">no driver</span>}</span>
-                </Link>
-              ))}
+              {avail.map((t) => {
+                const isOver = dragOverTruckId === t.truck_id;
+                return (
+                  <Link
+                    key={t.truck_id}
+                    href={`/trucks/${t.truck_id}`}
+                    onDragOver={(e) => {
+                      if (!canEdit) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      if (!isOver) setDragOverTruckId(t.truck_id);
+                    }}
+                    onDragLeave={() => {
+                      if (isOver) setDragOverTruckId(null);
+                    }}
+                    onDrop={(e) => handleTruckDrop(t, e)}
+                    className={`flex items-center justify-between rounded-md border px-3 py-2 text-zinc-100 transition-colors ${
+                      isOver
+                        ? "border-emerald-400 bg-emerald-950/30"
+                        : draggingLoadId && canEdit
+                          ? "border-dashed border-emerald-700/70 bg-[#09090B] hover:border-emerald-500"
+                          : "border-[#27272A] bg-[#09090B] hover:border-zinc-700 hover:bg-[#18181B]"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 font-mono text-xs font-semibold">
+                      <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                      {t.unit_no}
+                    </span>
+                    <span className="text-xs text-zinc-400">
+                      {isOver ? <span className="text-emerald-300 font-medium">Drop to assign</span> : (t.drivers ?? <span className="text-rose-400">no driver</span>)}
+                    </span>
+                  </Link>
+                );
+              })}
             </div>
           )}
           {shopCount + outCount > 0 && (
@@ -244,7 +321,22 @@ export function DispatchBoard({
             ) : (
               <div className="stack" style={{ gap: 8 }}>
                 {unassigned.map((c) => (
-                  <CardButton key={c.id} c={c} compact onOpen={() => openLoad(c)} />
+                  <CardButton
+                    key={c.id}
+                    c={c}
+                    compact
+                    onOpen={() => openLoad(c)}
+                    draggable={canEdit && c.batch_id == null}
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData("text/plain", String(c.id));
+                      e.dataTransfer.effectAllowed = "move";
+                      setDraggingLoadId(c.id);
+                    }}
+                    onDragEnd={() => {
+                      setDraggingLoadId(null);
+                      setDragOverTruckId(null);
+                    }}
+                  />
                 ))}
               </div>
             )}
@@ -436,6 +528,15 @@ export function DispatchBoard({
                 )}
 
                 <div className="flex gap-2">
+                  {canEdit && NEXT[selectedLoad.dispatch_status] && (
+                    <form action={setLoadStatus.bind(null, selectedLoad.id)} className="flex-1">
+                      <input type="hidden" name="status" value={NEXT[selectedLoad.dispatch_status]} />
+                      <input type="hidden" name="redirect_to" value="/dispatch" />
+                      <button className="w-full rounded-md bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-500">
+                        Advance → {STATUS_LABEL[NEXT[selectedLoad.dispatch_status]!]}
+                      </button>
+                    </form>
+                  )}
                   <Link
                     href={`/dispatch/loads/${selectedLoad.id}`}
                     className="flex-1 text-center rounded-md bg-zinc-100 px-3 py-2 text-xs font-semibold text-[#09090B] hover:bg-zinc-200"

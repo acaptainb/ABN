@@ -16,6 +16,7 @@ export default async function NewLoad(props: PageProps<"/dispatch/loads/new">) {
     const [src] = await q<{
       customer_id: number | null;
       entity_id: number;
+      trailer_id: number | null;
       revenue_cents: number;
       equipment: string | null;
       weight_lbs: number | null;
@@ -26,7 +27,7 @@ export default async function NewLoad(props: PageProps<"/dispatch/loads/new">) {
       reefer_mode: string | null;
       precool_required: boolean;
     }>(
-      `select customer_id, entity_id, revenue_cents, equipment, weight_lbs::float8, commodity, instructions, loaded_miles::float8,
+      `select customer_id, entity_id, trailer_id, revenue_cents, equipment, weight_lbs::float8, commodity, instructions, loaded_miles::float8,
               reefer_temp_f, reefer_mode, precool_required
          from loads where id = $1`,
       [fromId],
@@ -44,6 +45,7 @@ export default async function NewLoad(props: PageProps<"/dispatch/loads/new">) {
         customer_id: src.customer_id,
         entity_id: opts.entities.some((e) => e.id === src.entity_id) ? src.entity_id : null,
         truck_id: null,
+        trailer_id: src.trailer_id,
         person_id: null,
         rate: (src.revenue_cents / 100).toFixed(2),
         equipment: src.equipment ?? "",

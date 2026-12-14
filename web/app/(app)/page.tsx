@@ -236,7 +236,7 @@ export default async function Overview(props: PageProps<"/">) {
                 <div className="panel-head"><h2>Expiring soon</h2><Link className="small" href="/documents?view=expiring">All →</Link></div>
                 {d.expiring.length === 0 ? <p className="muted small">Nothing expires in the next 30 days.</p> : (
                   <table><tbody>{d.expiring.map((x, i) => (
-                    <tr key={i}><td><Link href={x.kind === "truck" ? `/trucks/${x.ref_id}?tab=profile` : x.kind === "person" ? `/people/${x.ref_id}` : `/api/documents/${x.ref_id}`}>{x.label}</Link> <span className="faint small">{x.item}</span></td>
+                    <tr key={i}><td><Link href={x.kind === "truck" ? `/trucks/${x.ref_id}?tab=profile` : x.kind === "trailer" ? `/admin/trailers/${x.ref_id}` : x.kind === "person" ? `/people/${x.ref_id}` : `/api/documents/${x.ref_id}`}>{x.label}</Link> <span className="faint small">{x.item}</span></td>
                       <td className={`num small ${x.expired ? "neg" : ""}`}>{x.expired ? "expired " : ""}{date(x.expires_on)}</td></tr>))}</tbody></table>
                 )}
               </div>

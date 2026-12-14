@@ -221,21 +221,57 @@ export async function deleteRecord(key: string, id: string) {
   redirect(`/admin/${key}?saved=deleted`);
 }
 
-/** One-time invite or password-reset link, shown once to the admin. */
-export async function createLink(id: string, kind: "invite" | "reset") {
+/** One-time invite or password-reset link, shown once to the admin (and optionally queued for email delivery). */
+export async function createLink(id: string, kind: "invite" | "reset", sendEmail = false) {
   const token = newToken();
+  const linkUrl = `${await baseUrl()}/link/${token}`;
   try {
     await db(async (q) => {
+      let recipient: string | null = null;
+      let userName = "there";
+      let orgName = "ABN";
+      if (sendEmail) {
+        const [u] = await q<{ email: string | null; name: string; org_name: string }>(
+          "select u.email, u.name, o.name org_name from users u join orgs o on o.id = u.org_id where u.id = $1",
+          [id],
+        );
+        if (!u?.email) throw new UserError("This user has no email address.");
+        const [mb] = await q<{ c: number }>("select count(*)::int c from mailboxes where active");
+        if (!mb?.c) throw new UserError("Configure an active Gmail mailbox in Admin -> Email before emailing links.");
+        recipient = u.email;
+        userName = u.name;
+        orgName = u.org_name;
+      }
       await q("update auth_tokens set used_at = now() where user_id = $1 and used_at is null", [id]);
       await q("insert into auth_tokens (user_id, kind, token_hash, expires_at) values ($1, $2, $3, now() + $4::interval)",
         [id, kind, hashToken(token), kind === "invite" ? "7 days" : "24 hours"]);
+      if (sendEmail && recipient) {
+        const subject = kind === "invite" ? `Your ${orgName} account invite` : `Reset your ${orgName} password`;
+        const expiry = kind === "invite" ? "7 days" : "24 hours";
+        const body = [
+          `Hi ${userName},`,
+          "",
+          kind === "invite"
+            ? `You were invited to ${orgName}. Open this one-time link (valid for ${expiry}) to set your password:`
+            : `Use this one-time link (valid for ${expiry}) to set a new password for ${orgName}:`,
+          "",
+          linkUrl,
+          "",
+          "If you did not expect this message, you can ignore it.",
+        ].join("\n");
+        await q(
+          `insert into outbound_emails (recipient, kind, subject, body_text, link_url)
+           values ($1, $2, $3, $4, $5)`,
+          [recipient, kind, subject, body, linkUrl],
+        );
+      }
     }, "employees.edit", "employees.manage");
   } catch (e) {
     rethrowNext(e);
     redirect(`/admin/users/${encodeURIComponent(id)}?error=${encodeURIComponent(friendly(e))}`);
   }
-  (await cookies()).set("abn_flash_link", `${await baseUrl()}/link/${token}`, { httpOnly: true, sameSite: "lax", path: "/admin", maxAge: 120 });
-  redirect(`/admin/users/${id}?link=${kind}`);
+  (await cookies()).set("abn_flash_link", linkUrl, { httpOnly: true, sameSite: "lax", path: "/admin", maxAge: 120 });
+  redirect(`/admin/users/${id}?link=${kind}${sendEmail ? "&emailed=1" : ""}`);
 }
 
 export async function forceSignOut(id: string) {

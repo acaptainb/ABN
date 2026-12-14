@@ -44,7 +44,10 @@ export default async function SectionRecord(props: PageProps<"/admin/[section]/[
           [id],
         )
       : [];
-    return { options, row, history, canEdit: has(u, (isNew ? sp_.create : sp_.edit) as Perm, sp_.edit as Perm), isAdmin: has(u, sp_.remove as Perm), mergedInto, canMerge, mergeTargets };
+    const hasMailbox = sec.key === "users" && !isNew
+      ? Boolean((await q<{ c: number }>("select count(*)::int c from mailboxes where active"))[0]?.c)
+      : false;
+    return { options, row, history, canEdit: has(u, (isNew ? sp_.create : sp_.edit) as Perm, sp_.edit as Perm), isAdmin: has(u, sp_.remove as Perm), mergedInto, canMerge, mergeTargets, hasMailbox };
   }, secPerms(sec).view as Perm, secPerms(sec).edit as Perm);
   if (!isNew && !d.row) notFound();
   const flashLink = sec.key === "users" && sp.link ? (await cookies()).get("abn_flash_link")?.value : undefined;
@@ -78,7 +81,8 @@ export default async function SectionRecord(props: PageProps<"/admin/[section]/[
       )}
       {flashLink && (
         <div className="notice" style={{ marginBottom: 12 }}>
-          <b style={{ color: "var(--text)" }}>{sp.link === "invite" ? "Invite link (valid 7 days)" : "Password reset link (valid 24 hours)"}</b> — send it to {String(d.row?.name ?? "them")} privately (text or Telegram DM). It works once and is shown only now.
+          <b style={{ color: "var(--text)" }}>{sp.link === "invite" ? "Invite link (valid 7 days)" : "Password reset link (valid 24 hours)"}</b>
+          {sp.emailed ? <> — queued for email delivery to <b>{String(d.row?.email ?? "")}</b>, and shown once here:</> : <> — send it to {String(d.row?.name ?? "them")} privately (text, email, or Telegram DM). It works once and is shown only now.</>}
           <CopyLink url={flashLink} />
         </div>
       )}
@@ -109,7 +113,16 @@ export default async function SectionRecord(props: PageProps<"/admin/[section]/[
                 </form>
               )}
               {sec.key === "users" && <>
-                <form action={createLink.bind(null, id, d.row?.password_hash ? "reset" : "invite")}><button>{d.row?.password_hash ? "Create reset link" : "Create invite link"}</button></form>
+                <form action={createLink.bind(null, id, d.row?.password_hash ? "reset" : "invite", false)}><button>{d.row?.password_hash ? "Create reset link" : "Create invite link"}</button></form>
+                <form action={createLink.bind(null, id, d.row?.password_hash ? "reset" : "invite", true)}>
+                  <button
+                    className="primary"
+                    disabled={!d.hasMailbox || !d.row?.email}
+                    title={!d.row?.email ? "Add an email address to this user first" : !d.hasMailbox ? "Turn on a Gmail mailbox in Admin -> Email first" : "Create link and queue email"}
+                  >
+                    {d.row?.password_hash ? "Email reset link" : "Email invite link"}
+                  </button>
+                </form>
                 <form action={forceSignOut.bind(null, id)}><button>Force sign-out</button></form>
                 {Boolean(d.row?.totp_enabled) && <span className="badge ok">two-step on</span>}
               </>}
