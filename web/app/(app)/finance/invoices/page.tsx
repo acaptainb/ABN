@@ -32,12 +32,13 @@ export default async function Invoices(props: PageProps<"/finance/invoices">) {
   return (
     <>
       <PageHeader title="Invoices & receivables" showFilters={false}>
+        <Link className="btn" href="/finance/ready">Ready to bill</Link>
         <Link className="btn" href="/finance/payments">Payments received</Link>
         {has(d.u, "finance.create", "finance.edit") && <Link className="btn primary" href="/finance/invoices/new">New invoice</Link>}
       </PageHeader>
       {d.uninvoiced.n > 0 && (
-        <Link href="/finance/invoices/new" className="notice" style={{ display: "block", marginBottom: 12 }}>
-          <b className="font-mono">{d.uninvoiced.n}</b> delivered load{d.uninvoiced.n === 1 ? "" : "s"} ({money(Number(d.uninvoiced.c))}) not invoiced yet → create invoices
+        <Link href="/finance/ready" className="notice" style={{ display: "block", marginBottom: 12 }}>
+          <b className="font-mono">{d.uninvoiced.n}</b> delivered load{d.uninvoiced.n === 1 ? "" : "s"} ({money(Number(d.uninvoiced.c))}) not invoiced yet → ready to bill
         </Link>
       )}
       <section className="grid kpis" style={{ marginBottom: 12 }}>
