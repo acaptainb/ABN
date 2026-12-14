@@ -115,11 +115,11 @@ def test_a_dispatcher_cannot_reach_invoices_through_the_customer_page(broker):
     f = broker
     token = f.v("select app.create_customer_portal_link(%s)", f.cust)
     act_as(f, user(f, "{dispatch.view,dispatch.edit}"))
-    assert f.q("select token from customer_portal_links") == []
+    assert f.q("select token from customer_portal_links where customer_id = %s", f.cust) == []
     assert "finance" in f.fails("select app.create_customer_portal_link(%s)", f.cust)
     act_as(f, f.owner)
     act_as(f, user(f, "{finance.view}"))
-    assert "finance" in f.fails("select app.create_customer_portal_link(%s)", f.cust) and len(f.q("select token from customer_portal_links")) == 1
+    assert "finance" in f.fails("select app.create_customer_portal_link(%s)", f.cust) and len(f.q("select token from customer_portal_links where customer_id = %s", f.cust)) == 1
     p = page(f, token)
     assert [i["balance_cents"] for i in p["invoices"]] == [250_000] and p["invoices"][0]["pay_to"] is None and "revenue" not in str(p) and "T24 Anna" not in str(p)
     assert page(f, token[:-1] + "x") is None
@@ -157,8 +157,8 @@ def test_customer_email_texts(broker):
     f.c.execute("delete from settings where key = 'app_url'")
     assert "public address" in say("portal", f.cust)["error"]                                              # never a link that only works on this computer
     f.c.execute("insert into settings (key, value) values ('app_url', '\"https://abn.example.test\"')")
-    assert "…" in say("portal", f.cust)["body"] and f.v("select count(*) from customer_portal_links") == 0   # reading the text makes no link
-    assert "https://abn.example.test/customer/" in say("portal", f.cust, True)["body"] and f.v("select count(*) from customer_portal_links") == 1
+    assert "…" in say("portal", f.cust)["body"] and f.v("select count(*) from customer_portal_links where customer_id = %s", f.cust) == 0   # reading the text makes no link
+    assert "https://abn.example.test/customer/" in say("portal", f.cust, True)["body"] and f.v("select count(*) from customer_portal_links where customer_id = %s", f.cust) == 1
     f.c.execute("update invoices set status = 'void' where id = %s", (f.inv,))
     assert say("invoice", f.inv)["error"] == "This invoice is void"
 
@@ -171,7 +171,10 @@ def test_push_only_to_push_services(db):  # noqa: F811
 
 
 def test_public_forms_have_a_limit(db):  # noqa: F811
-    db.c.execute("insert into org_sites (slug, published) values ('t62-site', true)")
+    db.c.execute("insert into org_sites (slug, published) values ('t62-site', true) on conflict (org_id) do update set slug = excluded.slug, published = true")
+    db.c.execute("reset role")
+    db.c.execute("delete from website_inquiries")
+    db.c.execute("set local role abn_app")
     send = "select app.submit_site_inquiry('t62-site', 'quote', 'Bob Broker', null, 'b@b.test', null, null, 'Need a truck')"
     for _ in range(30):
         db.c.execute(send)

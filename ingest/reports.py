@@ -103,6 +103,10 @@ def ops_daily(conn, start: date, end: date):
                              from trucks t where t.active and not exists (select 1 from loads l where l.truck_id = t.id and l.dispatch_status in {ACTIVE})
                             order by last nulls first""").fetchall()
     due = conn.execute("select truck_id, unit_no, title, status from maintenance_due where status in ('overdue','due_soon') order by status, unit_no limit 20").fetchall()
+    off = conn.execute("""select p.full_name, app.day_range(o.from_on, o.to_on) days, o.status from driver_time_off o join people p on p.id = o.person_id
+                           where o.status in ('approved','requested') and o.from_on <= %s and o.to_on >= %s order by o.status, o.from_on""", (start + timedelta(days=2), start)).fetchall()
+    safety = conn.execute("""select label, what, overdue, to_char(due_at at time zone %s, 'Mon DD') due, accident_id, inspection_id from safety_todo
+                              where due_at < now() + interval '3 days' order by due_at limit 20""", (tz,)).fetchall()
     load_links = lambda rows: [f"/dispatch/loads/{r['id']}" for r in rows]  # noqa: E731
     out = [section("Appointments today", [[r["ref"], r["unit_no"] or "no truck", r["driver"] or "—", r["kind"], r["at"] or "—", r["lane"]] for r in today],
                    ["Load", "Truck", "Driver", "Next", "Time", "Lane"], load_links(today)),
@@ -113,7 +117,10 @@ def ops_daily(conn, start: date, end: date):
            section("Trucks without a load", [[r["unit_no"], "in the shop" if r["shop"] else "free", r["last"] or "never"] for r in idle],
                    ["Truck", "Now", "Last delivery"], [f"/trucks/{r['id']}" for r in idle]),
            section("Maintenance", [[r["unit_no"], r["title"], r["status"].replace("_", " ")] for r in due], ["Truck", "Service", "Status"],
-                   [f"/maintenance?truck={r['truck_id']}" for r in due])]
+                   [f"/maintenance?truck={r['truck_id']}" for r in due]),
+           section("Drivers off (next 2 days)", [[r["full_name"], r["days"], "approved" if r["status"] == "approved" else "waiting for an answer"] for r in off], ["Driver", "Days", ""], ["/time-off"] * len(off)),
+           section("Safety", [[r["label"], r["what"], f"was due {r['due']}" if r["overdue"] else r["due"]] for r in safety], ["About", "To do", "By"],
+                   [f"/safety/accidents/{r['accident_id']}" if r["accident_id"] else f"/safety/inspections/{r['inspection_id']}" for r in safety])]
     free = sum(not r["shop"] for r in idle)
     summary = " · ".join([n_of(len(today), "load") + " with an appointment", f"{len(late)} late", f"{len(pods)} missing POD", n_of(free, "truck") + " without a load"])
     return f"Today's operations, {start:%a %b %d}", summary, out

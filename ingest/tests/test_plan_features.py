@@ -37,7 +37,8 @@ def test_lane_floors_normalization_priority_and_check_calls(db):  # noqa: F811
 @needs_db
 def test_public_website_inquiries_and_hiring_workflow(db):  # noqa: F811
     # Unpublished site is hidden
-    db.c.execute("insert into org_sites (slug, headline, published, hiring_open) values ('t52-carrier', 'Test Freight', false, true)")
+    db.c.execute("insert into org_sites (slug, headline, published, hiring_open) values ('t52-carrier', 'Test Freight', false, true) "
+                 "on conflict (org_id) do update set slug = excluded.slug, headline = excluded.headline, published = false, hiring_open = true")
     assert db.v("select app.public_site('t52-carrier')") is None
 
     # Publish site -> visible to anon/public_site, shows active entities only

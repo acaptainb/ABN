@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { addLedgerEntry, createPersonTelegramCode, unlinkPersonTelegram } from "../actions";
 import { DocsPanel } from "@/components/DocsPanel";
 import { DotFileCard } from "@/components/DotFileCard";
+import { Timeline } from "@/components/Timeline";
 import { TelegramPairCard, type TelegramLinkRow } from "@/components/TelegramPairCard";
 
 export default async function PersonPage(props: PageProps<"/people/[id]">) {
@@ -53,7 +54,7 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
     last_seen_at: l.last_seen_at ? l.last_seen_at.toISOString() : null,
   }));
   const balance = d.ledger[0]?.balance_cents ?? 0;
-  const tabs: [string, string][] = [["overview", "Overview"], ...(d.money_ok ? [["settlements", `Settlements (${d.settlements.length})`], ["ledger", "Ledger"]] as [string, string][] : []), ["dot", "DOT file"], ["docs", "Documents"], ["alerts", `Alerts (${d.alerts.length})`]];
+  const tabs: [string, string][] = [["overview", "Overview"], ["timeline", "Timeline"], ...(d.money_ok ? [["settlements", `Settlements (${d.settlements.length})`], ["ledger", "Ledger"]] as [string, string][] : []), ["dot", "DOT file"], ["docs", "Documents"], ["alerts", `Alerts (${d.alerts.length})`]];
   const today = new Date().toISOString().slice(0, 10);
   return (
     <>
@@ -162,6 +163,7 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
         </div>
       )}
 
+      {tab === "timeline" && <Timeline subject="person" id={p.id} path={`/people/${p.id}`} sp={sp} />}
       {tab === "dot" && <DotFileCard subject="driver" id={p.id} />}
       {tab === "docs" && <DocsPanel link={{ person_id: p.id }} category="driver" title="Driver documents" hint="CDL, medical card, agreements, training" />}
 

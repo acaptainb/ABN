@@ -224,7 +224,7 @@ export async function deleteRecord(key: string, id: string) {
 /** One-time invite or password-reset link, shown once to the admin (and optionally queued for email delivery). */
 export async function createLink(id: string, kind: "invite" | "reset", sendEmail = false) {
   const token = newToken();
-  const linkUrl = `${await baseUrl()}/link/${token}`;
+  let linkUrl = `${await baseUrl()}/link/${token}`;
   try {
     await db(async (q) => {
       let recipient: string | null = null;
@@ -238,6 +238,10 @@ export async function createLink(id: string, kind: "invite" | "reset", sendEmail
         if (!u?.email) throw new UserError("This user has no email address.");
         const [mb] = await q<{ c: number }>("select count(*)::int c from mailboxes where active");
         if (!mb?.c) throw new UserError("Configure an active Gmail mailbox in Admin -> Email before emailing links.");
+        // the person opens it somewhere else: a link to this computer's own "localhost" would be dead
+        const [site] = await q<{ url: string | null }>("select value #>> '{}' url from settings where key = 'app_url'");
+        if (/^https:\/\//.test(site?.url ?? "")) linkUrl = `${site.url!.replace(/\/+$/, "")}/link/${token}`;
+        if (!linkUrl.startsWith("https://") || /\/\/(localhost|127\.|\[::1\])/.test(linkUrl)) throw new UserError("Set the public address of ABN first (Admin → Preferences). Until then, create the link and give it to them yourself.");
         recipient = u.email;
         userName = u.name;
         orgName = u.org_name;

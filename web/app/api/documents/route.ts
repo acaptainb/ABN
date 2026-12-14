@@ -16,8 +16,10 @@ export async function POST(req: NextRequest) {
   if (!u || !has(u, "documents.create", "documents.edit")) return NextResponse.json({ error: "Not allowed" }, { status: 403 });
   const fd = await req.formData();
   const back = String(fd.get("back") ?? "/documents");
-  const safeBack = back.startsWith("/") && !back.startsWith("//") ? back : "/documents";
-  const fail = (msg: string) => NextResponse.redirect(new URL(`${safeBack}${safeBack.includes("?") ? "&" : "?"}docerror=${encodeURIComponent(msg)}`, req.url), 303);
+  const safeBack = /^\/(?![/\\])[\x21-\x7e]*$/.test(back) ? back : "/documents";
+  // relative on purpose: behind a tunnel, or opened as 127.0.0.1, req.url names a host ("localhost") the browser can't use
+  const go = (add: string) => new NextResponse(null, { status: 303, headers: { location: `${safeBack}${safeBack.includes("?") ? "&" : "?"}${add}` } });
+  const fail = (msg: string) => go(`docerror=${encodeURIComponent(msg)}`);
 
   const files = fd.getAll("file").filter((f): f is File => f instanceof File && f.size > 0);
   if (!files.length) return fail("Choose a file to upload.");
@@ -25,6 +27,7 @@ export async function POST(req: NextRequest) {
   const category = combo ? combo.split(":")[0] : String(fd.get("category") ?? "");
   const docType = combo ? combo.split(":")[1] : String(fd.get("doc_type") ?? "other");
   if (!DOC_TYPES[category] || !DOC_TYPES[category].some((t) => t.value === docType)) return fail("Choose a category and document type.");
+  if (files.length > 1 && String(fd.get("replaces_id") ?? "").trim()) return fail("A new version is one file. Choose only one.");
   const num = (k: string) => {
     const raw = String(fd.get(k) ?? "").trim();
     if (!raw) return null;
@@ -66,11 +69,11 @@ export async function POST(req: NextRequest) {
         const title = String(fd.get("title") ?? "").trim() || f.name.replace(/\.[^.]+$/, "");
         await q(
           `insert into documents (category, doc_type, title, file_name, mime, size_bytes, sha256, stored_path,
-                                  truck_id, person_id, load_id, entity_id, customer_id, issued_on, expires_on, notes, accident_id, inspection_id)
-           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+                                  truck_id, person_id, load_id, entity_id, customer_id, issued_on, expires_on, notes, accident_id, inspection_id, replaces_id)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
           [category, docType, files.length > 1 ? f.name.replace(/\.[^.]+$/, "") : title, f.name.slice(-200), mime, f.size, sha, stored,
            truckId, personId, loadId, entityId, customerId,
-           dateOrNull("issued_on"), dateOrNull("expires_on"), String(fd.get("notes") ?? "").trim() || null, num("accident_id"), num("inspection_id")]);
+           dateOrNull("issued_on"), dateOrNull("expires_on"), String(fd.get("notes") ?? "").trim() || null, num("accident_id"), num("inspection_id"), num("replaces_id")]);
         if (loadId && has(u, "dispatch.view", "dispatch.create", "dispatch.edit")) {
           await q("insert into load_events (load_id, kind, body) values ($1, 'document', $2)", [loadId, `Document added: ${f.name}`]);
         }
@@ -78,9 +81,10 @@ export async function POST(req: NextRequest) {
     });
   } catch (e) {
     await Promise.all(createdFiles.map((p) => unlink(p).catch(() => {})));
+    if ((e as { constraint?: string }).constraint === "documents_one_successor") return fail("That paper was already replaced. Reload the page.");
     return fail((e as Error).message.split("\n")[0]);
   }
   // pull searchable text out of new PDFs in the background (no waiting)
   void runPython(["doctext"], u.id).catch(() => {});
-  return NextResponse.redirect(new URL(`${safeBack}${safeBack.includes("?") ? "&" : "?"}docsaved=${files.length}`, req.url), 303);
+  return go(`docsaved=${files.length}`);
 }
