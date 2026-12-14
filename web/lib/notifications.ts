@@ -14,6 +14,7 @@ export const NOTIFICATION_KINDS: Record<string, string> = {
   report: "Scheduled reports (daily operations, weekly money, month close, IFTA)",
   factoring: "Factoring: an advance may have to be paid back, or a broker paid the wrong company",
   announcement: "Announcements from the office",
+  time_off: "Driver days off: requests and answers",
   safety: "Accidents, drug and alcohol test deadlines, inspection repairs",
   driver_message: "Messages and paperwork from drivers",
 };

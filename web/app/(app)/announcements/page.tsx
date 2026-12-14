@@ -40,7 +40,7 @@ export default async function Announcements(props: PageProps<"/announcements">) 
               <div className="small faint">{a.company ? `Drivers of ${a.company}` : TO[a.audience]} · {a.sent_by} · {dateTime(a.created_at, d.tz)}{a.expires_on && ` · shown until ${date(a.expires_on)}`}</div>
               <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }} className="mt">{a.body}</p>
               {a.withdrawn_at ? <div className="notice mt">Withdrawn {dateTime(a.withdrawn_at, d.tz)}. Nobody sees it in ABN any more.</div> : <>
-                {lost.length > 0 && <div className="notice mt">{lost.length === 1 ? `${lost[0].name} didn’t get this` : `${lost.length} people didn’t get this`}: no ABN login and no Telegram. {lost.length > 1 && `${lost.slice(0, 8).map((p) => p.name).join(", ")}${lost.length > 8 ? "…" : ""}. `}Call them, or link their Telegram on the driver’s page.</div>}
+                {lost.length > 0 && <div className="notice mt">{lost.length === 1 ? `${lost[0].name} didn’t get this` : `${lost.length} people didn’t get this`}: no ABN login and no Telegram. {lost.length > 1 && `${lost.slice(0, 8).map((p) => p.name).join(", ")}${lost.length > 8 ? "…" : "."} `}Call them, or link their Telegram on the driver’s page.</div>}
                 <div className="table-wrap mt"><table><thead><tr><th>Name</th><th>Sent to</th>{a.needs_confirm && <th>Confirmed</th>}</tr></thead>
                   <tbody>{d.people.map((p, i) => (
                     <tr key={i}><td>{p.person_id ? <Link href={`/people/${p.person_id}`}>{p.name}</Link> : p.name}</td>

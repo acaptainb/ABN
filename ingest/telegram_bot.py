@@ -82,6 +82,9 @@ T = {
                    "en": "📄 Load {ref} is delivered. Please send a photo of the signed BOL/POD here."},
     "pod_again": {"tg": "📄 Барои бори {ref} ҳанӯз BOL/POD-и имзошуда нест. Бе он ҳисобнома фиристодан мумкин нест. Лутфан аксашро фиристед.",
                   "en": "📄 We still have no signed BOL/POD for load {ref}. Without it the load can't be invoiced. Please send a photo."},
+    "off_approved": {"tg": "✅ Рӯзҳои истироҳат тасдиқ шуданд: {days}", "en": "✅ Your days off are approved: {days}"},
+    "off_declined": {"tg": "❌ Рӯзҳои истироҳат тасдиқ нашуданд: {days}", "en": "❌ Your days off were not approved: {days}"},
+    "off_cancelled": {"tg": "Рӯзҳои истироҳат бекор шуданд: {days}", "en": "Your days off were cancelled: {days}"},
     "confirm": {"tg": "Лутфан хонед ва тугмаро пахш кунед.", "en": "Please read this and tap the button."},
     "confirmed": {"tg": "✅ Раҳмат", "en": "✅ Thank you"},
     "withdrawn": {"tg": "Ин хабар бекор шудааст.", "en": "This message was withdrawn."},
@@ -333,6 +336,10 @@ class App:
                 return None
             text, buttons = load_card(load, lang)
             return f"{t('new_load', lang)}\n{text}", buttons
+        if m["kind"] == "time_off":
+            a, b = (datetime.fromisoformat(m["data"][k]) for k in ("from", "to"))
+            days = f"{a:%d.%m}" if a == b else f"{a:%d.%m} – {b:%d.%m}"
+            return t(f"off_{m['data']['status']}", lang, days=f"{a:%b} {a.day}" + (f" – {b:%b} {b.day}" if b != a else "") if lang == "en" else days) + (f"\n{m['body']}" if m["body"] else ""), None
         if m["kind"] == "announcement":
             text, buttons = f"📢 {m['title']}\n\n{m['body']}", None
             if m["data"]["confirm"]:

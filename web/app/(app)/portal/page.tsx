@@ -6,6 +6,7 @@ import { STATUS_LABEL, type LoadStatus } from "@/lib/dispatch";
 import { OutboxBanner, StopButtons, UploadPaper } from "./DriverTools";
 import { TelegramPairCard, type TelegramLinkRow } from "@/components/TelegramPairCard";
 import { AnnouncementList, myAnnouncements } from "@/components/Announcements";
+import { DaysOff, type MyDaysOff } from "./DaysOff";
 import { AccidentReport } from "./AccidentReport";
 import { driverNote } from "./actions";
 
@@ -40,6 +41,8 @@ export default async function Portal() {
     const ids = loads.map((l) => l.id);
     return {
       loads,
+      daysOff: await q<MyDaysOff>("select id, app.day_range(from_on, to_on) days, status, answer from driver_time_off where person_id = app.person_id() and to_on >= (now() at time zone app.org_tz())::date and status <> 'cancelled' order by from_on limit 10"),
+      today: (await q<{ d: string }>("select (now() at time zone app.org_tz())::date::text d"))[0].d,
       announcements: (await myAnnouncements(q)).filter((a) => (a.needs_confirm && !a.confirmed_at) || a.sent_at.getTime() > Date.now() - 14 * 86_400_000).slice(0, 5),
       stops: ids.length ? await q<Stop>("select id, load_id, seq, kind, facility, address, city, state, zip, appt_start, appt_end, arrived_at, departed_at, notes, result, late_min from load_stops where load_id = any($1) order by load_id, seq", [ids]) : [],
       docs: ids.length ? await q<{ id: number; load_id: number; doc_type: string; created_at: Date }>("select id, load_id, doc_type, created_at from documents where load_id = any($1) order by created_at desc", [ids]) : [],
@@ -148,6 +151,8 @@ export default async function Portal() {
           ))}
         </div>
       )}
+
+      <DaysOff items={d.daysOff} today={d.today} />
 
       <div className="panel">
         <h2>My pay</h2>
