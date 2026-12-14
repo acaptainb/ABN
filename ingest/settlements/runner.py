@@ -38,7 +38,8 @@ def _loads(conn, person_id: int, entity_id: int, start: date, end: date) -> tupl
         """select x.* from (
              select l.id, l.truck_id, l.pu_date, l.revenue_cents, l.status, l.trip_id, l.load_number, l.origin_city, l.origin_state,
                     l.dest_city, l.dest_state, l.load_count_in_trip, l.rate_verified, l.loaded_miles, l.pod_hold_pay, l.pod_verified,
-                    lp.is_fill_in, t.percent, t.basis, t.rate_cents,
+                    lp.is_fill_in, t.percent, t.basis, t.rate_cents, coalesce(t.extra_stop_cents, 0) extra_stop_cents,
+                    (select count(*)::int from load_stops s where s.load_id = l.id) stops,
                     exists (select 1 from settlement_lines sl join settlements s on s.id = sl.settlement_id
                              where sl.load_id = l.id and s.person_id = lp.person_id and s.status <> 'void') settled_before
                from loads l join load_payees lp on lp.load_id = l.id and lp.person_id = %(p)s
@@ -51,8 +52,9 @@ def _loads(conn, person_id: int, entity_id: int, start: date, end: date) -> tupl
         {"p": person_id, "ent": entity_id, "start": start, "end": end}).fetchall()
     loads = [Load(r["id"], r["truck_id"], r["pu_date"], r["revenue_cents"], r["status"], r["trip_id"] or r["load_number"] or str(r["id"]),
                   _place(r["origin_city"], r["origin_state"]), _place(r["dest_city"], r["dest_state"]), r["load_count_in_trip"],
-                  r["rate_verified"], r["settled_before"], r["loaded_miles"], r["pod_hold_pay"] and not r["pod_verified"]) for r in rows]
-    fill = [Assignment(r["truck_id"], "solo", _dec(r["percent"]), "none", r["pu_date"], r["pu_date"], r["basis"] or "percent", _dec(r["rate_cents"]))
+                  r["rate_verified"], r["settled_before"], r["loaded_miles"], r["pod_hold_pay"] and not r["pod_verified"],
+                  max(0, int(r["stops"] or 0) - 2)) for r in rows]
+    fill = [Assignment(r["truck_id"], "solo", _dec(r["percent"]), "none", r["pu_date"], r["pu_date"], r["basis"] or "percent", _dec(r["rate_cents"]), int(r["extra_stop_cents"] or 0))
             for r in rows if r["is_fill_in"]]
     return loads, fill
 
@@ -124,11 +126,11 @@ def draft_run(conn, entity_id: int, start: date, end: date) -> dict:
             continue
         loads, fill_in = _loads(conn, p["id"], entity_id, start, end)
         arows = conn.execute(
-            """select a.truck_id, a.seat, t.percent, t.team_model, a.start_date, a.end_date, t.basis, t.rate_cents, tr.entity_id
+            """select a.truck_id, a.seat, t.percent, t.team_model, a.start_date, a.end_date, t.basis, t.rate_cents, coalesce(t.extra_stop_cents, 0) extra_stop_cents, tr.entity_id
                  from truck_assignments a join trucks tr on tr.id = a.truck_id left join pay_tiers t on t.id = a.pay_tier_id
                 where a.person_id = %s and a.start_date <= %s order by a.start_date""", (p["id"], end)).fetchall()
         assignments = [Assignment(r["truck_id"], r["seat"], _dec(r["percent"]), r["team_model"] or "none", r["start_date"], r["end_date"],
-                                  r["basis"] or "percent", _dec(r["rate_cents"])) for r in arows]
+                                  r["basis"] or "percent", _dec(r["rate_cents"]), int(r["extra_stop_cents"] or 0)) for r in arows]
         # Truck costs belong to the settlement of the truck's own company
         own_trucks = sorted({r["truck_id"] for r in arows if r["entity_id"] == entity_id and (r["end_date"] is None or r["end_date"] >= start)})
         overrides = [Override(_dec(r["percent"]), r["start_date"], r["end_date"], r["basis"], _dec(r["rate_cents"])) for r in conn.execute(

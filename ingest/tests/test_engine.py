@@ -20,6 +20,18 @@ def test_owner_solo_88():
     assert d.gross_cents == 100_000 and d.pay_cents == 88_000 and d.net_cents == 88_000
 
 
+def test_extra_stops_pay_past_pickup_and_delivery():
+    a = solo(30)
+    a.extra_stop_cents = 2500
+    d = build(role="driver", period_start=P0, period_end=P1, tonu_enabled=False, assignments=[a], loads=[L(1, 100_000, extra_stops=2)])
+    extra = [x for x in d.lines if x.type == "addition"]
+    assert d.pay_cents == 30_000 and len(extra) == 1 and extra[0].amount_cents == 5_000 and d.net_cents == 35_000
+    none = build(role="driver", period_start=P0, period_end=P1, tonu_enabled=False, assignments=[a], loads=[L(2, 100_000)])
+    assert not any(x.type == "addition" for x in none.lines)
+    off = build(role="driver", period_start=P0, period_end=P1, tonu_enabled=False, assignments=[a], loads=[L(3, 100_000, status="canceled_paid", extra_stops=2)])
+    assert off.pay_cents == 30_000 and not any(x.type == "addition" for x in off.lines)   # never ran: no stops made
+
+
 def test_company_driver_solo_30():
     d = build(role="driver", period_start=P0, period_end=P1, tonu_enabled=False, assignments=[solo(30)], loads=[L(1, 250_050)])
     assert d.pay_cents == 75_015

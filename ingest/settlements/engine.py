@@ -24,6 +24,7 @@ class Assignment:
     end: date | None
     basis: str = "percent"  # percent | per_load | per_mile
     rate_cents: Decimal | None = None   # per_load: cents per load · per_mile: cents per loaded mile
+    extra_stop_cents: int = 0           # per stop beyond the first pickup and the delivery
 
 
 @dataclass
@@ -41,6 +42,7 @@ class Load:
     settled_before: bool = False   # already in a non-void settlement for this person
     miles: Decimal | None = None   # loaded miles (per-mile pay)
     on_hold: bool = False          # pod_hold_pay and no verified POD yet
+    extra_stops: int = 0           # stops beyond the first pickup and the delivery
 
 
 @dataclass
@@ -207,6 +209,9 @@ def build(*, role: str, period_start: date, period_end: date, tonu_enabled: bool
             label += " (canceled — paid)"
         d.lines.append(Line("load", label, l.revenue_cents, load_id=l.id, tier_percent=pct, pay_cents=pay_for(basis, value, l),
                             note=None if basis == "percent" else (f"${value / 100:,.2f} per load" if basis == "per_load" else f"{value:g}¢ per mile × {l.miles or 0} mi")))
+        if a.extra_stop_cents and l.extra_stops > 0 and l.status not in ("tonu", "canceled_paid"):
+            d.lines.append(Line("addition", f"Extra stops · {label}", a.extra_stop_cents * l.extra_stops, load_id=l.id,
+                                note=f"{l.extra_stops} × ${a.extra_stop_cents / 100:,.2f}"))
         d.gross_cents += l.revenue_cents
         d.pay_cents += 0  # computed below per line so mid-period tier changes split cleanly
 

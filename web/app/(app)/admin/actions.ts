@@ -116,13 +116,13 @@ export async function saveRecord(key: string, id: string | null, fd: FormData) {
         vals[cols.indexOf("end_date")] = new Date().toISOString().slice(0, 10);
       }
       if (sec.key === "pay-tiers" && id) {
-        const [cur] = await q<{ code: string; basis: string; percent: number | null; rate_cents: number | null; team_model: string }>(
-          "select code, basis, percent::float8, rate_cents::float8, team_model from pay_tiers where id = $1",
+        const [cur] = await q<{ code: string; basis: string; percent: number | null; rate_cents: number | null; team_model: string; extra_stop_cents: number }>(
+          "select code, basis, percent::float8, rate_cents::float8, team_model, extra_stop_cents from pay_tiers where id = $1",
           [id],
         );
         const curPct = cur?.percent == null ? null : Number(cur.percent);
         const curRate = cur?.rate_cents == null ? null : Number(cur.rate_cents);
-        if (cur && (cur.basis !== row.basis || curPct !== row.percent || curRate !== row.rate_cents || cur.team_model !== row.team_model) && fd.get("confirm") !== cur.code) {
+        if (cur && (cur.basis !== row.basis || curPct !== row.percent || curRate !== row.rate_cents || cur.team_model !== row.team_model || cur.extra_stop_cents !== row.extra_stop_cents) && fd.get("confirm") !== cur.code) {
           throw new UserError(`Changing a standard tier's pay terms needs confirmation: type "${cur.code}".`);
         }
       }

@@ -52,6 +52,14 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
       opts: sp.edit && has(u, "dispatch.edit") ? await loadFormOptions(q) : null,
       pay: await q<{ pay_cents: number; fuel_share_cents: number; expense_cents: number; revenue_status: string }>(
         "select pay_cents, fuel_share_cents, expense_cents, revenue_status from load_profit where load_id = $1", [id]),
+      // no row from a check (nothing to compare with) leaves its side null; greatest() skips nulls
+      floor: (await q<{ days: number | null; short_cents: number | null }>(
+        `select case when l.pu_date is not null and l.del_date is not null then greatest(1, l.del_date - l.pu_date + 1) end days,
+                case when l.dispatch_status <> 'cancelled' then greatest(rc.short_cents, lf.short_cents) end short_cents
+           from loads l
+           left join lateral app.rate_check(l.revenue_cents, l.loaded_miles, l.origin_city, l.origin_state, l.dest_city, l.dest_state) rc on true
+           left join lateral app.lane_floor_check(l.origin_state, l.dest_state, coalesce(rc.miles, l.loaded_miles), l.revenue_cents, l.equipment) lf on true
+          where l.id = $1`, [id]))[0],
       suggest: ["new", "available", "assigned", "on_hold"].includes(l.dispatch_status) && has(u, "dispatch.view")
         ? await q<Suggestion>(
             `select s.truck_id, s.unit_no, s.drivers, s.person_id, s.from_where, s.from_source, s.empty_miles::float8, s.eta_pickup, s.can_make_it, s.blockers, s.warnings, s.profit_per_day_cents,
@@ -73,6 +81,7 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
   const late = (st: Stop) => st.late;
   const lp = d.pay[0];
   const profit = lp ? l.revenue_cents - lp.pay_cents - lp.expense_cents - lp.fuel_share_cents : null;
+  const { days, short_cents: short } = d.floor;
 
   if (d.opts && canEdit) {
     return (
@@ -194,7 +203,8 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
                   <button>Set</button>
                 </div>
                 <input name="note" placeholder="Note (optional) — e.g. reason for hold" />
-                <label className="check small muted"><input type="checkbox" name="paid_cancel" /> If cancelling: still paid (TONU / cancellation fee)</label>
+                <label className="check small muted"><input type="checkbox" name="tonu" /> TONU — truck was ordered and not used. Pays only for a company that pays TONUs.</label>
+                <label className="check small muted"><input type="checkbox" name="paid_cancel" /> Cancellation fee — still paid, even when TONU pay is off. If both are checked, this one is used.</label>
               </form>
               <div className="row mt" style={{ borderTop: "1px solid var(--line)", paddingTop: 10 }}>
                 <form action={togglePodFlags.bind(null, id)} style={{ flex: 1 }}>
@@ -260,6 +270,13 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
                   <tr><td className="muted">Fuel share (truck&apos;s month)</td><td className="num">−{moneyExact(lp.fuel_share_cents)}</td></tr>
                 )}
                 <tr><td><b>Load profit</b></td><td className={`num ${profit != null && profit < 0 ? "neg" : "pos"}`}><b>{moneyExact(profit)}</b></td></tr>
+              </>}
+              {profit != null && days != null && (
+                <tr><td className="muted">Profit per day ({days} {days === 1 ? "day" : "days"})</td><td className={`num ${profit < 0 ? "neg" : ""}`}>{moneyExact(Math.round(profit / days))}</td></tr>
+              )}
+              {short != null && short > 0 && <>
+                <tr><td className="muted">Short of floor</td><td className="num neg">{moneyExact(short)}</td></tr>
+                <tr><td className="muted">Rate that covers it</td><td className="num">{moneyExact(l.revenue_cents + short)}</td></tr>
               </>}
               <tr><td className="muted">Revenue status</td><td className="num"><span className={`badge ${lp?.revenue_status === "final" ? "ok" : lp?.revenue_status === "pending" ? "med" : "info"}`}>{lp?.revenue_status ?? "—"}</span></td></tr>
             </tbody></table>

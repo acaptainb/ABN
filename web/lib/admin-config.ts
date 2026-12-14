@@ -198,6 +198,7 @@ export const SECTIONS: Section[] = [
       { name: "basis", label: "Pay type", type: "select", required: true, default: "percent", list: true, options: opt(["percent", "Percent of load revenue"], ["per_load", "Fixed amount per load"], ["per_mile", "Per loaded mile"]) },
       { name: "percent", label: "Percent of gross", type: "percent", list: true, hint: "For percent pay" },
       { name: "rate_cents", label: "Rate in cents", type: "number", list: true, hint: "Per load: e.g. 40000 = $400 · Per mile: e.g. 65 = 65¢/mi" },
+      { name: "extra_stop_cents", label: "Extra stop pay", type: "money", required: true, default: "0", hint: "Paid for each stop after the first pickup and the delivery. Leave 0 for none." },
       { name: "team_model", label: "Team model", type: "select", required: true, list: true, options: opt(["none", "None (solo)"], ["owner_split_50", "Owner team: one net split 50/50"], ["driver_independent", "Driver team: each gets own % of combined gross"]) },
       { name: "effective_date", label: "Effective date", type: "date", required: true, list: true },
       { name: "confirm", label: "Type the tier code to confirm a change", type: "text", virtual: true, editOnly: true },

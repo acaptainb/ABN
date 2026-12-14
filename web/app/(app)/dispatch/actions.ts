@@ -208,14 +208,16 @@ export async function setLoadStatus(id: number, fd: FormData) {
   const note = s(fd.get("note"));
   if (!STATUSES.includes(to)) throw new Error("bad status");
   const paidCancel = fd.get("paid_cancel") === "on";
+  const tonu = fd.get("tonu") === "on";
   const redirectTarget = s(fd.get("redirect_to")) === "/dispatch" ? "/dispatch" : `/dispatch/loads/${id}`;
   try {
     await db(async (q) => {
       await q(
         `update loads set dispatch_status = $2, updated_note = nullif($3, ''),
-                status = case when $2 = 'cancelled' then (case when $4 then 'canceled_paid' else 'canceled_unpaid' end)
-                              when status like 'canceled%' then 'completed' else status end
-          where id = $1`, [id, to, note, paidCancel]);
+                status = case when $2 = 'cancelled' and $5 and not $4 then 'tonu'
+                              when $2 = 'cancelled' then (case when $4 then 'canceled_paid' else 'canceled_unpaid' end)
+                              when status like 'canceled%' or status = 'tonu' then 'completed' else status end
+          where id = $1`, [id, to, note, paidCancel, tonu]);
     }, "dispatch.edit");
   } catch (e) {
     rethrowNext(e);
