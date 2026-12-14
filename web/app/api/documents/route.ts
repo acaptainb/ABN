@@ -44,11 +44,11 @@ export async function POST(req: NextRequest) {
         const title = String(fd.get("title") ?? "").trim() || f.name.replace(/\.[^.]+$/, "");
         await q(
           `insert into documents (category, doc_type, title, file_name, mime, size_bytes, sha256, stored_path,
-                                  truck_id, person_id, load_id, entity_id, customer_id, issued_on, expires_on, notes)
-           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+                                  truck_id, person_id, load_id, entity_id, customer_id, issued_on, expires_on, notes, accident_id, inspection_id)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
           [category, docType, files.length > 1 ? f.name.replace(/\.[^.]+$/, "") : title, f.name.slice(-200), mime, f.size, sha, stored,
            num("truck_id"), num("person_id"), num("load_id"), num("entity_id"), num("customer_id"),
-           dateOrNull("issued_on"), dateOrNull("expires_on"), String(fd.get("notes") ?? "").trim() || null]);
+           dateOrNull("issued_on"), dateOrNull("expires_on"), String(fd.get("notes") ?? "").trim() || null, num("accident_id"), num("inspection_id")]);
         if (num("load_id")) {
           await q("insert into load_events (load_id, kind, body) values ($1, 'document', $2)", [num("load_id"), `Document added: ${f.name}`]);
         }

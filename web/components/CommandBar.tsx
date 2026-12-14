@@ -50,6 +50,7 @@ const ITEMS: CmdItem[] = [
   { label: "Maintenance & Shop", href: "/maintenance", group: "Operations", keywords: "repairs pm oil inspection", perms: ["maintenance.view"], icon: Wrench },
   { label: "Document Center", href: "/documents", group: "Operations", keywords: "bol pod insurance files", perms: ["documents.view"], icon: FileText },
   { label: "DOT Files", href: "/compliance", group: "Operations", keywords: "audit compliance qualification medical mvr clearinghouse", perms: ["drivers.view", "fleet.view"], icon: FileText },
+  { label: "Safety: Accidents & Inspections", href: "/safety", group: "Operations", keywords: "accident crash roadside inspection violation register claim", perms: ["drivers.view", "fleet.view"], icon: AlertTriangle },
   { label: "Alerts & Fraud Rules", href: "/alerts", group: "Operations", keywords: "f5 fuel fraud leaks", perms: ["alerts.view"], icon: AlertTriangle },
   { label: "Insights & Scorecards", href: "/insights", group: "Operations", keywords: "mpg drift performance", perms: ["dashboard.view", "reports.view", "finance.view", "maintenance.view"], icon: Lightbulb },
   { label: "Keep vs. Replace Truck ROI", href: "/insights?tab=roi", group: "Operations", keywords: "repairs downtime replacement roi", perms: ["dashboard.view", "reports.view", "finance.view", "maintenance.view"], icon: Lightbulb },

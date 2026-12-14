@@ -5,6 +5,7 @@ import { LiveRefresh } from "@/components/Live";
 import { STATUS_LABEL, type LoadStatus } from "@/lib/dispatch";
 import { OutboxBanner, StopButtons, UploadPaper } from "./DriverTools";
 import { TelegramPairCard, type TelegramLinkRow } from "@/components/TelegramPairCard";
+import { AccidentReport } from "./AccidentReport";
 import { driverNote } from "./actions";
 
 export const metadata = { title: "My work" };
@@ -50,6 +51,7 @@ export default async function Portal() {
         "select id, period_start, period_end, net_cents, status, paid_at from settlements order by period_end desc limit 12"),
       ledger: await q<{ ts: Date; type: string; amount_cents: number; note: string | null }>("select ts, type, amount_cents, note from person_ledger order by ts desc limit 10"),
       balance: (await q<{ b: number }>("select coalesce(sum(amount_cents), 0)::bigint b from person_ledger"))[0].b,
+      office: (await q<{ phone: string | null }>("select e.phone from people p join entities e on e.id = p.entity_id where p.id = app.person_id()"))[0]?.phone ?? null,
       telegramLinks: await q<{ id: number; username: string | null; first_name: string | null; language: string; linked_at: Date; last_seen_at: Date | null }>(
         "select id, username, first_name, language, linked_at, last_seen_at from telegram_links where active and (person_id = app.person_id() or user_id = app.uid()) order by linked_at desc",
       ),
@@ -127,6 +129,8 @@ export default async function Portal() {
           )}
         </div>
       )}
+
+      <AccidentReport officePhone={d.office} />
 
       {upcoming.length > 0 && (
         <div className="panel">
