@@ -71,6 +71,10 @@ export default async function AdminHome() {
               <h2>Audit log</h2>
               <p className="muted small mt-1">Every change to master data, categories and settlements, with before and after.</p>
             </Link>
+            <Link href="/admin/website" className="panel hover:bg-[#18181B] transition-colors">
+              <h2>Public website &amp; recruiting</h2>
+              <p className="muted small mt-1">Public carrier page, quote inquiry inbox, and online driver applications.</p>
+            </Link>
           </div>
         </section>
       </div>

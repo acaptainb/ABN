@@ -314,6 +314,30 @@ export async function addLoadNote(loadId: number, fd: FormData) {
   redirect(`/dispatch/loads/${loadId}`);
 }
 
+export async function addCheckCall(loadId: number, fd: FormData) {
+  const location = s(fd.get("location"));
+  const tempRaw = s(fd.get("reefer_temp"));
+  const eta = s(fd.get("eta"));
+  const note = s(fd.get("note"));
+  const parts = [
+    location ? `Location: ${location}` : null,
+    tempRaw ? `Reefer: ${tempRaw}°F` : null,
+    eta ? `ETA: ${eta}` : null,
+    note || null,
+  ].filter(Boolean);
+  if (!parts.length) back(`/dispatch/loads/${loadId}`, "Enter a location, temperature, ETA or note for the check call.", true);
+  try {
+    await db(async (q) => {
+      await q("insert into load_events (load_id, kind, body) values ($1, 'check_call', $2)", [loadId, parts.join(" · ")]);
+    }, "dispatch.edit", "dispatch.view");
+  } catch (e) {
+    rethrowNext(e);
+    back(`/dispatch/loads/${loadId}`, (e as Error).message, true);
+  }
+  revalidatePath(`/dispatch/loads/${loadId}`);
+  redirect(`/dispatch/loads/${loadId}`);
+}
+
 export async function assignTruck(loadId: number, truckId: number, personId: number | null) {
   try {
     await db(async (q) => {
@@ -389,6 +413,7 @@ export async function checkLoadRate(input: {
   from_state: string;
   to_city: string;
   to_state: string;
+  equipment?: string | null;
 }): Promise<{
   miles: number;
   miles_from: string;
@@ -396,10 +421,22 @@ export async function checkLoadRate(input: {
   floor_per_mile_cents: number;
   short_cents: number;
   covers_costs: boolean;
+  lane_floor: {
+    lane: string;
+    required_cents: number;
+    short_cents: number;
+    passes: boolean;
+    min_rate_per_mile_cents: number | null;
+    min_flat_cents: number | null;
+  } | null;
 } | null> {
   if (!input.rate_cents || input.rate_cents <= 0) return null;
   try {
     return await db(async (q) => {
+      const rateCents = Math.round(input.rate_cents);
+      const milesIn = input.miles && input.miles > 0 ? input.miles : null;
+      const fromState = input.from_state.trim().toUpperCase() || null;
+      const toState = input.to_state.trim().toUpperCase() || null;
       const [r] = await q<{
         miles: number;
         miles_from: string;
@@ -412,15 +449,53 @@ export async function checkLoadRate(input: {
                 short_cents, covers_costs
            from app.rate_check($1, $2, $3, $4, $5, $6)`,
         [
-          Math.round(input.rate_cents),
-          input.miles && input.miles > 0 ? input.miles : null,
+          rateCents,
+          milesIn,
           input.from_city.trim() || null,
-          input.from_state.trim().toUpperCase() || null,
+          fromState,
           input.to_city.trim() || null,
-          input.to_state.trim().toUpperCase() || null,
+          toState,
         ],
       );
-      return r ?? null;
+      const effMiles = r?.miles ?? milesIn;
+      const [lf] = fromState && toState
+        ? await q<{
+            origin_state: string;
+            dest_state: string;
+            min_rate_per_mile_cents: number | null;
+            min_flat_cents: number | null;
+            required_cents: number;
+            short_cents: number;
+            passes: boolean;
+          }>(
+            `select origin_state, dest_state, min_rate_per_mile_cents, min_flat_cents, required_cents, short_cents, passes
+               from app.lane_floor_check($1, $2, $3, $4, $5)`,
+            [fromState, toState, effMiles, rateCents, input.equipment?.trim() || null],
+          )
+        : [];
+      const laneFloor = lf
+        ? {
+            lane: `${lf.origin_state}→${lf.dest_state}`,
+            required_cents: lf.required_cents,
+            short_cents: lf.short_cents,
+            passes: lf.passes,
+            min_rate_per_mile_cents: lf.min_rate_per_mile_cents,
+            min_flat_cents: lf.min_flat_cents,
+          }
+        : null;
+      if (!r && !laneFloor) return null;
+      if (!r) {
+        return {
+          miles: effMiles ?? 0,
+          miles_from: milesIn ? "given" : "lane",
+          rate_per_mile_cents: effMiles && effMiles > 0 ? Math.round((rateCents / effMiles) * 10) / 10 : 0,
+          floor_per_mile_cents: 0,
+          short_cents: 0,
+          covers_costs: true,
+          lane_floor: laneFloor,
+        };
+      }
+      return { ...r, lane_floor: laneFloor };
     }, "dispatch.view", "finance.view");
   } catch {
     return null;

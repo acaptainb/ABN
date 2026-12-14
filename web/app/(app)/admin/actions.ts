@@ -55,6 +55,7 @@ function friendly(e: unknown): string {
     case "23514":
       if (err.constraint === "fuel_cards_last4_check") return "Last 4 must be exactly 4 letters or digits.";
       if (err.constraint?.startsWith("alert_exceptions_")) return "An exception needs a truck, a person or a text of at least 4 letters, and a reason of at least 5.";
+      if (err.constraint?.startsWith("lane_floors_")) return "Enter a minimum cents per mile or a minimum flat rate.";
       if (err.constraint === "pay_tiers_amount" || err.constraint === "overrides_amount") return "Enter a percent, or a rate in cents for per-load and per-mile pay.";
       return `A value isn't allowed (${err.constraint}).`;
     case "23502": return "A required field is missing.";

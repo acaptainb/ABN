@@ -8,7 +8,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { DocsPanel } from "@/components/DocsPanel";
 import { LoadForm } from "../../LoadForm";
 import { loadFormOptions } from "../../options";
-import { addLoadExpense, addLoadNote, createTrackingLink, dropLoadExpense, revokeTrackingLink, saveLoad, setLoadStatus, stopTime, togglePodFlags } from "../../actions";
+import { addCheckCall, addLoadExpense, addLoadNote, createTrackingLink, dropLoadExpense, revokeTrackingLink, saveLoad, setLoadStatus, stopTime, togglePodFlags } from "../../actions";
 import { ShareTrackingCard } from "./ShareTrackingCard";
 import { BrokerEmailCard } from "./BrokerEmailCard";
 
@@ -285,14 +285,28 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
           </div>
           <div className="panel">
             <h2>History &amp; Check Calls</h2>
+            <form action={addCheckCall.bind(null, id)} className="stack mt" style={{ paddingBottom: 10, borderBottom: "1px solid var(--line)" }}>
+              <div className="row" style={{ gap: 6 }}>
+                <input name="location" placeholder="Check call location (e.g. I-80 Joliet, IL)" aria-label="Check call location" style={{ flex: 2 }} />
+                <input name="reefer_temp" inputMode="numeric" placeholder="Temp °F" aria-label="Reefer temp" style={{ width: 82 }} />
+                <input name="eta" placeholder="ETA" aria-label="ETA" style={{ width: 110 }} />
+              </div>
+              <div className="row" style={{ gap: 6 }}>
+                <input name="note" placeholder="Check call details (driver on schedule, fuel stop, dock wait…)" aria-label="Check call note" style={{ flex: 1 }} />
+                <button className="small primary">Log check call</button>
+              </div>
+            </form>
             <form action={addLoadNote.bind(null, id)} className="row mt">
-              <input name="body" placeholder="Check call or note (location, ETA, broker update…)" style={{ flex: 1 }} />
+              <input name="body" placeholder="Quick note…" style={{ flex: 1 }} />
               <button className="small">Log note</button>
             </form>
             <div className="stack mt" style={{ gap: 10 }}>
               {d.events.map((e, i) => (
                 <div key={i} className="small">
-                  <div className="muted font-mono">{dateTime(e.ts)} · {e.name ?? e.source}</div>
+                  <div className="muted font-mono">
+                    {dateTime(e.ts)} · {e.name ?? e.source}
+                    {e.kind === "check_call" && <span className="badge info" style={{ marginLeft: 6 }}>Check call</span>}
+                  </div>
                   <div>
                     {e.kind === "status" ? <>Status → <b>{STATUS_LABEL[e.to_status as LoadStatus] ?? e.to_status}</b>{e.body ? ` — ${e.body}` : ""}</> : e.body}
                   </div>

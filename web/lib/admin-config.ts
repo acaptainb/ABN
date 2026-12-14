@@ -406,6 +406,20 @@ export const SECTIONS: Section[] = [
       { name: "perms", label: "Permissions", type: "perms", full: true },
     ],
   },
+  {
+    key: "lane-floors", table: "lane_floors", area: "dispatch", title: "Lane rate floors", singular: "lane floor", group: "Fleet",
+    description: "Minimum rate per mile or flat rate by state-to-state lane (use * for any state). Warns on new loads and AI inbox rate cons.",
+    orderBy: "active desc, origin_state, dest_state", search: ["origin_state", "dest_state", "equipment"], archive: "active",
+    fields: [
+      { name: "origin_state", label: "Origin state", type: "text", required: true, list: true, hint: "2-letter state (e.g. IL) or * for any" },
+      { name: "dest_state", label: "Dest state", type: "text", required: true, list: true, hint: "2-letter state (e.g. TX) or * for any" },
+      { name: "equipment", label: "Equipment (optional)", type: "text", list: true, hint: "e.g. Reefer 53 (empty = any)" },
+      { name: "min_rate_per_mile_cents", label: "Min cents / mile", type: "number", list: true, hint: "e.g. 240 = $2.40/mi" },
+      { name: "min_flat_cents", label: "Min flat rate", type: "money", list: true, hint: "Minimum total rate ($)" },
+      { name: "active", label: "Active", type: "bool", default: "true", list: true },
+      { name: "notes", label: "Notes", type: "textarea", full: true },
+    ],
+  },
 ];
 
 export const sectionByKey = (k: string) => SECTIONS.find((s) => s.key === k);

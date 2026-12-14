@@ -27,6 +27,7 @@ export function LoadForm({
   const [person, setPerson] = useState<string>(initial?.person_id ? String(initial.person_id) : "");
   const [rateVal, setRateVal] = useState<string>(initial?.rate ?? "");
   const [milesVal, setMilesVal] = useState<string>(initial?.loaded_miles ?? "");
+  const [equipmentVal, setEquipmentVal] = useState<string>(initial?.equipment ?? "");
   const [rateCheck, setRateCheck] = useState<Awaited<ReturnType<typeof checkLoadRate>>>(null);
   const [assignCheck, setAssignCheck] = useState<Awaited<ReturnType<typeof checkAssignmentAction>>>(null);
   const [allowAnyway, setAllowAnyway] = useState(false);
@@ -74,11 +75,12 @@ export function LoadForm({
         from_state: fromState,
         to_city: toCity,
         to_state: toState,
+        equipment: equipmentVal,
       });
       setRateCheck(res);
     }, 350);
     return () => clearTimeout(t);
-  }, [rateVal, milesVal, fromCity, fromState, toCity, toState]);
+  }, [rateVal, milesVal, equipmentVal, fromCity, fromState, toCity, toState]);
 
   return (
     <form action={action} className="stack">
@@ -96,11 +98,22 @@ export function LoadForm({
             <label htmlFor="rate">Rate ($) *</label>
             <input id="rate" name="rate" inputMode="decimal" placeholder="2450.00" value={rateVal} onChange={(e) => { setRateVal(e.target.value); if (!e.target.value.trim()) setRateCheck(null); }} required />
             {rateCheck && (
-              <span className={`hint font-mono text-[11px] ${rateCheck.covers_costs ? "text-emerald-400" : "text-rose-400"}`}>
-                {rateCheck.covers_costs
-                  ? `Covers costs · $${(rateCheck.rate_per_mile_cents / 100).toFixed(2)}/mi vs $${(rateCheck.floor_per_mile_cents / 100).toFixed(2)} floor (${rateCheck.miles} mi · ${rateCheck.miles_from})`
-                  : `Below break-even · $${(rateCheck.rate_per_mile_cents / 100).toFixed(2)}/mi vs $${(rateCheck.floor_per_mile_cents / 100).toFixed(2)} floor (short $${(rateCheck.short_cents / 100).toFixed(0)} on ${rateCheck.miles} mi)`}
-              </span>
+              <>
+                {rateCheck.floor_per_mile_cents > 0 && (
+                  <span className={`hint font-mono text-[11px] ${rateCheck.covers_costs ? "text-emerald-400" : "text-rose-400"}`}>
+                    {rateCheck.covers_costs
+                      ? `Covers costs · $${(rateCheck.rate_per_mile_cents / 100).toFixed(2)}/mi vs $${(rateCheck.floor_per_mile_cents / 100).toFixed(2)} floor (${rateCheck.miles} mi · ${rateCheck.miles_from})`
+                      : `Below break-even · $${(rateCheck.rate_per_mile_cents / 100).toFixed(2)}/mi vs $${(rateCheck.floor_per_mile_cents / 100).toFixed(2)} floor (short $${(rateCheck.short_cents / 100).toFixed(0)} on ${rateCheck.miles} mi)`}
+                  </span>
+                )}
+                {rateCheck.lane_floor && (
+                  <span className={`hint font-mono text-[11px] ${rateCheck.lane_floor.passes ? "text-emerald-400" : "text-amber-400"}`}>
+                    {rateCheck.lane_floor.passes
+                      ? `Lane floor ${rateCheck.lane_floor.lane} OK (min $${(rateCheck.lane_floor.required_cents / 100).toFixed(0)})`
+                      : `Below lane floor ${rateCheck.lane_floor.lane} · min $${(rateCheck.lane_floor.required_cents / 100).toFixed(0)} (short $${(rateCheck.lane_floor.short_cents / 100).toFixed(0)})`}
+                  </span>
+                )}
+              </>
             )}
           </div>
           <div className="field"><label htmlFor="truck_id">Truck</label>
@@ -135,7 +148,7 @@ export function LoadForm({
               )}
             </div>
           )}
-          <div className="field"><label htmlFor="equipment">Equipment</label><input id="equipment" name="equipment" placeholder="Reefer 53', Dry van…" defaultValue={initial?.equipment} /></div>
+          <div className="field"><label htmlFor="equipment">Equipment</label><input id="equipment" name="equipment" placeholder="Reefer 53', Dry van…" value={equipmentVal} onChange={(e) => setEquipmentVal(e.target.value)} /></div>
           <div className="field"><label htmlFor="loaded_miles">Loaded miles</label><input id="loaded_miles" name="loaded_miles" inputMode="numeric" value={milesVal} onChange={(e) => setMilesVal(e.target.value)} /></div>
           <div className="field"><label htmlFor="commodity">Commodity</label><input id="commodity" name="commodity" defaultValue={initial?.commodity} /></div>
           <div className="field"><label htmlFor="weight_lbs">Weight (lbs)</label><input id="weight_lbs" name="weight_lbs" inputMode="numeric" defaultValue={initial?.weight_lbs} /></div>
