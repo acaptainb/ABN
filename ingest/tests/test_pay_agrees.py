@@ -49,3 +49,26 @@ def test_settlement_pay_equals_report_pay(db, monkeypatch, seed):  # noqa: F811
                      from loads l join load_pay lp on lp.load_id = l.id where l.id = any(%s)""", loads)
     assert len(rows) == 40 and [x for x in rows if x["reports"] != x["settled"]] == []
     assert sum(x["settled"] for x in rows) > 0
+
+
+def test_load_profit_counts_extra_stop_pay_once(db, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(db.c, "commit", lambda: None)
+    tier = db.v("insert into pay_tiers (code, label, role, percent, team_model, extra_stop_cents) values ('t65', 'T65', 'driver', 30, 'none', 5000) returning id")
+    truck, driver = db.truck("T65-1"), db.person("T65 Driver")
+    db.assign(truck, driver, tier)
+    db.c.execute("update entities set tonu_enabled = true where id = %s", (db.ent,))     # or a TONU isn't in load_profit at all
+    done, tonu, fee = [db.load(truck, driver, 100_000, pu=MON, de=MON, trip_id=f"T65-{i}") for i in range(3)]
+    db.c.execute("update loads set status = 'tonu' where id = %s", (tonu,))
+    db.c.execute("update loads set status = 'canceled_paid' where id = %s", (fee,))
+
+    def pay():
+        return [db.v("select pay_cents from load_profit where load_id = %s", i) for i in (done, tonu, fee)]
+    before = pay()
+    for i in (done, tonu, fee):
+        for seq, kind in enumerate(("pickup", "stop", "stop", "delivery"), 1):
+            db.c.execute("insert into load_stops (load_id, seq, kind) values (%s, %s, %s)", (i, seq, kind))
+    assert [a - b for a, b in zip(pay(), before)] == [10_000, 0, 0]
+
+    draft_run(db.c, db.ent, MON, MON + timedelta(days=6))     # the settlement lines must not be added a second time
+    assert [a - b for a, b in zip(pay(), before)] == [10_000, 0, 0]
+    assert db.v("select sum(amount_cents)::bigint from settlement_lines where type = 'addition' and load_id = any(%s)", [done, tonu, fee]) == 10_000
