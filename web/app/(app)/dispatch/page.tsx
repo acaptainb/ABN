@@ -45,6 +45,7 @@ export default async function Dispatch(props: PageProps<"/dispatch">) {
   return (
     <>
       <PageHeader title="Dispatch" showFilters={false}>
+        <Link className="btn" href="/dispatch/week">This week</Link>
         <Link className="btn" href="/dispatch/reconcile">Reconcile</Link>
         <Link className="btn" href="/dispatch/facilities">Facilities</Link>
         <Link className="btn" href="/dispatch/loads">All loads</Link>
