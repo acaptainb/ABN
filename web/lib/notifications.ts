@@ -15,6 +15,7 @@ export const NOTIFICATION_KINDS: Record<string, string> = {
   factoring: "Factoring: an advance may have to be paid back, or a broker paid the wrong company",
   announcement: "Announcements from the office",
   time_off: "Driver days off: requests and answers",
+  telegram: "Breakdowns, accidents and delays found in the Telegram group",
   safety: "Accidents, drug and alcohol test deadlines, inspection repairs",
   driver_message: "Messages and paperwork from drivers",
 };

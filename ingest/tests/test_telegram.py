@@ -349,3 +349,77 @@ def test_no_pod_reminder_once_the_paper_is_there(phone):
     f.c.execute("""insert into documents (category, doc_type, title, file_name, mime, size_bytes, sha256, stored_path, load_id)
                    values ('load', 'pod', 'p', 'p.jpg', 'image/jpeg', 1, 'x', 'x', %s)""", (load,))
     assert DRIVER not in phone.outbox()                                         # …and the photo came in first
+
+
+# ───────────── groups ─────────────
+GROUP = -1009990001
+
+
+def in_group(phone, who, text=None, photo=None, kind="message", mid=None, **kw):
+    """One update from a group, as Telegram sends it."""
+    m = {"message_id": mid or next(ids), "date": datetime.now(timezone.utc), "chat": {"id": GROUP, "type": "supergroup", "title": "ABN drivers"},
+         "from_user": User(id=who, is_bot=False, first_name="Anna", last_name="T", username="anna24"), **kw}
+    if photo:
+        phone.tg.files["grp"] = photo
+        m |= {"photo": [{"file_id": "grp", "file_unique_id": "grp", "width": 1, "height": 1}], "caption": text}
+    elif text:
+        m["text"] = text
+    phone.tg.sent.clear()
+    asyncio.run(phone._feed(Update(update_id=next(ids), **{kind: Message.model_validate(m)})))
+    return phone.tg.texts()
+
+
+def added(phone, by, status="member"):
+    user = {"id": 42, "is_bot": True, "first_name": "ABN"}
+    phone.tg.sent.clear()
+    asyncio.run(phone._feed(Update.model_validate({"update_id": next(ids), "my_chat_member": {
+        "chat": {"id": GROUP, "type": "supergroup", "title": "ABN drivers"}, "from": {"id": by, "is_bot": False, "first_name": "X"}, "date": 1,
+        "old_chat_member": {"status": "left", "user": user}, "new_chat_member": {"status": status, "user": user} if status != "kicked" else {"status": "kicked", "user": user, "until_date": 0}}})))
+    return phone.tg.texts(), any(isinstance(m, LeaveChat) for m in phone.tg.sent)
+
+
+@needs_db
+def test_only_the_owner_connects_a_group(phone):
+    f = phone.f
+    phone.link(f.anna)
+    for who in (STRANGER, DRIVER):                                                            # a driver can't connect a group either
+        texts, left = added(phone, who)
+        assert left and "isn't connected" in texts[0]
+    assert in_group(phone, DRIVER, "hello everybody") == [] and f.v("select count(*) from telegram_messages") == 0
+    phone.link(chat=OFFICE)                                                                   # the owner's own Telegram
+    texts, left = added(phone, OFFICE)
+    assert not left and len(texts) == 1 and "are saved" in texts[0]
+    assert added(phone, OFFICE) == ([], False)                                                # made an admin later: says it only once
+    added(phone, OFFICE, "kicked")
+    assert in_group(phone, DRIVER, "after") == [] and f.v("select count(*) from telegram_messages") == 0
+
+
+@needs_db
+def test_listens_without_a_word(phone):
+    f = phone.f
+    phone.link(f.anna)
+    phone.link(chat=OFFICE)
+    added(phone, OFFICE)
+    load, _ = add_load(f)
+    assert in_group(phone, DRIVER, "Шина таркид", mid=501) == []
+    assert in_group(phone, DRIVER, "BOL", photo=photo("bol"), mid=502) == []
+    in_group(phone, 777, "/load", mid=503)                                                    # commands aren't answered in a group
+    assert phone.tg.texts() == []
+    in_group(phone, DRIVER, "Шина таркид, I-80", kind="edited_message", mid=501, edit_date=5)
+    in_group(phone, DRIVER, "Шина таркид, I-80", kind="edited_message", mid=501, edit_date=6)
+    m = {r["message_id"]: r for r in f.q("select m.*, s.person_id, s.confirmed from telegram_messages m join telegram_senders s on s.id = m.sender")}
+    assert m[501]["text"] == "Шина таркид" and [e["text"] for e in m[501]["edits"]] == ["Шина таркид, I-80"] and m[501]["source"] == "bot"
+    assert m[501]["person_id"] == f.anna and m[501]["confirmed"] and not m[503]["confirmed"]   # she linked her Telegram: no guess needed
+    assert m[502]["media"] == "photo" and m[502]["stored_path"].endswith(".jpg") and m[502]["text"] == "BOL"
+    from ingest import telegram_brain, telegram_history
+    telegram_history.link(f.c)
+    assert f.v("select load_id from telegram_messages where message_id = 501") == load
+    f.c.commit = lambda: None
+    telegram_brain.papers(f.c)
+    assert f.v("select doc_type from documents d join telegram_messages m on m.document_id = d.id where m.message_id = 502") == "bol"
+    assert f.v("select count(*) from ai_jobs where kind = 'read_doc' and priority = 4 and status = 'queued'") == 1      # new paper: straight to the AI inbox
+    f.c.execute("""insert into telegram_facts (message, context, kind, summary, quote, happened_at, truck_id, proposed) select id, array[id], 'breakdown', 'Tire blew on I-80', 'Шина таркид', sent_at, truck_id, '{}'
+                     from telegram_messages where message_id = 501""")
+    assert "not checked" in f.v("select title from notifications where kind = 'telegram'")
+    in_group(phone, DRIVER, migrate_to_chat_id=GROUP - 1)
+    assert f.v("select chat_id from telegram_chats") == GROUP - 1
