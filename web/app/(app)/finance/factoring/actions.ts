@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { db } from "@/lib/auth";
+import { db, rethrowNext } from "@/lib/auth";
 
 export type FactorActionState = {
   ok?: string;
@@ -52,6 +52,7 @@ function revalidateFactoring(): void {
 }
 
 function errMsg(e: unknown): string {
+  rethrowNext(e);
   return e instanceof Error ? e.message : "Unexpected factoring error.";
 }
 

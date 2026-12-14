@@ -86,13 +86,15 @@ class EldImporter(Importer):
         m = super().mapping(rows, ctx)
         # One column per state: the header line is the one with the most state names
         best = max(range(min(len(rows), 25)), key=lambda i: sum(state_code(c) is not None for c in rows[i]), default=None)
-        wide = {} if best is None else {i: state_code(c) for i, c in enumerate(rows[best]) if state_code(c)}
-        if m.columns.get("state") is None and len(set(wide.values())) >= 2:
+        if best is not None and m.columns.get("state") is None:
             headers = [str(c or "").strip() for c in rows[best]]
             cells = [norm(h) for h in headers]
             cols = {k: next((cells.index(norm(a)) for a in al if norm(a) in cells), None) for k, al in ELD_COLS.items()}
-            m = Mapping({**cols, "state": None, "miles": None}, headers, best, [k for k in ("truck", "start") if cols[k] is None])
-            ctx.cache["states"] = wide
+            used = {v for v in cols.values() if v is not None}
+            wide = {i: state_code(c) for i, c in enumerate(rows[best]) if i not in used and state_code(c)}
+            if len(set(wide.values())) >= 2:
+                m = Mapping({**cols, "state": None, "miles": None}, headers, best, [k for k in ("truck", "start") if cols[k] is None])
+                ctx.cache["states"] = wide
         if "start" in m.missing:
             ctx.cache["period"] = title_period(rows[:m.header_row])
             if ctx.cache["period"]:

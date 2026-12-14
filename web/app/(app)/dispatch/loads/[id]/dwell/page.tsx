@@ -14,6 +14,7 @@ function fmtDuration(mins: number) {
 
 export default async function DwellProofPage(props: PageProps<"/dispatch/loads/[id]/dwell">) {
   const { id: raw } = await props.params;
+  if (!/^\d{1,15}$/.test(raw)) notFound();
   const id = Number(raw);
   const d = await db(async (q) => {
     const [load] = await q<{
@@ -90,7 +91,7 @@ export default async function DwellProofPage(props: PageProps<"/dispatch/loads/[
 
   return (
     <div style={{ maxWidth: 880, margin: "24px auto", padding: 24, background: "#fff", color: "#111", borderRadius: 8 }}>
-      <style>{`@media print { .no-print { display: none !important; } body { background: #fff !important; } }`}</style>
+      <style>{`@media print { .no-print, .sidebar, .appbar { display: none !important; } .shell { display: block !important; } .main { padding: 0 !important; } body { background: #fff !important; } }`}</style>
 
       <div className="no-print" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20, paddingBottom: 12, borderBottom: "1px solid #e5e7eb" }}>
         <Link href={`/dispatch/loads/${id}`} style={{ color: "#2563eb", fontSize: 13 }}>← Back to Load {load.load_number ?? load.trip_id}</Link>

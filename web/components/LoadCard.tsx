@@ -3,14 +3,14 @@ import { money, dateTime, timeOnly } from "@/lib/format";
 import { PROGRESS, STATUS_LABEL, statusTone, type LoadStatus } from "@/lib/dispatch";
 
 export type Card = {
-  id: number; load_number: string | null; trip_id: string | null; dispatch_status: LoadStatus; customer: string | null; revenue_cents: number;
+  id: number; batch_id: number | null; load_number: string | null; trip_id: string | null; dispatch_status: LoadStatus; customer: string | null; revenue_cents: number;
   unit_no: string | null; truck_id: number | null; driver: string | null;
   first_city: string | null; first_state: string | null; first_appt: Date | null; last_city: string | null; last_state: string | null; last_appt: Date | null;
   late_stops: number; next_appt: Date | null; next_kind: string | null; next_city: string | null;
 };
 
 /** Open loads with first/last/next stop and late count (dispatch board + dashboard). */
-export const OPEN_LOADS_SQL = `select l.id, l.load_number, l.trip_id, l.dispatch_status, c.name customer, l.revenue_cents, t.unit_no, l.truck_id, p.full_name driver,
+export const OPEN_LOADS_SQL = `select l.id, l.batch_id, l.load_number, l.trip_id, l.dispatch_status, c.name customer, l.revenue_cents, t.unit_no, l.truck_id, p.full_name driver,
               f.city first_city, f.state first_state, f.appt_start first_appt, z.city last_city, z.state last_state, coalesce(z.appt_end, z.appt_start) last_appt,
               (select count(*)::int from load_stops s where s.load_id = l.id and s.arrived_at is null and coalesce(s.appt_end, s.appt_start) < now()) late_stops,
               nx.appt_start next_appt, nx.kind next_kind, nx.city next_city

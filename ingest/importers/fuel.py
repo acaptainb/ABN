@@ -94,8 +94,11 @@ class TcsImporter(Importer):
             tractor = gallons - reefer
         if not reefer:
             tractor = reefer = None
-        elif gallons > 0 > tractor or abs(tractor + reefer - gallons) > Decimal("0.01"):
-            raise RowError(f"tractor and reefer gallons ({tractor} + {reefer}) don't add up to {gallons}")
+        else:
+            q3 = Decimal("0.001")
+            gallons, tractor, reefer = gallons.quantize(q3), tractor.quantize(q3), reefer.quantize(q3)
+            if (gallons > 0 and (tractor < 0 or reefer < 0)) or (gallons < 0 and (tractor > 0 or reefer > 0)) or abs(tractor + reefer - gallons) > Decimal("0.01"):
+                raise RowError(f"tractor and reefer gallons ({tractor} + {reefer}) don't add up to {gallons}")
         return dict(product=product, gallons=gallons, tractor_gal=tractor, reefer_gal=reefer, unit_price_cents=cents(m.get(row, "ppu")), amount_cents=amt)
 
     @staticmethod
@@ -104,14 +107,16 @@ class TcsImporter(Importer):
         out = []
         for product, gal, amt in (("diesel", "tractor_gal", "tractor_amt"), ("reefer", "reefer_gal", "reefer_amt"), ("def", "def_gal", "def_amt"), ("cash_advance", None, "cash_amt")):
             a, g = cents(m.get(row, amt)), number(m.get(row, gal)) if gal else None
-            if product == "diesel" and not g:
-                g = number(m.get(row, "gallons"))
             if not a:
                 if g and product == "diesel":
                     raise RowError("diesel gallons without an amount")
                 continue
             if product == "diesel" and not g:
+                g = number(m.get(row, "gallons"))
+            if product == "diesel" and not g:
                 raise RowError("diesel fill with no gallons")
+            if g and (g < 0) != (a < 0):
+                raise RowError(f"{product} gallons and amount have opposite signs")
             out.append(dict(product=product, gallons=g, tractor_gal=None, reefer_gal=None, unit_price_cents=round(a / g) if g else None, amount_cents=a))
         total = cents(m.get(row, "amount"))
         rest = 0 if total is None else total - sum(x["amount_cents"] for x in out)
@@ -122,7 +127,7 @@ class TcsImporter(Importer):
         return out
 
     def period(self, records):
-        ds = [r["ts"].date() for r in records]
+        ds = [r["ts"].astimezone(CENTRAL).date() for r in records]
         return (min(ds), max(ds)) if ds else None
 
 
@@ -149,6 +154,6 @@ class MudflapImporter(TcsImporter):
         person = ctx.conn.execute("select app.match_person(%s, null) id", (driver,)).fetchone()["id"] if driver else None
         if truck is None and person:
             r = ctx.conn.execute("""select truck_id from truck_assignments where person_id = %s and %s between start_date and coalesce(end_date, 'infinity') limit 1""",
-                                 (person, rec["ts"].date())).fetchone()
+                                 (person, rec["ts"].astimezone(CENTRAL).date())).fetchone()
             truck = r["truck_id"] if r else None
         return [{**r, "truck_id": truck, "person_id": person} for r in recs]

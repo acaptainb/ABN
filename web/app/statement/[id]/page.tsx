@@ -7,6 +7,7 @@ export const metadata = { title: "Settlement Statement" };
 
 export default async function Statement(props: PageProps<"/statement/[id]">) {
   const { id } = await props.params;
+  if (!/^\d{1,15}$/.test(id)) notFound();
   const d = await db(async (q) => {
     const [s] = await q<{ full_name: string; unit_no: string; period_start: string; period_end: string; gross_cents: number; tier_percent: number; pay_cents: number;
       additions_cents: number; deductions_cents: number; net_cents: number; status: string; team_split: boolean; name: string; usdot: string | null; mc: string | null; address: string | null; phone: string | null }>(

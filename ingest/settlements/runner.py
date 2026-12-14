@@ -96,16 +96,16 @@ def _carryover(conn, person_id: int, entity_id: int) -> int:
 
 
 def _reimbursements(conn, person_id: int, load_ids: list[int]) -> list[Line]:
-    """The driver paid for something on a load (lumper, tolls…) and it's marked to reimburse. With two drivers on the
-    truck it goes to the one named on the load (else the first), never to both."""
+    """The driver paid for something on a load (lumper, tolls…) and it's marked to reimburse. With two people on the
+    load it goes to the one named on the load (else a driver, else the first payee), never to both."""
+    if not load_ids:
+        return []
     rows = conn.execute(
         """select e.kind, e.amount_cents, coalesce(l.load_number, l.trip_id) ref from load_expenses e join loads l on l.id = e.load_id
             where e.reimburse and l.id = any(%s)
-              and (select count(*) from load_payees x where x.load_id = l.id and x.role = 'driver') < 2
-               or e.reimburse and l.id = any(%s)
-              and %s = (select x.person_id from load_payees x where x.load_id = l.id and x.role = 'driver'
-                         order by (x.person_id = l.person_id) desc nulls last, x.person_id limit 1)
-            order by e.id""", (load_ids, load_ids, person_id)).fetchall()
+              and %s = (select x.person_id from load_payees x where x.load_id = l.id
+                         order by (x.person_id = l.person_id) desc nulls last, (x.role = 'driver') desc, x.person_id limit 1)
+            order by e.id""", (load_ids, person_id)).fetchall()
     return [Line("addition", f"Reimburse {r['kind']} (load {r['ref']})", int(r["amount_cents"])) for r in rows]
 
 
@@ -157,7 +157,10 @@ def draft_run(conn, entity_id: int, start: date, end: date) -> dict:
             skipped.append({"person": p["full_name"], "reason": "; ".join(held) or "no loads or deductions in this period"})
             continue
         paid = {l.load_id for l in d.lines if l.load_id}
-        trucks = sorted({l.truck_id for l in loads if l.id in paid} or own_trucks)
+        trucks = sorted({l.truck_id for l in loads if l.id in paid and l.truck_id is not None} or own_trucks)
+        if not trucks:
+            skipped.append({"person": p["full_name"], "reason": "no truck linked to loads or assignment"})
+            continue
         main_truck = max(trucks, key=lambda t: sum(l.revenue_cents for l in loads if l.id in paid and l.truck_id == t))
         s = conn.execute(
             """insert into settlements (run_id, person_id, truck_id, entity_id, period_start, period_end, gross_cents, tier_percent,

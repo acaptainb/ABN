@@ -24,7 +24,7 @@ export default async function People(props: PageProps<"/people">) {
          left join truck_assignments a on a.person_id = p.id and $2::date between a.start_date and coalesce(a.end_date, 'infinity')
          left join trucks t on t.id = a.truck_id
          ${has(u, "settlements.view") ? "left join person_month_cost pm on pm.person_id = p.id and pm.month = $1" : ""}
-        where ${entityCond("p.entity_id", 3)} and (p.active or $4)
+        where $1::date is not null and ${entityCond("p.entity_id", 3)} and (p.active or $4)
         order by p.active desc, p.full_name`,
       [f.month, f.monthEnd, f.entityId, sp.all === "1"],
     ),

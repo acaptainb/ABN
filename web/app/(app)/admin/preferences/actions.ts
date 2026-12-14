@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { db } from "@/lib/auth";
+import { db, rethrowNext } from "@/lib/auth";
 
 export async function savePreferences(fd: FormData) {
   const tz = String(fd.get("timezone") ?? "America/Chicago").trim();
@@ -56,6 +56,7 @@ export async function savePreferences(fd: FormData) {
       }
     }, "settings.edit", "settings.manage");
   } catch (e) {
+    rethrowNext(e);
     redirect(`/admin/preferences?error=${encodeURIComponent((e as Error).message)}`);
   }
 

@@ -10,6 +10,7 @@ import { allowAndAssignLoad, checkAssignmentAction, quickAssignTruck } from "./a
 
 export type SerializedCard = {
   id: number;
+  batch_id: number | null;
   load_number: string | null;
   trip_id: string | null;
   dispatch_status: LoadStatus;
@@ -362,7 +363,7 @@ export function DispatchBoard({
                   )}
                 </div>
 
-                {canEdit && allTrucks.length > 0 && (
+                {canEdit && allTrucks.length > 0 && selectedLoad.batch_id == null && (
                   <form action={quickAssignTruck} className="rounded-md border border-[#27272A] bg-[#111114] p-3 space-y-2.5 text-xs">
                     <div className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500">Quick Assign</div>
                     <input type="hidden" name="load_id" value={selectedLoad.id} />

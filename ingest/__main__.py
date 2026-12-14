@@ -98,6 +98,7 @@ def main(argv=None) -> int:
         from .telegram_bot import run_forever
         from .worker import heartbeat
         run_forever(heartbeat)
+        return 0
     if a.cmd == "ai-queue":
         from .worker import drain_ai_queue
         print(json.dumps(drain_ai_queue()))

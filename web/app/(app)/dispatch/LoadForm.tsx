@@ -120,7 +120,7 @@ export function LoadForm({
               {assignCheck.warnings.map((w) => (
                 <div key={w} className="small text-amber-400">! {w}</div>
               ))}
-              {assignCheck.blockers.length > 0 && isOwner && loadId && (
+              {assignCheck.blockers.length > 0 && isOwner && (
                 <div className="mt" style={{ paddingTop: 8, borderTop: "1px solid var(--line)" }}>
                   <label className="check small">
                     <input type="checkbox" checked={allowAnyway} onChange={(e) => setAllowAnyway(e.target.checked)} /> Allow anyway (owner override — logged on load timeline)

@@ -31,7 +31,7 @@ def detect(rows: list[dict], params: dict) -> list[Alert]:
 def load(ctx: RuleContext):
     return ctx.q("""select p.truck_id, p.month, p.mpg, p.diesel_gallons, p.eld_miles,
                            (select avg(unit_price_cents) from fuel_tx f where f.truck_id = p.truck_id and f.product = 'diesel'
-                              and f.ts >= p.month and f.ts < p.month + interval '1 month') avg_ppg_cents
+                              and f.ts >= (p.month::timestamp at time zone 'America/Chicago') and f.ts < ((p.month + interval '1 month')::timestamp at time zone 'America/Chicago')) avg_ppg_cents
                       from truck_month_pnl p
                      where p.month between (%(start)s::date - interval '8 months') and %(start)s
                      order by p.truck_id, p.month""")

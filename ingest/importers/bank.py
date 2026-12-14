@@ -8,7 +8,7 @@ from ..common import Mapping, RowError, cents, data_rows, map_columns, parse_dat
 from .base import Context, Importer
 from .util import raw
 
-PAYMENT = re.compile(r"\b(payment|autopay|thank you)\b", re.I)
+PAYMENT = re.compile(r"\b(autopay|thank you|(?:online|internet|mobile|card|automatic)\s+payment|payment\s+(?:received|thank|credited))\b", re.I)
 GENERIC = {
     "date": ["Posting Date", "Posted Date", "Post Date", "Transaction Date", "Trans. Date", "Date"],
     "description": ["Description", "Transaction Description", "Details", "Memo", "Name", "Payee"],
@@ -74,8 +74,10 @@ class BankImporter(Importer):
             if ctx.account["import_format"] == "amex" or (ctx.account["kind"] == "credit_card" and ctx.cache.get("charges_positive")):
                 amt = -amt  # Amex lists charges as positive numbers; we store money out as negative
         else:
-            debit, credit = cents(m.get(row, "debit")) or 0, cents(m.get(row, "credit")) or 0
-            amt = abs(credit) - abs(debit)
+            d_raw, c_raw = cents(m.get(row, "debit")), cents(m.get(row, "credit"))
+            if d_raw is None and c_raw is None:
+                raise RowError("missing amount")
+            amt = abs(c_raw or 0) - abs(d_raw or 0)
         key = (d, amt, str(desc))
         seen = ctx.cache.setdefault("seq", Counter())
         seen[key] += 1

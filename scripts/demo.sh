@@ -18,7 +18,9 @@ DEMO_APP_URL="postgres://abn_app:abn_app_local@localhost:5432/abn_demo" \
   ingest/.venv/bin/python -I ingest/cli_demo.py --trucks "$TRUCKS" --days "$DAYS" --password "$PW"
 
 # alerts for the last three months
-for m in $(python3 -c "import datetime as d; t=d.date.today(); print(' '.join(f'{(t.replace(day=1)-d.timedelta(days=31*i)).strftime(\"%Y-%m\")}' for i in range(3)))"); do
+for m in $(python3 -c "import datetime as d; m=d.date.today().replace(day=1); out=[]
+for _ in range(3): out.append(m.strftime('%Y-%m')); m=(m-d.timedelta(days=1)).replace(day=1)
+print(' '.join(out))"); do
   DATABASE_URL="postgres://abn_app:abn_app_local@localhost:5432/abn_demo" ABN_USER_ID=1 ingest/.venv/bin/python -I ingest/cli.py rules --month "$m" >/dev/null || true
 done
 echo "DEMO database ready. Login saved in private/demo-login.txt"

@@ -148,7 +148,7 @@ export const SECTIONS: Section[] = [
       { name: "truck_id", label: "Truck", type: "ref", ref: TRUCK, required: true, list: true },
       { name: "person_id", label: "Person", type: "ref", ref: PERSON, required: true, list: true },
       { name: "seat", label: "Seat", type: "select", required: true, list: true, options: opt(["solo", "Solo"], ["team_a", "Team A"], ["team_b", "Team B"]) },
-      { name: "pay_tier_id", label: "Pay tier", type: "ref", ref: { table: "pay_tiers", label: "label || ' (' || percent || '%)'" }, required: true, list: true },
+      { name: "pay_tier_id", label: "Pay tier", type: "ref", ref: { table: "pay_tiers", label: "case basis when 'percent' then label || ' (' || percent || '%)' when 'per_load' then label || ' ($' || round(rate_cents / 100.0, 2) || '/load)' else label || ' (' || round(rate_cents, 2) || '¢/mi)' end" }, required: true, list: true },
       { name: "start_date", label: "Start date", type: "date", required: true, list: true },
       { name: "end_date", label: "End date", type: "date", list: true, hint: "Last day on this truck. Empty = current" },
       { name: "notes", label: "Notes", type: "textarea", full: true },

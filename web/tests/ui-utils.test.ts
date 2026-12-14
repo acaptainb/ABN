@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { encodePolyline6, decodePolyline6, parseRoutePolyline } from "../app/(app)/map/polyline.ts";
-import { money, moneyExact, num, pct, dateTime, timeOnly, toLocalInput, mcNumber } from "../lib/format.ts";
+import { money, moneyExact, num, pct, dateTime, timeOnly, toLocalInput, mcNumber, resolveMonth } from "../lib/format.ts";
 import { SECTIONS, secPerms, sectionByKey } from "../lib/admin-config.ts";
 import { describeDevice } from "../lib/session-format.ts";
 import { ACTIVE, PROGRESS, STATUSES, STATUS_LABEL } from "../lib/dispatch.ts";
@@ -56,6 +56,10 @@ test("format helpers format integer cents, percents, and org timezones accuratel
   assert.equal(mcNumber("MC-900003"), "MC 900003");
   assert.equal(mcNumber("900003"), "MC 900003");
   assert.equal(mcNumber(null), null);
+  assert.equal(resolveMonth("2026-04"), "2026-04-01");
+  assert.match(resolveMonth("2026-99"), /^\d{4}-\d{2}-01$/);
+  assert.notEqual(resolveMonth("2026-99"), "2026-99-01");
+  assert.notEqual(resolveMonth("2026-00"), "2026-00-01");
 });
 
 test("admin-config sections have unique keys, valid permissions, and expected 0024+ columns", () => {

@@ -11,6 +11,7 @@ import { TruckStatus } from "@/components/TruckStatus";
 
 export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
   const { id } = await props.params;
+  if (!/^\d{1,15}$/.test(id)) notFound();
   const sp = await props.searchParams;
   const f = readFilters(sp);
   const tab = typeof sp.tab === "string" ? sp.tab : "profile";
@@ -33,7 +34,11 @@ export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
            from generate_series(($2::date - interval '5 months'), $2::date, interval '1 month') g(mm)
            left join truck_month_pnl_alloc p on p.truck_id = $1 and p.month = g.mm::date order by g.mm desc`, [id, f.month]),
       assignments: await q<{ id: number; full_name: string; person_id: number; seat: string; tier: string; start_date: string; end_date: string | null }>(
-        `select a.id, p.full_name, p.id person_id, a.seat, t.label || ' ' || t.percent || '%' tier, a.start_date, a.end_date
+        `select a.id, p.full_name, p.id person_id, a.seat,
+                case t.basis when 'percent' then t.label || ' ' || t.percent || '%'
+                             when 'per_load' then t.label || ' $' || round(t.rate_cents / 100.0, 2) || '/load'
+                             else t.label || ' ' || round(t.rate_cents, 2) || '¢/mi' end tier,
+                a.start_date, a.end_date
            from truck_assignments a join people p on p.id = a.person_id join pay_tiers t on t.id = a.pay_tier_id
           where a.truck_id = $1 order by a.start_date desc`, [id]),
       loads: await q<{ id: number; trip_id: string; load_id: string; pu_date: string; origin_city: string; origin_state: string; dest_city: string; dest_state: string; loaded_miles: number; revenue_cents: number; status: string; rate_verified: boolean; load_count_in_trip: number | null; dispatched_name: string | null }>(

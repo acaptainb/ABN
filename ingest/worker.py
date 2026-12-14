@@ -71,8 +71,12 @@ def worker_conn(uid: int):
     """Connection acting as a user, marked as the worker (only the worker may read mailbox passwords)."""
     cm = connect(uid)
     conn = cm.__enter__()
-    conn.execute("select set_config('app.worker', '1', false)")
-    conn.commit()
+    try:
+        conn.execute("select set_config('app.worker', '1', false)")
+        conn.commit()
+    except Exception:
+        cm.__exit__(*sys.exc_info())
+        raise
     return cm, conn
 
 
@@ -113,7 +117,23 @@ def ai_job_once() -> dict | None:
         j = c.execute("select * from app.next_ai_job()").fetchone()
         if not j or j["id"] is None:
             return None
-        uid = j["created_by"] or c.execute("select user_id from app.automation_users() where org_id = %s", (j["org_id"],)).fetchone()["user_id"]
+        uid = j["created_by"]
+        if uid is not None:
+            ok_user = c.execute(
+                # not from the users table: this connection has no user yet, so row security shows none
+                "select 1 from app.session_user_info(%s) where active and org_active and (is_owner or perms && array['dispatch.edit','finance.edit','imports.create'])",
+                (uid,),
+            ).fetchone()
+            if not ok_user:
+                uid = None
+        if uid is None:
+            auto = c.execute("select user_id from app.automation_users() where org_id = %s", (j["org_id"],)).fetchone()
+            uid = auto["user_id"] if auto else None
+    if uid is None:
+        err = "No active owner or admin user available to run this AI job"
+        with plain() as c:
+            c.execute("select app.finish_ai_job(%s, false, null, %s)", (j["id"], err))
+        return {"error": err}
     ok, result, error = False, None, None
     cm, conn = worker_conn(uid)
     try:

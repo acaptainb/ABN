@@ -26,6 +26,7 @@ type Stop = { late: boolean; id: number; seq: number; kind: string; facility: st
 
 export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">) {
   const { id: raw } = await props.params;
+  if (!/^\d{1,15}$/.test(raw)) notFound();
   const id = Number(raw);
   const sp = await props.searchParams;
   const d = await db(async (q, u) => {

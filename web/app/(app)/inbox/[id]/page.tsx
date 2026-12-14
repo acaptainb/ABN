@@ -35,6 +35,7 @@ type FmcsaCheck = {
 
 export default async function InboxItem(props: PageProps<"/inbox/[id]">) {
   const { id: raw } = await props.params;
+  if (!/^\d{1,15}$/.test(raw)) notFound();
   const id = Number(raw);
   const sp = await props.searchParams;
   const d = await db(async (q, u) => {

@@ -35,9 +35,10 @@ function sevVariant(s: string): "rose" | "amber" | "sky" | "neutral" {
 }
 
 export function AlertsTable({ rows, canApprove = false }: { rows: AlertRow[]; canApprove?: boolean }) {
-  const [selected, setSelected] = React.useState<AlertRow | null>(null);
+  const [selectedId, setSelectedId] = React.useState<number | null>(null);
   const [checkedIds, setCheckedIds] = React.useState<Set<number>>(() => new Set());
   const [bulkNote, setBulkNote] = React.useState("");
+  const selected = selectedId != null ? rows.find((r) => r.id === selectedId) ?? null : null;
 
   function toggleRow(id: number) {
     setCheckedIds((prev) => {
@@ -188,13 +189,13 @@ export function AlertsTable({ rows, canApprove = false }: { rows: AlertRow[]; ca
         columns={columns}
         data={rows}
         searchPlaceholder="Filter rule, unit, driver, title…"
-        onRowClick={(r) => setSelected(r)}
+        onRowClick={(r) => setSelectedId(r.id)}
         emptyTitle="No matching alerts"
         emptySubtitle="Rules run on imported data. Import a month, then press Run rules."
         toolbarExtra={<span>Click row for alert drawer</span>}
       />
 
-      <Sheet open={Boolean(selected)} onOpenChange={(o) => !o && setSelected(null)}>
+      <Sheet open={Boolean(selected)} onOpenChange={(o) => !o && setSelectedId(null)}>
         <SheetContent>
           {selected && (
             <>

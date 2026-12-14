@@ -80,7 +80,14 @@ psql "$PGADMIN_URL" -v ON_ERROR_STOP=1 -c "
 echo "[$(now)] Creating scratch DB $SCRATCH_DB..."
 psql "$PGADMIN_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"$SCRATCH_DB\";"
 
-SCRATCH_URL="${PGADMIN_URL%/*}/$SCRATCH_DB"
+PG_BASE="${PGADMIN_URL%%\?*}"
+PG_QUERY=""
+[[ "$PGADMIN_URL" == *\?* ]] && PG_QUERY="?${PGADMIN_URL#*\?}"
+if [[ "$PG_BASE" =~ ^postgres(ql)?://[^/]+/[^/]+$ ]]; then
+  SCRATCH_URL="${PG_BASE%/*}/${SCRATCH_DB}${PG_QUERY}"
+else
+  SCRATCH_URL="${PG_BASE%/}/${SCRATCH_DB}${PG_QUERY}"
+fi
 echo "[$(now)] Running pg_restore into $SCRATCH_DB..."
 pg_restore --no-owner --exit-on-error --dbname="$SCRATCH_URL" "$DUMP_PATH"
 
@@ -105,7 +112,8 @@ COUNTS="$(psql "$SCRATCH_URL" -t -A -v ON_ERROR_STOP=1 -c "
     (SELECT count(*) FROM settlements));
 ")"
 DOC_ROWS="$(psql "$SCRATCH_URL" -X -t -A -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM documents")"
-DOC_FILES="$(restic ls latest --tag abn-nightly --json | grep '"type":"file"' | grep -vc 'abn\.pgdump' || true)"
+RESTIC_LS="$(restic ls latest --tag abn-nightly --json)"
+DOC_FILES="$(printf '%s\n' "$RESTIC_LS" | grep '"type":"file"' | grep -vc 'abn\.pgdump' || true)"
 if [ "$DOC_ROWS" -gt 0 ] && [ "$DOC_FILES" -eq 0 ]; then
   echo "error: the database lists $DOC_ROWS documents but the backup holds no document files" >&2
   exit 1

@@ -1,7 +1,7 @@
 "use server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { db } from "@/lib/auth";
+import { db, rethrowNext } from "@/lib/auth";
 import { runPython } from "@/lib/python";
 
 /** "$1,250.50" → 125050. null when it isn't a positive dollar amount. */
@@ -90,6 +90,7 @@ export async function closeAlert(alertId: number, fd: FormData) {
       }
     }, "alerts.approve");
   } catch (e) {
+    rethrowNext(e);
     redirect(`/alerts/${alertId}?error=${encodeURIComponent((e as Error).message)}`);
   }
   revalidatePath("/", "layout");
@@ -125,6 +126,7 @@ export async function closeAlertsBulk(fd: FormData) {
       }
     }, "alerts.approve");
   } catch (e) {
+    rethrowNext(e);
     redirect(`/alerts?error=${encodeURIComponent((e as Error).message)}`);
   }
   revalidatePath("/", "layout");

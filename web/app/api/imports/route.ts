@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getUser, has } from "@/lib/auth";
 import { runPython } from "@/lib/python";
@@ -44,7 +44,9 @@ export async function POST(req: NextRequest) {
   const sha = createHash("sha256").update(buf).digest("hex");
   const safe = file.name.replace(/[^\w.\-]+/g, "_").slice(-80);
   await mkdir(UPLOADS, { recursive: true });
-  const stored = path.join(UPLOADS, `${sha.slice(0, 16)}-${safe}`);
+  const stored = mode === "preview"
+    ? path.join(UPLOADS, `preview-${randomUUID()}-${safe}`)
+    : path.join(UPLOADS, `${sha.slice(0, 16)}-${safe}`);
   await writeFile(stored, buf);
 
   const args = ["import", source, stored, "--filename", file.name, "--mode", mode];
@@ -52,7 +54,13 @@ export async function POST(req: NextRequest) {
     const v = fd.get(k);
     if (v) args.push(`--${k.replace("_", "-")}`, String(v));
   }
-  const r = await runPython(args, u.id);
-  if (!r.ok) return NextResponse.json({ error: r.error ?? "Import failed", detail: r.json }, { status: 422 });
-  return NextResponse.json(r.json);
+  let ok = false;
+  try {
+    const r = await runPython(args, u.id);
+    ok = r.ok;
+    if (!r.ok) return NextResponse.json({ error: r.error ?? "Import failed", detail: r.json }, { status: 422 });
+    return NextResponse.json(r.json);
+  } finally {
+    if (mode === "preview" || !ok) await unlink(stored).catch(() => {});
+  }
 }

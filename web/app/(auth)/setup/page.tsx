@@ -3,6 +3,7 @@ import { anon } from "@/lib/db";
 import { setupAdmin } from "../actions";
 import { AuthForm } from "../AuthForm";
 
+export const dynamic = "force-dynamic";
 export const metadata = { title: "First-time setup" };
 
 export default async function SetupPage() {

@@ -183,7 +183,7 @@ class RelayInvoiceImporter(Importer):
             total = sum(l["revenue_cents"] for l in loads)
             if total == t["amount"]:
                 ctx.conn.execute("update loads set rate_verified = true, invoice_ref = %s where source = 'relay' and trip_id = %s", (t["invoice"], trip))
-            elif total == 0 and len(loads) == 1:
+            elif total == 0 and len(loads) == 1 and t["amount"] >= 0:
                 # Corrections are new rows that reference what they correct (§5.3)
                 src = ctx.conn.execute("select * from loads where id = %s", (loads[0]["id"],)).fetchone()
                 ctx.conn.execute(
