@@ -46,6 +46,7 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
     if (!l) return null;
     return {
       u, l,
+      warn: (await q<{ warn: string | null }>("select app.broker_warn_for_load($1) warn", [id]))[0].warn,
       stops: await q<Stop>("select *, (arrived_at is null and coalesce(appt_end, appt_start) < now()) late from load_stops where load_id = $1 order by seq", [id]),
       events: await q<{ ts: Date; kind: string; from_status: string | null; to_status: string | null; body: string | null; source: string; name: string | null }>(
         "select e.ts, e.kind, e.from_status, e.to_status, e.body, e.source, us.name from load_events e left join users us on us.id = e.user_id where e.load_id = $1 order by e.ts desc limit 200", [id]),
@@ -82,6 +83,7 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
   const lp = d.pay[0];
   const profit = lp ? l.revenue_cents - lp.pay_cents - lp.expense_cents - lp.fuel_share_cents : null;
   const { days, short_cents: short } = d.floor;
+  const warning = d.warn && d.warn !== sp.error ? <div className="error" style={{ marginBottom: 12 }}>{d.warn}</div> : null;
 
   if (d.opts && canEdit) {
     return (
@@ -89,6 +91,7 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
         <PageHeader title={`Edit load ${l.load_number ?? l.trip_id}`} showFilters={false} />
         <p className="muted" style={{ marginTop: -8 }}><Link href="/dispatch">Dispatch</Link> / <Link href={`/dispatch/loads/${id}`}>Load {l.load_number}</Link></p>
         {sp.error && <div className="error" style={{ marginBottom: 12 }}>{String(sp.error)}</div>}
+        {warning}
         <LoadForm action={saveLoad.bind(null, id)} submit="Save changes" {...d.opts} loadId={id} isOwner={d.u.isOwner} initial={{
           load_number: l.load_number ?? l.trip_id ?? "", customer_id: l.customer_id, entity_id: l.entity_id, truck_id: l.truck_id, trailer_id: l.trailer_id, person_id: l.person_id,
           rate: (l.revenue_cents / 100).toFixed(2), equipment: l.equipment ?? "", weight_lbs: l.weight_lbs?.toString() ?? "", commodity: l.commodity ?? "",
@@ -121,6 +124,7 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
       </p>
       {sp.error && <div className="error" style={{ marginBottom: 12 }}>{String(sp.error)}</div>}
       {sp.saved && <div className="success" style={{ marginBottom: 12 }}>{String(sp.saved)}</div>}
+      {warning}
 
       <div className="grid g-wide">
         <div className="stack">

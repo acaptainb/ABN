@@ -112,6 +112,7 @@ function back(path: string, msg: string, err = false): never {
 
 export async function saveLoad(id: number | null, fd: FormData) {
   let loadId = id ?? 0;
+  let warn: string | null = null;
   try {
     const stops = readStops(fd);
     const rate = cents(fd.get("rate"));
@@ -191,6 +192,7 @@ export async function saveLoad(id: number | null, fd: FormData) {
         await q("update ai_inbox set status = 'approved', result_load_id = $2, reviewed_by = app.uid(), reviewed_at = now(), updated_at = now() where id = $1 and status = 'new'", [inboxId, lid]);
         await q("insert into load_events (load_id, kind, body, source) values ($1, 'note', 'Created from the AI inbox (rate confirmation read by AI, approved by a person)', 'email')", [lid]);
       }
+      [{ warn }] = await q<{ warn: string | null }>("select app.broker_warn_for_load($1) warn", [lid]);
       return lid!;
     }, "dispatch.create", "dispatch.edit");
   } catch (e) {
@@ -200,7 +202,7 @@ export async function saveLoad(id: number | null, fd: FormData) {
     back(id ? `/dispatch/loads/${id}?edit=1` : inboxId ? `/inbox/${inboxId}` : "/dispatch/loads/new", msg, true);
   }
   revalidatePath("/dispatch");
-  redirect(`/dispatch/loads/${loadId}?saved=${encodeURIComponent(id ? "Load updated." : "Load created.")}`);
+  redirect(`/dispatch/loads/${loadId}?saved=${encodeURIComponent(id ? "Load updated." : "Load created.")}${warn ? `&error=${encodeURIComponent(warn)}` : ""}`);
 }
 
 export async function setLoadStatus(id: number, fd: FormData) {
