@@ -401,6 +401,7 @@ export const SECTIONS: Section[] = [
       { name: "phone", label: "Phone", type: "text", list: true },
       { name: "address", label: "Address", type: "text", full: true },
       { name: "payment_terms_days", label: "Pays within (days)", type: "number", default: "30", list: true },
+      { name: "credit_limit_cents", label: "Credit limit", type: "money", list: true },
       { name: "active", label: "Active", type: "bool", default: "true", list: true },
       { name: "notes", label: "Notes", type: "textarea", full: true },
     ],
