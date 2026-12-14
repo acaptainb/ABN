@@ -5,6 +5,7 @@ import { LiveRefresh } from "@/components/Live";
 import { STATUS_LABEL, type LoadStatus } from "@/lib/dispatch";
 import { OutboxBanner, StopButtons, UploadPaper } from "./DriverTools";
 import { TelegramPairCard, type TelegramLinkRow } from "@/components/TelegramPairCard";
+import { AnnouncementList, myAnnouncements } from "@/components/Announcements";
 import { AccidentReport } from "./AccidentReport";
 import { driverNote } from "./actions";
 
@@ -39,6 +40,7 @@ export default async function Portal() {
     const ids = loads.map((l) => l.id);
     return {
       loads,
+      announcements: (await myAnnouncements(q)).filter((a) => (a.needs_confirm && !a.confirmed_at) || a.sent_at.getTime() > Date.now() - 14 * 86_400_000).slice(0, 5),
       stops: ids.length ? await q<Stop>("select id, load_id, seq, kind, facility, address, city, state, zip, appt_start, appt_end, arrived_at, departed_at, notes, result, late_min from load_stops where load_id = any($1) order by load_id, seq", [ids]) : [],
       docs: ids.length ? await q<{ id: number; load_id: number; doc_type: string; created_at: Date }>("select id, load_id, doc_type, created_at from documents where load_id = any($1) order by created_at desc", [ids]) : [],
       events: ids.length ? await q<{ load_id: number; ts: Date; body: string | null; to_status: string | null; source: string }>(
@@ -73,6 +75,10 @@ export default async function Portal() {
       <LiveRefresh topics={["loads", "documents"]} wait={1500} />
       <PageHeader title={`Hi, ${u.name.split(" ")[0]}`} showFilters={false} />
       <OutboxBanner />
+
+      {d.announcements.length > 0 && (
+        <div className="panel"><h2>From the office</h2><div className="mt"><AnnouncementList items={d.announcements} /></div></div>
+      )}
 
       {missingPod.length > 0 && (
         <div className="notice" style={{ marginBottom: 12 }}>Please send the signed BOL/POD for: {missingPod.map((r) => r.ref).join(", ")}</div>

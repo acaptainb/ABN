@@ -6,7 +6,7 @@
   Papers     photos, albums or PDFs → checked for blur/darkness at once → one PDF → saved → the local AI reads it
   Stops      Arrived / Left buttons, same rules as the driver portal
   Messages   any text goes to dispatch on the current load
-  Sends      new load, detention watchdog (15 min before free time ends), urgent office notifications; money only to owner/finance
+  Sends      announcements from the office (with an "I read it" button), new load, detention watchdog (15 min before free time ends), urgent office notifications; money only to owner/finance
   Groups     private chats only. The bot leaves any group it's added to and never answers in one.
 
 It asks Telegram for messages (long polling), so nothing on this server is open to the internet. What a chat may do is decided
@@ -82,6 +82,9 @@ T = {
                    "en": "📄 Load {ref} is delivered. Please send a photo of the signed BOL/POD here."},
     "pod_again": {"tg": "📄 Барои бори {ref} ҳанӯз BOL/POD-и имзошуда нест. Бе он ҳисобнома фиристодан мумкин нест. Лутфан аксашро фиристед.",
                   "en": "📄 We still have no signed BOL/POD for load {ref}. Without it the load can't be invoiced. Please send a photo."},
+    "confirm": {"tg": "Лутфан хонед ва тугмаро пахш кунед.", "en": "Please read this and tap the button."},
+    "confirmed": {"tg": "✅ Раҳмат", "en": "✅ Thank you"},
+    "withdrawn": {"tg": "Ин хабар бекор шудааст.", "en": "This message was withdrawn."},
     "new_load": {"tg": "🆕 Бори нав", "en": "🆕 New load"},
     "detention": {"tg": "⏱ Вақти ройгон дар {place} баъди 15 дақиқа тамом мешавад (бори {ref}).\nЛутфан дар BOL вақти омадан ва рафтанро нависонед ва имзо гиред. Агар рафта бошед, тугмаро пахш кунед.",
                   "en": "⏱ Free time at {place} ends in 15 minutes (load {ref}).\nAsk them to write and sign your in and out times on the BOL. If you already left, tap the button."},
@@ -112,6 +115,10 @@ class LoadCb(CallbackData, prefix="l"):
 class StopCb(CallbackData, prefix="s"):
     stop: int
     which: str
+
+
+class ReadCb(CallbackData, prefix="a"):
+    ann: int
 
 
 class LangCb(CallbackData, prefix="g"):
@@ -326,6 +333,12 @@ class App:
                 return None
             text, buttons = load_card(load, lang)
             return f"{t('new_load', lang)}\n{text}", buttons
+        if m["kind"] == "announcement":
+            text, buttons = f"📢 {m['title']}\n\n{m['body']}", None
+            if m["data"]["confirm"]:
+                text += f"\n\n{t('confirm', lang)}"
+                buttons = InlineKeyboardBuilder().button(text="✅ I read it · Хондам", callback_data=ReadCb(ann=m["data"]["id"])).as_markup()
+            return text, buttons
         mark = "🔴" if m["kind"] in ("alerts", "insight") else "🔔"
         return f"{mark} {m['title']}" + (f"\n{m['body']}" if m["body"] else ""), None
 
@@ -525,6 +538,13 @@ def make_dispatcher(app: App) -> Dispatcher:
         await q.answer("👍")
         ref = next((x["ref"] for x in me["loads"] if x["id"] == callback_data.load), "")
         await q.message.edit_text(t("thanks", me["language"], what=ref))
+
+    @r.callback_query(ReadCb.filter())
+    async def confirm_read(q: CallbackQuery, callback_data: ReadCb):
+        me = await db.me(q.message.chat.id)
+        ok = bool(me) and await db.one("select app.telegram_confirm_announcement(%s,%s)", q.message.chat.id, callback_data.ann)
+        await q.answer(t("confirmed" if ok else "withdrawn", me["language"] if me else "tg"), show_alert=not ok)
+        await q.message.edit_reply_markup(reply_markup=None)
 
     @r.callback_query(StopCb.filter())
     async def tap_stop(q: CallbackQuery, callback_data: StopCb):
