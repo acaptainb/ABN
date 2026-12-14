@@ -401,9 +401,9 @@ export async function dragAssignTruck(
       if (load.batch_id !== null) throw new Error("Imported loads cannot be reassigned from the board.");
       const [drv] = await q<{ person_id: number | null; trailer_id: number | null }>(
         `select
-           (select a.person_id from truck_assignments a where a.truck_id = $1 and current_date between a.start_date and coalesce(a.end_date, 'infinity') order by a.seat limit 1) person_id,
+           (select a.person_id from truck_assignments a where a.truck_id = $1 and coalesce($2::date, current_date) between a.start_date and coalesce(a.end_date, 'infinity') order by a.seat limit 1) person_id,
            (select tr.id from trailers tr where tr.truck_id = $1 and tr.active order by tr.id limit 1) trailer_id`,
-        [truckId],
+        [truckId, load.pu_date],
       );
       await q(
         `update loads
@@ -602,4 +602,60 @@ export async function allowAndAssignLoad(fd: FormData) {
   revalidatePath("/dispatch");
   revalidatePath(`/dispatch/loads/${loadId}`);
   back(returnTo, "Assignment allowed with logged owner override.");
+}
+
+export async function queuePodChaser(loadId: number) {
+  let sentTo = "";
+  try {
+    await db(async (q) => {
+      const [row] = await q<{
+        load_ref: string;
+        driver_name: string | null;
+        driver_email: string | null;
+        origin_city: string | null;
+        origin_state: string | null;
+        dest_city: string | null;
+        dest_state: string | null;
+        unit_no: string | null;
+      }>(
+        `select coalesce(l.load_number, l.trip_id, '#' || l.id) load_ref, p.full_name driver_name, p.email driver_email,
+                l.origin_city, l.origin_state, l.dest_city, l.dest_state, t.unit_no
+           from loads l
+           left join people p on p.id = l.person_id
+           left join trucks t on t.id = l.truck_id
+          where l.id = $1`,
+        [loadId],
+      );
+      if (!row) throw new Error("Load not found.");
+      if (!row.driver_email) throw new Error("Assigned driver has no email address. Ask via Telegram or portal instead.");
+      const [mb] = await q<{ c: number }>("select count(*)::int c from mailboxes where active");
+      if (!mb?.c) throw new Error("Turn on a Gmail mailbox in Admin -> Email first.");
+      const [again] = await q("select 1 from outbound_emails where kind = 'pod_chaser' and recipient = lower($1) and subject = $2 and status in ('queued','sending','sent') and created_at > now() - interval '12 hours'", [row.driver_email, `POD needed: Load #${row.load_ref}`]);
+      if (again) throw new Error("The driver already got this reminder today.");
+      sentTo = row.driver_email;
+      const lane = [row.origin_city, row.origin_state].filter(Boolean).join(", ") + " -> " + [row.dest_city, row.dest_state].filter(Boolean).join(", ");
+      const body = [
+        `Hi ${row.driver_name ?? "Driver"},`,
+        "",
+        `Please send clear photos or a PDF of the signed BOL/POD for Load #${row.load_ref} (${lane}${row.unit_no ? ` · TRK ${row.unit_no}` : ""}).`,
+        "You can upload it directly in the ABN Driver Portal or reply in our dispatch Telegram group.",
+        "",
+        "Thank you,",
+        "Dispatch",
+      ].join("\n");
+      await q(
+        "insert into outbound_emails (recipient, kind, subject, body_text) values ($1, 'pod_chaser', $2, $3)",
+        [row.driver_email, `POD needed: Load #${row.load_ref}`, body],
+      );
+      await q(
+        "insert into load_events (load_id, kind, body, source) values ($1, 'note', $2, 'dispatch')",
+        [loadId, `Queued signed POD reminder email to ${row.driver_name ?? row.driver_email}`],
+      );
+    }, "dispatch.edit");
+  } catch (e) {
+    rethrowNext(e);
+    back(`/dispatch/loads/${loadId}`, (e as Error).message, true);
+  }
+  revalidatePath(`/dispatch/loads/${loadId}`);
+  back(`/dispatch/loads/${loadId}`, `Queued POD reminder email to ${sentTo}.`);
 }

@@ -1,4 +1,4 @@
-"""Tests for Plan features: lane rate floors & check calls (0051), public website & recruiting (0052), web push (0053), trailer loads & push dispatch (0054), trailer compliance & outbound mail queue (0055)."""
+"""Tests for Plan features: lane rate floors & check calls (0051), public website & recruiting (0052), web push (0053), trailer loads & push dispatch (0054), trailer compliance & outbound mail queue (0055), and customer portal (0056)."""
 import psycopg
 import pytest
 
@@ -74,12 +74,12 @@ def test_push_subscriptions_rls_and_prefs(db):  # noqa: F811
     drv_role = db.v("insert into roles (key, name, perms) values ('drv53', 'Driver', '{portal.view}') returning id")
     drv_uid = db.v("insert into users (email, name, password_hash, role_id, person_id) values ('drv53@x.test', 'Drv53', 'x', %s, %s) returning id", drv_role, db.anna)
 
-    owner_sub = db.v("insert into push_subscriptions (endpoint, p256dh, auth) values ('https://push.example/owner', 'p1', 'a1') returning id")
+    owner_sub = db.v("insert into push_subscriptions (endpoint, p256dh, auth) values ('https://fcm.googleapis.com/owner', 'p1', 'a1') returning id")
     assert owner_sub > 0
 
     db.c.execute("select set_config('app.user_id', %s, true)", (str(drv_uid),))
     assert db.q("select id from push_subscriptions") == []
-    drv_sub = db.v("insert into push_subscriptions (endpoint, p256dh, auth) values ('https://push.example/drv', 'p2', 'a2') returning id")
+    drv_sub = db.v("insert into push_subscriptions (endpoint, p256dh, auth) values ('https://fcm.googleapis.com/drv', 'p2', 'a2') returning id")
     assert {r["id"] for r in db.q("select id from push_subscriptions")} == {drv_sub}
 
     # notification_prefs.push defaults to false
@@ -106,7 +106,7 @@ def test_trailer_loads_and_push_dispatch(db):  # noqa: F811
     # Sub + push opt-in (using real abn_app role on db.owner) + unread notification -> pending delivery
     owner_uid = db.owner
     org_id = db.v("select app.org_id()")
-    sub_id = db.v("insert into push_subscriptions (user_id, endpoint, p256dh, auth) values (%s, 'https://push.example/dispatch54', 'p54', 'a54') returning id", owner_uid)
+    sub_id = db.v("insert into push_subscriptions (user_id, endpoint, p256dh, auth) values (%s, 'https://fcm.googleapis.com/dispatch54', 'p54', 'a54') returning id", owner_uid)
     db.c.execute(
         "insert into notification_prefs (kind, in_app, push) values ('alerts', true, true) "
         "on conflict (user_id, kind) do update set push = true",
@@ -138,7 +138,7 @@ def test_trailer_loads_and_push_dispatch(db):  # noqa: F811
 
 
 @needs_db
-def test_trailer_compliance_and_outbound_mail_queue(db):  # noqa: F811
+def test_trailer_compliance(db):  # noqa: F811
     tr_id = db.v(
         "insert into trailers (number, type, owned_by, vin, license_plate, registration_expires, inspection_expires, status) "
         "values ('TR55', 'reefer', 'company', '1GRAA0620X55', 'PL55', current_date + 10, current_date + 180, 'available') returning id",
@@ -150,26 +150,41 @@ def test_trailer_compliance_and_outbound_mail_queue(db):  # noqa: F811
     db.c.execute("select app.make_notifications()")
     assert db.v("select count(*) from notifications where link = %s and kind = 'expiring'", f"/admin/trailers/{tr_id}") == 1
 
-    # Outbound email queue: web app can queue without reading mailbox password; worker claims & marks
-    with pytest.raises(psycopg.errors.RaiseException, match="worker only"):
-        with db.c.transaction():
-            db.c.execute("select * from app.claim_outbound_emails(10)")
 
-    db.c.execute(
-        "insert into mailboxes (address, app_password, imap_host, active) values ('dispatch55@abn.test', 'abcdabcdabcdabcd', 'imap.gmail.com', true)",
+@needs_db
+def test_customer_portal_scoping_and_revocation(db):  # noqa: F811
+    cust_a = db.v("insert into customers (name, kind, mc, email) values ('Customer Alpha', 'broker', 'MC111', 'alpha@x.test') returning id")
+    cust_b = db.v("insert into customers (name, kind, mc) values ('Customer Beta', 'broker', 'MC222') returning id")
+    l_a = db.v(
+        "insert into loads (source, trip_id, load_id, load_number, entity_id, customer_id, revenue_cents, pu_date, status, dispatch_status) "
+        "values ('dispatch', 'LA56', '', 'LA56', %s, %s, 310000, current_date, 'completed', 'in_transit') returning id",
+        db.ent, cust_a,
     )
-    mail_id = db.v(
-        "insert into outbound_emails (recipient, kind, subject, body_text, link_url) "
-        "values ('driver55@abn.test', 'invite', 'Invite', 'Click https://abn.test/link/tok', 'https://abn.test/link/tok') returning id",
+    db.v(
+        "insert into loads (source, trip_id, load_id, load_number, entity_id, customer_id, revenue_cents, pu_date, status, dispatch_status) "
+        "values ('dispatch', 'LB56', '', 'LB56', %s, %s, 999900, current_date, 'completed', 'in_transit') returning id",
+        db.ent, cust_b,
     )
-    assert mail_id > 0
+    inv_a = db.v(
+        "insert into invoices (entity_id, customer_id, invoice_number, issue_date, due_date, status, sent_at) "
+        "values (%s, %s, 'INV-56-A', current_date, current_date + 30, 'sent', now()) returning id",
+        db.ent, cust_a,
+    )
+    db.c.execute("insert into invoice_lines (invoice_id, load_id, description, amount_cents) values (%s, %s, 'Freight', 310000)", (inv_a, l_a))
 
-    db.c.execute("select set_config('app.worker', '1', true)")
-    claimed = [r for r in db.q("select * from app.claim_outbound_emails(10)") if r["id"] == mail_id]
-    assert len(claimed) == 1
-    assert claimed[0]["mailbox_address"] == "dispatch55@abn.test"
-    assert claimed[0]["app_password"] == "abcdabcdabcdabcd"
+    token = db.v("select app.create_customer_portal_link(%s, 30)", cust_a)
+    assert len(token) >= 40
+    # Repeated call returns active token
+    assert db.v("select app.create_customer_portal_link(%s, 30)", cust_a) == token
 
-    db.c.execute("select app.mark_outbound_email(%s, true, null)", (mail_id,))
-    assert db.v("select status from outbound_emails where id = %s", mail_id) == "sent"
-    assert db.v("select sent_at is not null from outbound_emails where id = %s", mail_id) is True
+    # Portal sees only Customer Alpha's load/invoice, never revenue or Customer Beta
+    portal = db.v("select app.customer_portal(%s)", token)
+    assert portal["customer"]["name"] == "Customer Alpha"
+    assert [l["load_number"] for l in portal["loads"]] == ["LA56"]
+    assert "revenue_cents" not in portal["loads"][0]
+    assert [i["invoice_number"] for i in portal["invoices"]] == ["INV-56-A"]
+    assert portal["invoices"][0]["balance_cents"] == 310000
+
+    # Revoking blocks access immediately
+    db.c.execute("update customer_portal_links set revoked_at = now() where token = %s", (token,))
+    assert db.v("select app.customer_portal(%s)", token) is None

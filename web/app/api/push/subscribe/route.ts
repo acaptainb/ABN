@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUser } from "@/lib/auth";
 import { withUser } from "@/lib/db";
-import { vapidConfig } from "@/lib/webpush";
+import { isPushService, vapidConfig } from "@/lib/webpush";
 
 export async function GET() {
   const u = await getUser();
@@ -29,8 +29,8 @@ export async function POST(req: NextRequest) {
   const endpoint = String(body.endpoint ?? "").trim();
   const p256dh = String(body.keys?.p256dh ?? "").trim();
   const auth = String(body.keys?.auth ?? "").trim();
-  if (!/^https:\/\/\S+$/i.test(endpoint) || !p256dh || !auth) {
-    return NextResponse.json({ error: "Valid HTTPS push endpoint and keys are required" }, { status: 400 });
+  if (!isPushService(endpoint) || !p256dh || !auth) {
+    return NextResponse.json({ error: "This browser's push service isn't supported. Use Chrome, Edge, Firefox or Safari." }, { status: 400 });
   }
   const ua = (req.headers.get("user-agent") ?? "").slice(0, 240) || null;
   await withUser(u.id, (q) =>

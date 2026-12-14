@@ -36,6 +36,8 @@ export function PublicSiteView({ site }: { site: PublicSiteData | null }) {
     );
   }
 
+  // Only what the company wrote itself. A section left empty stays off the page: never a claim nobody made.
+  const facts = ([["Services", site.services], ["Lanes", site.lanes_served], ["Equipment", site.equipment_summary]] as [string, string | null][]).filter((f): f is [string, string] => Boolean(f[1]));
   return (
     <div className="min-h-screen bg-[#09090B] text-zinc-100">
       <header className="border-b border-[#27272A] bg-[#111114]">
@@ -50,9 +52,9 @@ export function PublicSiteView({ site }: { site: PublicSiteData | null }) {
             </div>
           </div>
           <nav className="flex items-center gap-4 text-xs text-zinc-300">
-            <a href="#services" className="hover:text-white">Services</a>
+            {facts.length > 0 && <a href="#services" className="hover:text-white">Services</a>}
             <a href="#quote" className="hover:text-white">Request Quote</a>
-            <a href="#careers" className="hover:text-white">Careers</a>
+            {site.hiring_open && <a href="#careers" className="hover:text-white">Careers</a>}
             <Link href="/login" className="rounded border border-[#27272A] bg-[#18181B] px-3 py-1.5 font-medium hover:border-zinc-600">
               Staff Sign-In
             </Link>
@@ -65,17 +67,15 @@ export function PublicSiteView({ site }: { site: PublicSiteData | null }) {
           <div className="flex flex-wrap items-start justify-between gap-6">
             <div className="max-w-2xl space-y-3">
               <h1 className="text-2xl font-bold tracking-tight text-zinc-50">
-                {site.headline || `${site.name} — Reliable Temperature-Controlled & Freight Capacity`}
+                {site.headline || site.name}
               </h1>
-              <p className="text-sm leading-relaxed text-zinc-300 whitespace-pre-wrap">
-                {site.about || "On-time interstate freight carrier operating late-model tractors and 53' reefers with 24/7 dispatch visibility."}
-              </p>
+              {site.about && <p className="text-sm leading-relaxed text-zinc-300 whitespace-pre-wrap">{site.about}</p>}
             </div>
             {(site.contact_phone || site.contact_email) && (
               <div className="rounded-md border border-[#27272A] bg-[#09090B] p-4 text-xs space-y-1.5 min-w-[220px]">
-                <div className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500">24/7 Dispatch Desk</div>
-                {site.contact_phone && <div className="font-mono text-sm font-semibold text-zinc-100">{site.contact_phone}</div>}
-                {site.contact_email && <div className="text-zinc-300">{site.contact_email}</div>}
+                <div className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500">Contact</div>
+                {site.contact_phone && <a href={`tel:${site.contact_phone.replace(/[^\d+]/g, "")}`} className="block font-mono text-sm font-semibold text-zinc-100">{site.contact_phone}</a>}
+                {site.contact_email && <a href={`mailto:${site.contact_email}`} className="block text-zinc-300">{site.contact_email}</a>}
               </div>
             )}
           </div>
@@ -87,33 +87,16 @@ export function PublicSiteView({ site }: { site: PublicSiteData | null }) {
           )}
         </section>
 
-        <section id="services" className="grid gap-4 md:grid-cols-3">
-          <div className="rounded-lg border border-[#27272A] bg-[#111114] p-5">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Services</h2>
-            <p className="mt-2 text-xs leading-relaxed text-zinc-200 whitespace-pre-wrap">
-              {site.services || "Full truckload reefer & dry van freight, dedicated lanes, drop-and-hook, and live GPS tracking links for brokers."}
-            </p>
-          </div>
-          <div className="rounded-lg border border-[#27272A] bg-[#111114] p-5">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Lanes &amp; Regions</h2>
-            <p className="mt-2 text-xs leading-relaxed text-zinc-200 whitespace-pre-wrap">
-              {site.lanes_served || "Midwest, South, Southeast, and 48-state interstate OTR coverage."}
-            </p>
-          </div>
-          <div className="rounded-lg border border-[#27272A] bg-[#111114] p-5">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Equipment &amp; Authorities</h2>
-            <p className="mt-2 text-xs leading-relaxed text-zinc-200 whitespace-pre-wrap">
-              {site.equipment_summary || "53' Air-Ride Reefers & Dry Vans · ELD & GPS Equipped"}
-            </p>
-            <div className="mt-3 space-y-1">
-              {site.carriers.map((c) => (
-                <div key={c.name} className="font-mono text-[11px] text-zinc-400">
-                  {c.name}{c.usdot ? ` · DOT ${c.usdot}` : ""}{c.mc ? ` · ${mcNumber(c.mc)}` : ""}
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
+        {facts.length > 0 && (
+          <section id="services" className="grid gap-4 md:grid-cols-3">
+            {facts.map(([title, text]) => (
+              <div key={title} className="rounded-lg border border-[#27272A] bg-[#111114] p-5">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">{title}</h2>
+                <p className="mt-2 text-sm leading-relaxed text-zinc-200 whitespace-pre-wrap">{text}</p>
+              </div>
+            ))}
+          </section>
+        )}
 
         {site.hiring_pitch && (
           <section className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-5">
@@ -126,7 +109,7 @@ export function PublicSiteView({ site }: { site: PublicSiteData | null }) {
       </main>
 
       <footer className="border-t border-[#27272A] py-6 text-center text-xs text-zinc-500">
-        {site.name} · Public Carrier Portal
+        {site.name}
       </footer>
     </div>
   );

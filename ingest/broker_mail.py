@@ -1,6 +1,7 @@
 """Emails to the broker about one load, written from ABN's own records (no AI): status, running late, detention, POD.
 
   python -m ingest broker-email --load-id N --kind status            show the text
+  python -m ingest customer-email --id N --kind invoice|portal [--draft]   an unpaid invoice, or the link to the customer's own page
   python -m ingest broker-email --load-id N --kind detention --draft   put it in the company mailbox as a draft
 
 The draft answers the email the rate confirmation came with, when there is one. ABN never sends it: a person reads it and presses Send.
@@ -183,3 +184,66 @@ def run(conn, load_id: int, kind: str, draft: bool, now: datetime | None = None)
     conn.execute("insert into load_events (load_id, kind, body) values (%s, 'note', %s)", (load_id, f"Email draft to the broker saved ({kind}){f': {to}' if to else ''}"))
     conn.commit()
     return {**out, **saved}
+
+
+# ───────────── customers: an unpaid invoice, and the link to their own page ─────────────
+def customer_text(conn, kind: str, record: int, draft: bool) -> dict:
+    """→ {to, subject, body, attach} or {error}"""
+    from .alert_mail import base_url
+    from .billing import invoice_pdf, money
+    if kind == "invoice":
+        inv = conn.execute("""select b.invoice_number, b.issue_date, b.due_date, b.status, b.total_cents, b.paid_cents, b.balance_cents::bigint balance_cents, current_date - b.due_date late, i.notes,
+                                     e.name e_name, e.address e_address, e.phone e_phone, e.usdot, e.mc, c.name c_name, c.address c_address, c.mc c_mc, c.email c_email,
+                                     (select fc.name || coalesce(E'\\n' || nullif(trim(fc.remit_to), ''), '') from factored_invoices f join factoring_batches fb on fb.id = f.batch_id
+                                        join factoring_companies fc on fc.id = fb.company_id where f.invoice_id = b.invoice_id and f.status = 'open') remit_to
+                                from invoice_balances b join invoices i on i.id = b.invoice_id join entities e on e.id = b.entity_id join customers c on c.id = b.customer_id
+                               where b.invoice_id = %s""", (record,)).fetchone()
+        if not inv:
+            return {"error": "Invoice not found"}
+        if inv["status"] != "sent":
+            return {"error": "This invoice was never sent" if inv["status"] == "draft" else "This invoice is void"}
+        if inv["balance_cents"] <= 0:
+            return {"error": "This invoice is paid"}
+        when = f"was due on {inv['due_date']:%B %d, %Y}" if inv["late"] > 0 else "is due today" if inv["late"] == 0 else f"is due on {inv['due_date']:%B %d, %Y}"
+        part = f" ({money(inv['paid_cents'])} of {money(inv['total_cents'])} is already paid)" if inv["paid_cents"] else ""
+        # sold to a factoring company: money sent to us instead would have to be paid again
+        pay = "Please send the payment to:\n" + inv["remit_to"] + "\n\n" if inv["remit_to"] else ""
+        body = (f"Hello,\n\nInvoice {inv['invoice_number']} for {money(inv['balance_cents'])}{part} {when}. A copy is attached.\n\n{pay}"
+                f"If the payment is already on its way, please tell us the date. If something is missing on your side, reply and we will send it.\n\nThank you,\n{inv['e_name']}\n" + (inv["e_phone"] or "")).rstrip()
+        lines = conn.execute("select load_id, load_expense_id, description, amount_cents from invoice_lines where invoice_id = %s order by id", (record,)).fetchall()
+        name = re.sub(r"[^\w.-]", "_", f"{inv['invoice_number']}.pdf")
+        return {"to": inv["c_email"], "subject": f"Invoice {inv['invoice_number']} - {'payment overdue' if inv['late'] > 0 else 'payment reminder'} - {inv['e_name']}", "body": body, "attach": (name, invoice_pdf(inv, lines))}
+    c = conn.execute("select c.name, c.email, o.name org from customers c join orgs o on o.id = c.org_id where c.id = %s and c.active and c.merged_into is null", (record,)).fetchone()
+    if not c:
+        return {"error": "Customer not found"}
+    base = base_url(conn)
+    if not base or not base.startswith("https://"):
+        return {"error": "A customer can only open this from the internet: first set the public address of ABN (Admin → Preferences)"}
+    if draft:
+        r = conn.execute("select app.create_customer_portal_link(%s, 90) t", (record,)).fetchone()["t"]
+        until = conn.execute("select expires_at from customer_portal_links where token = %s", (r,)).fetchone()["expires_at"]
+        link, until = f"{base}/customer/{r}", f"until {until:%B %d, %Y}"
+    else:
+        link, until = f"{base}/customer/…", "for 90 days"
+    return {"to": c["email"], "subject": f"Your loads and invoices - {c['org']}", "attach": None,
+            "body": f"Hello,\n\nOn this page you can see your loads with {c['org']}, their status, and your invoices:\n\n{link}\n\nIt works without a password {until}, so please share it only inside your company.\n\nThank you,\n{c['org']}"}
+
+
+def customer_run(conn, kind: str, record: int, draft: bool) -> dict:
+    """The text, and with draft=True the same saved in Gmail Drafts. ABN never sends it."""
+    if not conn.execute("select app.can(%s) ok", ("finance.edit" if draft else "finance.view",)).fetchone()["ok"]:
+        return {"error": "Your role can't do this"}
+    t = customer_text(conn, kind, record, draft)
+    if "error" in t:
+        return t
+    out = {"to": t["to"], "subject": t["subject"], "body": t["body"], "attachment": t["attach"] and t["attach"][0]}
+    if not draft:
+        return out
+
+    def make(sender: str) -> EmailMessage:
+        m = message(sender, t["to"], t["subject"], t["body"], None, None)
+        if t["attach"]:
+            m.add_attachment(t["attach"][1], maintype="application", subtype="pdf", filename=t["attach"][0])
+        return m
+    saved = to_drafts(conn, make)
+    return saved if "error" in saved else {**out, **saved}

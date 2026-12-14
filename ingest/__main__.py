@@ -74,6 +74,10 @@ def main(argv=None) -> int:
     bp.add_argument("--invoice-id", type=int, required=True)
     bp.add_argument("--out")
     bp.add_argument("--draft", action="store_true")
+    ce = sub.add_parser("customer-email")
+    ce.add_argument("--id", type=int, required=True)
+    ce.add_argument("--kind", choices=["invoice", "portal"], required=True)
+    ce.add_argument("--draft", action="store_true")
     bm = sub.add_parser("broker-email")
     bm.add_argument("--load-id", type=int, required=True)
     bm.add_argument("--kind", choices=["status", "late", "detention", "pod"], required=True)
@@ -144,6 +148,9 @@ def main(argv=None) -> int:
             elif a.cmd == "billing-packet":
                 from .billing import run as billing
                 out = billing(conn, a.invoice_id, a.out, a.draft)
+            elif a.cmd == "customer-email":
+                from .broker_mail import customer_run
+                out = customer_run(conn, a.kind, a.id, a.draft)
             elif a.cmd == "broker-email":
                 from .broker_mail import run as broker_mail
                 out = broker_mail(conn, a.load_id, a.kind, a.draft)

@@ -1,4 +1,6 @@
 import { createCipheriv, createECDH, createHmac, createPrivateKey, createSign, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 
 export type PushSubscriptionInput = {
   endpoint: string;
@@ -12,13 +14,33 @@ export type PushPayload = {
   link?: string;
 };
 
+/**
+ * The key pair that proves alerts come from this server. From the environment, else made once and kept in data/push-keys.json
+ * (outside git). Losing it means every phone has to turn alerts on again, nothing worse.
+ */
 export function vapidConfig(): { publicKey: string; privateKey: string; subject: string } | null {
-  const publicKey = (process.env.VAPID_PUBLIC_KEY ?? "").trim();
-  const privateKey = (process.env.VAPID_PRIVATE_KEY ?? "").trim();
-  const subject = (process.env.VAPID_SUBJECT ?? "mailto:ops@localhost").trim();
-  if (!publicKey || !privateKey) return null;
-  return { publicKey, privateKey, subject };
+  const subject = (process.env.VAPID_SUBJECT ?? "mailto:abn@example.com").trim();
+  const env = { publicKey: (process.env.VAPID_PUBLIC_KEY ?? "").trim(), privateKey: (process.env.VAPID_PRIVATE_KEY ?? "").trim() };
+  if (env.publicKey && env.privateKey) return { ...env, subject };
+  const file = path.resolve(process.cwd(), "..", "data", "push-keys.json");
+  try {
+    if (!existsSync(file)) {
+      const k = createECDH("prime256v1");
+      k.generateKeys();
+      const d = Buffer.concat([Buffer.alloc(32), k.getPrivateKey()]).subarray(-32);      // a key that starts with zeros comes shorter
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify({ publicKey: b64url(k.getPublicKey()), privateKey: b64url(d) }), { mode: 0o600, flag: "wx" });
+    }
+    const { publicKey, privateKey } = JSON.parse(readFileSync(file, "utf8"));
+    return publicKey && privateKey ? { publicKey, privateKey, subject } : null;
+  } catch {
+    return null;
+  }
 }
+
+/** The server sends a request to this address, so it must be a real push service, never something inside our own network. Same list as app.is_push_service(). */
+export const isPushService = (url: string) =>
+  /^https:\/\/(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|web\.push\.apple\.com|[a-z0-9-]+\.push\.apple\.com|[a-z0-9.-]+\.notify\.windows\.com)\//.test(url);
 
 function b64url(buf: Buffer | Uint8Array): string {
   return Buffer.from(buf).toString("base64url");
@@ -95,10 +117,12 @@ export async function sendWebPush(sub: PushSubscriptionInput, payload: PushPaylo
   const cfg = vapidConfig();
   if (!cfg) return { ok: false, status: 503, error: "VAPID keys not configured" };
 
+  if (!isPushService(sub.endpoint)) return { ok: false, status: 400, gone: true, error: "Not a push service" };
   const body = encryptPushPayload(sub, payload);
   const auth = buildVapidHeader(sub.endpoint, cfg.publicKey, cfg.privateKey, cfg.subject);
   const res = await fetch(sub.endpoint, {
     method: "POST",
+    redirect: "error",
     headers: {
       Authorization: auth,
       "Content-Encoding": "aes128gcm",

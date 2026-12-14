@@ -5,6 +5,7 @@ import { date, moneyExact } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
 import { addInvoiceLine, dropInvoiceLine, recordPayment, setInvoiceStatus } from "../../actions";
 import { BillingPacketCard } from "./BillingPacketCard";
+import { CustomerEmail } from "@/components/CustomerEmail";
 
 export default async function InvoicePage(props: PageProps<"/finance/invoices/[id]">) {
   const { id: raw } = await props.params;
@@ -71,7 +72,7 @@ export default async function InvoicePage(props: PageProps<"/finance/invoices/[i
           {canEdit && i.status === "draft" && (
             <div className="panel">
               <h2>Send</h2>
-              <p className="muted small">Print or save as PDF, email it to the customer, then mark it sent. Sending by email from ABN comes with the Gmail connection.</p>
+              <p className="muted small">Print or save as PDF, email it to the customer, then mark it sent. Or save the billing packet above as a Gmail draft.</p>
               <form action={setInvoiceStatus.bind(null, id, "sent")}><button className="primary">Mark as sent</button></form>
             </div>
           )}
@@ -85,6 +86,9 @@ export default async function InvoicePage(props: PageProps<"/finance/invoices/[i
                 <div className="row"><input name="method" placeholder="ACH, check, factoring…" aria-label="Method" /><input name="reference" placeholder="Reference #" aria-label="Reference" /></div>
                 <button className="primary">Record payment</button>
               </form>
+              <div style={{ borderTop: "1px solid var(--line)", marginTop: 12, paddingTop: 10 }}>
+                <CustomerEmail kind="invoice" id={id} label="Write a payment reminder" />
+              </div>
             </div>
           )}
           <div className="panel">

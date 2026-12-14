@@ -8,7 +8,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { DocsPanel } from "@/components/DocsPanel";
 import { LoadForm } from "../../LoadForm";
 import { loadFormOptions } from "../../options";
-import { addCheckCall, addLoadExpense, addLoadNote, createTrackingLink, dropLoadExpense, revokeTrackingLink, saveLoad, setLoadStatus, stopTime, togglePodFlags } from "../../actions";
+import { addCheckCall, addLoadExpense, addLoadNote, createTrackingLink, dropLoadExpense, queuePodChaser, revokeTrackingLink, saveLoad, setLoadStatus, stopTime, togglePodFlags } from "../../actions";
 import { ShareTrackingCard } from "./ShareTrackingCard";
 import { BrokerEmailCard } from "./BrokerEmailCard";
 
@@ -212,6 +212,11 @@ export default async function LoadPage(props: PageProps<"/dispatch/loads/[id]">)
                   </button>
                 </form>
               </div>
+              {l.person_id && !l.pod_verified && ["delivered", "completed", "at_delivery"].includes(l.dispatch_status) && (
+                <form action={queuePodChaser.bind(null, id)} className="mt">
+                  <button className="small w-full justify-center">Email driver POD reminder</button>
+                </form>
+              )}
             </div>
           )}
           {l.batch_id == null && (

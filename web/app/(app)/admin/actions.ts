@@ -298,3 +298,30 @@ export async function mergeCustomers(dupId: number, fd: FormData) {
   revalidatePath("/", "layout");
   redirect(`/admin/customers/${keepId}?saved=merged`);
 }
+
+/** The link to a customer's own page (loads and invoices). Only finance: it shows balances. */
+export async function createCustomerPortalLink(customerId: number) {
+  let url = "";
+  try {
+    const token = await db(async (q) => (await q<{ token: string }>("select app.create_customer_portal_link($1::bigint, 90) token", [customerId]))[0].token, "finance.edit");
+    url = `${await baseUrl()}/customer/${token}`;
+  } catch (e) {
+    rethrowNext(e);
+    redirect(`/admin/customers/${customerId}?error=${encodeURIComponent(friendly(e))}`);
+  }
+  (await cookies()).set("abn_flash_link", url, { httpOnly: true, sameSite: "lax", path: "/admin", maxAge: 120 });
+  redirect(`/admin/customers/${customerId}?portal_link=1`);
+}
+
+export async function revokeCustomerPortalLink(customerId: number, linkId: number) {
+  try {
+    await db(async (q) => {
+      await q("update customer_portal_links set revoked_at = now() where id = $1 and customer_id = $2 and revoked_at is null", [linkId, customerId]);
+    }, "finance.edit");
+  } catch (e) {
+    rethrowNext(e);
+    redirect(`/admin/customers/${customerId}?error=${encodeURIComponent(friendly(e))}`);
+  }
+  revalidatePath(`/admin/customers/${customerId}`);
+  redirect(`/admin/customers/${customerId}?saved=1`);
+}

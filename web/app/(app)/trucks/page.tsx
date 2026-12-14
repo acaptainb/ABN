@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { db } from "@/lib/auth";
 import { entitiesQ, entityCond } from "@/lib/queries";
 import { readFilters } from "@/lib/filters";
@@ -12,6 +13,13 @@ export default async function Trucks(props: PageProps<"/trucks">) {
   const f = readFilters(sp);
   const d = await db(async (q) => ({
     entities: await entitiesQ(q),
+    trailers: (await q<{ total: number; expiring: number }>(
+      `select count(*)::int total,
+              count(*) filter (where exists (
+                select 1 from expirations x where x.kind = 'trailer' and x.ref_id = trailers.id and x.expires_on <= current_date + 30
+              ))::int expiring
+         from trailers where active`,
+    ))[0] ?? { total: 0, expiring: 0 },
     rows: await q<TruckListRow>(
       `select t.id, t.unit_no, e.short_name, t.ownership, t.active, s.status, s.active_load_id, s.load_number,
               (select count(*)::int from expirations x where x.kind = 'truck' and x.ref_id = t.id and x.expires_on <= current_date + 30) expiring,
@@ -43,7 +51,11 @@ export default async function Trucks(props: PageProps<"/trucks">) {
 
   return (
     <>
-      <PageHeader title={`Trucks · ${monthLabel(f.month)}`} entities={d.entities} />
+      <PageHeader title={`Trucks · ${monthLabel(f.month)}`} entities={d.entities}>
+        <Link className="btn" href="/admin/trailers">
+          Trailers ({d.trailers.total}{d.trailers.expiring ? ` · ${d.trailers.expiring} expiring` : ""})
+        </Link>
+      </PageHeader>
       <div className="panel">
         <TrucksTable rows={d.rows} qs={qs} />
       </div>

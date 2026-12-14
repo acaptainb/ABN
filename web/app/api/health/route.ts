@@ -7,10 +7,11 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const start = Date.now();
   try {
-    const res = await pool.query<{ db_time: Date }>("select now() as db_time");
+    const res = await pool.query<{ db_time: Date; worker: string }>("select now() as db_time, app.worker_state() as worker");
     return NextResponse.json({
       ok: true,
       db: "up",
+      worker: res.rows[0]?.worker ?? "never",      // ok | stopped (no sign of life for 5 minutes) | never
       db_time: res.rows[0]?.db_time?.toISOString() ?? null,
       latency_ms: Date.now() - start,
     });

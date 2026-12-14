@@ -3,12 +3,13 @@ import { notFound } from "next/navigation";
 import { db, has, type Perm } from "@/lib/auth";
 import { sectionByKey, secPerms } from "@/lib/admin-config";
 import { PageHeader } from "@/components/PageHeader";
-import { dateTime } from "@/lib/format";
+import { date, dateTime } from "@/lib/format";
 import { loadRefOptions } from "../../lib";
 import { FieldInput } from "../../Field";
 import { cookies } from "next/headers";
-import { saveRecord, archiveRecord, deleteRecord, forceSignOut, createLink, mergeCustomers } from "../../actions";
+import { saveRecord, archiveRecord, deleteRecord, forceSignOut, createLink, mergeCustomers, createCustomerPortalLink, revokeCustomerPortalLink } from "../../actions";
 import { CopyLink } from "../../CopyLink";
+import { CustomerEmail } from "@/components/CustomerEmail";
 
 export default async function SectionRecord(props: PageProps<"/admin/[section]/[id]">) {
   const { section, id: rawId } = await props.params;
@@ -47,10 +48,20 @@ export default async function SectionRecord(props: PageProps<"/admin/[section]/[
     const hasMailbox = sec.key === "users" && !isNew
       ? Boolean((await q<{ c: number }>("select count(*)::int c from mailboxes where active"))[0]?.c)
       : false;
-    return { options, row, history, canEdit: has(u, (isNew ? sp_.create : sp_.edit) as Perm, sp_.edit as Perm), isAdmin: has(u, sp_.remove as Perm), mergedInto, canMerge, mergeTargets, hasMailbox };
+    const portalLinks = sec.key === "customers" && !isNew && has(u, "finance.view")
+      ? await q<{ id: number; token: string; expires_at: Date; views: number; last_seen_at: Date | null }>(
+          `select id, token, expires_at, views, last_seen_at from customer_portal_links
+            where customer_id = $1 and revoked_at is null and expires_at > now() order by id desc limit 5`,
+          [id],
+        )
+      : [];
+    const canPortal = sec.key === "customers" && !isNew && !mergedIntoId && has(u, "finance.edit");
+    return { options, row, history, canEdit: has(u, (isNew ? sp_.create : sp_.edit) as Perm, sp_.edit as Perm), isAdmin: has(u, sp_.remove as Perm), mergedInto, canMerge, mergeTargets, hasMailbox, portalLinks, canPortal };
   }, secPerms(sec).view as Perm, secPerms(sec).edit as Perm);
   if (!isNew && !d.row) notFound();
-  const flashLink = sec.key === "users" && sp.link ? (await cookies()).get("abn_flash_link")?.value : undefined;
+  const flashLink = ((sec.key === "users" && sp.link) || (sec.key === "customers" && sp.portal_link))
+    ? (await cookies()).get("abn_flash_link")?.value
+    : undefined;
   if (isNew && (!d.canEdit || sec.canCreate === false)) notFound();
 
   const save = saveRecord.bind(null, sec.key, isNew ? null : id);
@@ -81,8 +92,16 @@ export default async function SectionRecord(props: PageProps<"/admin/[section]/[
       )}
       {flashLink && (
         <div className="notice" style={{ marginBottom: 12 }}>
-          <b style={{ color: "var(--text)" }}>{sp.link === "invite" ? "Invite link (valid 7 days)" : "Password reset link (valid 24 hours)"}</b>
-          {sp.emailed ? <> — queued for email delivery to <b>{String(d.row?.email ?? "")}</b>, and shown once here:</> : <> — send it to {String(d.row?.name ?? "them")} privately (text, email, or Telegram DM). It works once and is shown only now.</>}
+          <b style={{ color: "var(--text)" }}>
+            {sp.portal_link
+              ? "The customer’s link"
+              : sp.link === "invite"
+                ? "Invite link (valid 7 days)"
+                : "Password reset link (valid 24 hours)"}
+          </b>
+          {sp.emailed
+            ? <> — queued for email delivery to <b>{String(d.row?.email ?? "")}</b>, and shown here:</>
+            : <> — send it to {String(d.row?.name ?? "them")} privately. {sp.portal_link ? "Whoever has it sees this customer’s loads and invoices, nothing else." : "It works once and is shown only now."}</>}
           <CopyLink url={flashLink} />
         </div>
       )}
@@ -146,6 +165,20 @@ export default async function SectionRecord(props: PageProps<"/admin/[section]/[
                 </select>
                 <button className="danger small">Merge into selected</button>
               </form>
+            </div>
+          )}
+          {sec.key === "customers" && !isNew && !d.mergedInto && (d.canPortal || d.portalLinks.length > 0) && (
+            <div className="stack mt" style={{ borderTop: "1px solid var(--line)", paddingTop: 14 }}>
+              <div className="panel-head"><b>The customer’s own page</b><span className="small faint">Their loads, status and invoices, without a login</span></div>
+              {d.portalLinks.map((pl) => (
+                <div key={pl.id} className="row small" style={{ justifyContent: "space-between" }}>
+                  <span><Link href={`/customer/${pl.token}`} target="_blank">Open the page</Link> <span className="faint">works until {date(pl.expires_at)} · opened {pl.views} {pl.views === 1 ? "time" : "times"}{pl.last_seen_at ? `, last ${dateTime(pl.last_seen_at)}` : ""}</span></span>
+                  {d.canPortal && <form action={revokeCustomerPortalLink.bind(null, Number(id), pl.id)}><button className="small danger">Turn off</button></form>}
+                </div>))}
+              {d.canPortal && <div className="row" style={{ alignItems: "flex-start" }}>
+                <form action={createCustomerPortalLink.bind(null, Number(id))}><button>{d.portalLinks.length ? "Show the link" : "Create the link"}</button></form>
+                <CustomerEmail kind="portal" id={Number(id)} label="Write the email" />
+              </div>}
             </div>
           )}
         </div>

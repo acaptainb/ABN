@@ -7,7 +7,11 @@ export async function POST(req: NextRequest) {
   if (siteRateLimited(ip, "apply")) {
     return NextResponse.json({ error: "Too many submissions — please wait a few minutes." }, { status: 429 });
   }
-  const fd = await req.formData();
+  if (Number(req.headers.get("content-length") ?? 0) > 64_000 || !req.headers.get("content-length")) {
+    return NextResponse.json({ error: "That is too long." }, { status: 413 });
+  }
+  const fd = await req.formData().catch(() => null);
+  if (!fd) return NextResponse.json({ error: "Nothing was sent." }, { status: 400 });
   if (String(fd.get("website") ?? "").trim()) {
     return NextResponse.json({ ok: true }); // honeypot
   }
@@ -28,12 +32,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Enter your full name and phone number." }, { status: 400 });
   }
   try {
-    const [r] = await anon<{ id: number }>(
+    await anon(
       "select app.submit_driver_application($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) id",
       [slug, fullName, phone, email, cdlNumber, cdlState, yearsExp, teamPref, homeCity, homeState, notes],
     );
-    return NextResponse.json({ ok: true, id: r?.id });
+    return NextResponse.json({ ok: true });
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message.split("\n")[0] }, { status: 400 });
+    // our own sentences (raise exception) may be shown; anything else is an internal detail
+    const own = (e as { code?: string }).code === "P0001";
+    if (!own) console.error(`[abn:site]`, (e as Error).message.split("\n")[0]);
+    return NextResponse.json({ error: own ? (e as Error).message.split("\n")[0] : "That didn’t work. Please call us." }, { status: own ? 400 : 500 });
   }
 }

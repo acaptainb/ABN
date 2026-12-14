@@ -2,6 +2,9 @@
 
 Goes from the company's own mailbox (Admin → Email) to the person's own sign-in address, never to anyone else: no drivers, no brokers.
 Everything waiting for one person goes in one email. A report is attached as a PDF.
+
+`queue()` sends what someone in the office asked for: invite and reset links, and reminders to drivers (outbound_emails). The database takes
+only addresses of the company's own people. Customers and brokers get a Gmail draft instead (broker_mail.py, billing.py).
 """
 from __future__ import annotations
 
@@ -59,6 +62,50 @@ def base_url(conn) -> str | None:
     r = conn.execute("select value #>> '{}' v from settings where key = 'app_url'").fetchone()
     v = ((r and r["v"]) or "").rstrip("/")
     return v if re.fullmatch(r"https://[\w.-]+(:\d+)?|http://localhost(:\d+)?", v) else None
+
+
+def queue(conn) -> dict:
+    """One company (worker, as its owner): emails someone asked for. Marked before sending, so nothing is ever sent twice."""
+    box = conn.execute("select id, address, imap_host from mailboxes where active order by id limit 1").fetchone()
+    if not box or time.monotonic() < _wait_until.get(box["id"], 0):
+        return {}
+    items = conn.execute("select * from app.outbound_take()").fetchall()
+    conn.commit()
+    if not items:
+        return {}
+    waiting, sent = [n["id"] for n in items], 0
+
+    def done(ids, error=None, again=False):
+        conn.execute("select app.outbound_done(%s, %s, %s)", (ids, error, again))
+        conn.commit()
+    try:
+        pw = conn.execute("select app.mailbox_secret(%s) p", (box["id"],)).fetchone()["p"]
+        conn.commit()
+        with smtplib.SMTP_SSL(smtp_host(box["imap_host"]), 465, timeout=60) as smtp:
+            smtp.login(box["address"], pw)
+            for n in items:
+                m = EmailMessage()
+                m["From"], m["To"], m["Subject"] = box["address"], one_line(n["recipient"]), one_line(n["subject"])
+                m.set_content(n["body_text"] + "\n")
+                waiting.remove(n["id"])                          # from here on it may have left
+                try:
+                    smtp.send_message(m)
+                except smtplib.SMTPRecipientsRefused:
+                    done([n["id"]], "The address was refused")
+                except Exception as e:
+                    done([n["id"]], f"Interrupted while sending ({type(e).__name__}). It may have arrived: ask before trying again.")
+                    raise
+                else:
+                    done([n["id"]])
+                    sent += 1
+        _wait_until.pop(box["id"], None)
+    except Exception as e:
+        conn.rollback()
+        if waiting:
+            done(waiting, f"The mailbox couldn't be reached ({type(e).__name__})", True)
+        _wait_until[box["id"]] = time.monotonic() + PAUSE
+        raise RuntimeError(f"email from the company mailbox failed, next try in {PAUSE // 60} minutes: {type(e).__name__}") from e
+    return {"asked_for": sent}
 
 
 def run(conn) -> dict:

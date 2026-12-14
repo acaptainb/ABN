@@ -225,8 +225,8 @@ def job_telegram_chat(conn) -> dict:
 
 
 def job_alert_mail(conn) -> dict:
-    from .alert_mail import run
-    return run(conn)
+    from .alert_mail import queue, run
+    return {**queue(conn), **run(conn)}
 
 
 def job_rules(conn) -> dict:
