@@ -1112,6 +1112,8 @@
 
 /* ── Driver calendar ── */
 @layer components {
+  .fact-form { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 8px 12px; max-width: 880px; }
+  .fact-form .full { grid-column: 1 / -1; }
   .cal { border-collapse: collapse; }
   .cal th, .cal td { padding: 4px 2px; text-align: center; min-width: 22px; }
   .cal th { font-size: 10.5px; line-height: 1.3; }

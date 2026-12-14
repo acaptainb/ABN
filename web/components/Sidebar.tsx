@@ -4,7 +4,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   IconLayoutDashboard, IconBulb, IconTool, IconTruck, IconUsers, IconGasStation, IconReceipt, IconAlertTriangle, IconMap2,
-  IconFileImport, IconCash, IconChartBar, IconFileInvoice, IconSparkles, IconInbox, IconSettings, IconClipboardList, IconRoute, IconFiles, IconLogout, IconShieldCheck, IconFirstAidKit, IconSpeakerphone, IconCalendarUser,
+  IconFileImport, IconCash, IconChartBar, IconFileInvoice, IconSparkles, IconInbox, IconSettings, IconClipboardList, IconRoute, IconFiles, IconLogout, IconShieldCheck, IconFirstAidKit, IconSpeakerphone, IconCalendarUser, IconBrandTelegram,
 } from "@tabler/icons-react";
 
 type Item = { href: string; label: string; icon: React.ComponentType<{ size?: number; stroke?: number }>; perms?: string[] };
@@ -24,6 +24,7 @@ const SECTIONS: { label: string; items: Item[] }[] = [
     { href: "/safety", label: "Safety", icon: IconFirstAidKit, perms: ["drivers.view", "fleet.view"] },
     { href: "/alerts", label: "Alerts", icon: IconAlertTriangle, perms: ["alerts.view"] },
     { href: "/announcements", label: "Announcements", icon: IconSpeakerphone, perms: ["dashboard.view", "dispatch.view", "fleet.view", "drivers.view", "finance.view"] },
+    { href: "/telegram", label: "Telegram", icon: IconBrandTelegram, perms: ["dispatch.edit", "drivers.edit"] },
     { href: "/insights", label: "Insights", icon: IconBulb, perms: ["dashboard.view", "reports.view", "finance.view", "maintenance.view"] },
     { href: "/ai", label: "ABN AI", icon: IconSparkles, perms: ["ai.view"] },
   ]},

@@ -64,9 +64,10 @@ def test_zip_and_full_export(tmp_path):
     assert [th.bot_id(c) for c in chats] == [-5] and th.bot_id({"type": "private_supergroup", "id": 777}) == -100777
 
 
-@pytest.mark.parametrize("telegram,person", [("Фирдавс", 1), ("Firdavs R.", 1), ("Фирдавс Рахимов", 1), ("Хуршед Алиев", 2), ("khurshed", 2), ("Jamshed", None), ("🚚", None), ("Ali", None)])
+@pytest.mark.parametrize("telegram,person", [("Фирдавс", 1), ("Firdavs R.", 1), ("Фирдавс Рахимов", 1), ("Хуршед Алиев", 2), ("khurshed", 2), ("Маркус", 4), ("Jamshed", None), ("🚚", None), ("Ali", None)])
 def test_name_guess(telegram, person):
-    people = [{"id": 1, "full_name": "Firdavs Rahimov", "aliases": []}, {"id": 2, "full_name": "Khurshed Aliyev", "aliases": ["H. Aliev"]}, {"id": 3, "full_name": "Parviz Karimov", "aliases": None}]
+    people = [{"id": 1, "full_name": "Firdavs Rahimov", "aliases": []}, {"id": 2, "full_name": "Khurshed Aliyev", "aliases": ["H. Aliev"]}, {"id": 3, "full_name": "Parviz Karimov", "aliases": None},
+              {"id": 4, "full_name": "Marcus Grant", "aliases": []}, {"id": 5, "full_name": "Mark Price", "aliases": []}]
     assert th.guess_person(telegram, people) == person
 
 
@@ -104,6 +105,21 @@ def test_only_what_is_written_survives():
     assert row["truck_id"] == 10 and any(c["name"] == "Truck" and not c["ok"] for c in checks)
 
 
+def test_a_price_belongs_to_the_truck_being_talked_about():
+    t = talk("truck 080 шинааш таркид", "сервис $385 гуфт")
+    t[0] |= {"truck_id": 11, "link_reason": "truck named in the message"}
+    t[1] |= {"link_reason": "the driver's load that day"}
+    row, _ = tb.check(fact(message=2, quote="сервис $385 гуфт", amount_usd=385), t, {"80": 11, "104": 10})
+    assert (row["truck_id"], row["load_id"]) == (11, None)
+    t[1]["link_reason"] = "truck named in the message"                                     # two trucks in one conversation: each message its own
+    assert tb.check(fact(message=2, quote="сервис $385 гуфт", amount_usd=385), t, {})[0]["truck_id"] == 10
+
+
+def test_summaries_must_be_english():
+    assert tb.english("Driver Markus hit a pole at the parking lot.") and tb.english("Oil change $420") and not tb.english("Маркус просит отпуск с 20 по 25 декабря")
+    assert not tb.english("Olim degan kishi treyler depozit uchun pul oldi") and th.romanize("Маркус Ҷӯраев") == "Markus Juraev"
+
+
 def test_similar_messages_in_any_language():
     ex = [{"text": "Шина таркид дар I-80"}, {"text": "Аванс 500 лозим"}, {"text": "Loaded, leaving now"}]
     assert tb.most_similar("шинаи мо таркид", ex, 1) == [ex[0]] and tb.most_similar("500 аванс мешавад?", ex, 1) == [ex[1]] and tb.most_similar("xyz", ex) == []
@@ -119,6 +135,7 @@ def test_paper_or_just_a_photo(text, kind):
 @pytest.fixture
 def chat(db, tmp_path, monkeypatch):  # noqa: F811
     from ingest import mail
+    db.without_chat()
     monkeypatch.setattr(mail, "ROOT", tmp_path / "store")
     (tmp_path / "ex" / "photos").mkdir(parents=True)
     (tmp_path / "ex" / "photos" / "1.jpg").write_bytes(b"jpeg")
@@ -159,7 +176,7 @@ def test_reading_judging_and_learning(chat, monkeypatch):
     monkeypatch.setattr(tb, "structured", lambda s, p, sc, a: (asked.append(p) or {"facts": [fact(message=2), fact(message=1, quote="invented"), fact(message=2, kind="breakdown", amount_usd=None, summary="Tire blew")]}, "ollama", "m"))
     ids = [i for m, i in got(chat, "id").items() if m <= 4]
     assert tb.read(chat.conn, ids) == {"facts": 2, "dropped": 1, "messages": 4}
-    assert "[2] Mon 2031-03-10 13:01 Т24 Анна: Шина таркид" in asked[0] and "judged" not in asked[0]
+    assert "[2] Mon 2031-03-10 13:01 T24 Anna: Шина таркид" in asked[0] and "judged" not in asked[0]
     assert tb.read(chat.conn, ids)["facts"] == 0                                            # read again: nothing twice
     f = {r["kind"]: r["id"] for r in chat.q("select id, kind from telegram_facts")}
     chat.c.execute("update telegram_facts set status = 'approved', load_id = %s, summary = 'Trailer tire blew, $450', corrected = true where id = %s", (chat.load_a, f["repair_cost"]))
@@ -183,9 +200,6 @@ def test_queue_skips_small_talk_and_waits_when_the_ai_is_off(chat, monkeypatch):
     export(chat.folder, [msg(1, "ok"), msg(2, "👍", at=1), msg(3, "Шина таркид дар роҳ", at=100)], id=778)
     th.run(chat.conn, chat.folder, "commit")
     chat.c.execute("update telegram_messages set read_at = now() where chat <> (select id from telegram_chats where chat_id = -100778)")
-    chat.c.execute("reset role")
-    chat.c.execute("delete from ai_jobs")
-    chat.c.execute("set local role abn_app")
     monkeypatch.delenv("OLLAMA_MODEL", raising=False)
     monkeypatch.delenv("ABN_AI_PROVIDER", raising=False)
     assert tb.enqueue(chat.conn) == {}

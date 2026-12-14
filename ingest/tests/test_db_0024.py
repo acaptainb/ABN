@@ -41,6 +41,13 @@ class Fleet:
         self.assign(self.t1, self.anna)
         self.assign(self.t2, self.bob)
 
+    def without_chat(self):
+        """The scratch copy may hold Telegram messages from trying things out: gone for this test."""
+        self.c.execute("reset role")
+        for t in ("telegram_facts", "document_chunks", "telegram_messages", "telegram_senders", "telegram_words", "telegram_chats", "ai_jobs"):
+            self.c.execute(f"delete from {t}")
+        self.c.execute("set local role abn_app")
+
     def q(self, sql, *a):
         return self.c.execute(sql, a).fetchall()
 

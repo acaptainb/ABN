@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .ai_client import AINotConfigured, provider, structured
-from .telegram_history import UNIT
+from .telegram_history import UNIT, romanize
 
 GAP = timedelta(minutes=20)              # a longer silence starts a new conversation
 QUIET = timedelta(minutes=2)             # a live conversation is read once nobody has written for this long
@@ -83,7 +83,7 @@ def conversations(rows: list[dict]) -> list[list[dict]]:
     return out
 
 
-ROWS = """select m.id, m.chat, m.sent_at, coalesce(m.edits -> -1 ->> 'text', m.text) as text, m.media, m.file_name, m.truck_id, m.load_id, coalesce(p.full_name, s.name, 'Unknown') who,
+ROWS = """select m.id, m.chat, m.sent_at, coalesce(m.edits -> -1 ->> 'text', m.text) as text, m.media, m.file_name, m.truck_id, m.load_id, m.link_reason, coalesce(p.full_name, s.name, 'Unknown') who,
                  case when s.confirmed then s.person_id end person_id, case when s.user_id is not null then 'office' when s.person_id is not null and s.confirmed then 'driver' end as role,
                  t.unit_no, coalesce(l.load_number, l.trip_id) load_ref, coalesce(s.ignored, false) ignored
             from telegram_messages m left join telegram_senders s on s.id = m.sender left join people p on p.id = s.person_id and s.confirmed
@@ -180,16 +180,26 @@ def shown(talk: list[dict], tz) -> str:
     for i, r in enumerate(talk, 1):
         about = ", ".join(x for x in (r["role"], f"truck {r['unit_no']}" if r["unit_no"] else None, f"load {r['load_ref']}" if r["load_ref"] else None) if x)
         body = (r["text"] or "").replace("\n", " ") or f"({r['media']})"
-        out.append(f"[{i}] {r['sent_at'].astimezone(tz):%a %Y-%m-%d %H:%M} {r['who']}{f' ({about})' if about else ''}: {body}")
+        out.append(f"[{i}] {r['sent_at'].astimezone(tz):%a %Y-%m-%d %H:%M} {romanize(r['who'])}{f' ({about})' if about else ''}: {body}")
     return "\n".join(out)
 
 
 def question(talk: list[dict], tz, learned: str = "") -> str:
-    return (f"{learned}\n\n" if learned else "") + f"CONVERSATION\n{shown(talk, tz)}\n\nNote the facts."
+    return (f"{learned}\n\n" if learned else "") + f"CONVERSATION\n{shown(talk, tz)}\n\nNote the facts. Every summary in English."
 
 
 def _plain(s: str) -> str:
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", s)).strip(" .,!?…\"'«»“”").lower()
+
+
+def english(s: str | None) -> bool:
+    """Not a language detector: Cyrillic, or Latin letters without a single everyday English word, isn't English."""
+    s = str(s or "")
+    letters = [ch for ch in s if ch.isalpha()]
+    if letters and sum(ch > "\u024f" for ch in letters) > len(letters) * 0.2:
+        return False
+    words = re.findall(r"[a-z']+", s.lower())
+    return len(words) < 5 or bool({"the", "a", "an", "is", "was", "for", "to", "at", "in", "on", "of", "and", "with", "has", "his", "from", "by", "not", "due", "are"} & set(words))
 
 
 def check(x: dict, talk: list[dict], units: dict[str, int]) -> tuple[dict | None, list[dict]]:
@@ -212,6 +222,10 @@ def check(x: dict, talk: list[dict], units: dict[str, int]) -> tuple[dict | None
         checks.append({"name": "Amount is written there", "ok": ok, "detail": f"${amount:,.2f}" + ("" if ok else ", not in the message: left empty")})
         amount = amount if ok else None
     truck = here["truck_id"]
+    # "truck 104 has a flat" … "they want $385": the truck the conversation is about comes before the writer's own truck
+    named_here = {r["truck_id"] for r in talk if r["truck_id"] and (r.get("link_reason") or "").endswith("in the message")}
+    if len(named_here) == 1 and (not here.get("link_reason") or here["link_reason"].startswith("the driver's")):
+        truck = next(iter(named_here))
     if x.get("truck"):
         key = re.sub(r"[^A-Za-z0-9-]", "", re.sub(r"(?i)truck|unit", "", str(x["truck"]))).lower().lstrip("0")
         named = key in units and (key in {m.lower().lstrip("0") for m in re.findall(UNIT, here["text"] or "", re.I)} or re.search(rf"(?<!\w)0*{re.escape(key)}(?!\w)", here["text"] or "", re.I))
@@ -235,12 +249,18 @@ def read(conn, ids: list[int]) -> dict:
     prompt = question(talk, tz, lessons(conn, text))
     conn.commit()                                              # nothing stays locked while the AI thinks
     answer, _, model = structured(SYSTEM, prompt, SCHEMA, [])
+    if any(not english(x.get("summary")) for x in answer.get("facts") or []):
+        again, _, _ = structured(SYSTEM, f"{prompt}\nThe people write in other languages, but you answer in ENGLISH only. Translate; quotes stay as they are.", SCHEMA, [])
+        if again.get("facts"):
+            answer = again
     saved, dropped, notes = 0, 0, []
     for x in answer.get("facts") or []:
         row, checks = check(x, talk, units) if isinstance(x, dict) else (None, [])
         if not row or next((r for r in talk if r["id"] == row["message"]))["ignored"]:
             dropped += 1
             continue
+        if not english(row["summary"]):
+            checks.append({"name": "Summary", "ok": False, "detail": "not in English: please write it"})
         notes.append(row["summary"])
         # read again after an edit: what was already found (and perhaps judged) stays as it is
         if conn.execute("select 1 from telegram_facts where message = %s and kind = %s", (row["message"], row["kind"])).fetchone():

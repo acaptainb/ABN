@@ -113,7 +113,14 @@ def latin(name: str) -> list[str]:
     s = "".join(ch for ch in unicodedata.normalize("NFD", s) if not unicodedata.combining(ch))
     for a, b in (("kh", "h"), ("gh", "g"), ("zh", "j"), ("dj", "j"), ("yo", "o"), ("iy", "i"), ("ii", "i"), ("y", "i"), ("q", "k"), ("w", "v"), ("ph", "f"), ("ck", "k"), ("x", "h")):
         s = s.replace(a, b)
+    s = re.sub(r"c(?!h)", "k", s)
     return [w for w in re.findall(r"[a-z]+", s) if len(w) > 1]
+
+
+def romanize(name: str) -> str:
+    """Маркус → Markus, for showing a name to the AI: a Cyrillic name makes it answer in that language."""
+    out = "".join(CYR[ch.lower()].capitalize() if ch.lower() in CYR and ch != ch.lower() else CYR.get(ch, ch) for ch in unicodedata.normalize("NFC", name))
+    return out or name
 
 
 def name_score(a: str, b: str) -> float:
@@ -172,7 +179,7 @@ def run(conn, path: Path, mode: str = "preview", work: Path | None = None) -> di
         cid = conn.execute("""insert into telegram_chats (chat_id, title) values (%s, %s) on conflict (org_id, chat_id) do update set title = telegram_chats.title returning id""",
                            (bot_id(chat), info["title"][:200])).fetchone()["id"]
         missing = 0
-        for r in new:
+        for i, r in enumerate(new, 1):
             sha = stored = None
             if r["path"] and r["media"] != "sticker":
                 f = (base / r["path"]).resolve()
@@ -184,6 +191,8 @@ def run(conn, path: Path, mode: str = "preview", work: Path | None = None) -> di
             conn.execute("""insert into telegram_messages (chat, message_id, sent_at, sender, reply_to, text, media, file_name, mime, stored_path, sha256, lat, lon, source)
                             values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'export') on conflict (chat, message_id) do nothing""",
                          (cid, r["message_id"], r["sent_at"], senders.get(r["from_id"]), r["reply_to"], r["text"], r["media"], r["file_name"], r["mime"], str(stored) if stored else None, sha, r["lat"], r["lon"]))
+            if i % 500 == 0:                # a long import that is interrupted goes on from here next time
+                conn.commit()
         info["files_missing"] = missing
         info["linked"] = link(conn, cid)
         conn.commit()

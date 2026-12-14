@@ -52,6 +52,7 @@ const ITEMS: CmdItem[] = [
   { label: "DOT Files", href: "/compliance", group: "Operations", keywords: "audit compliance qualification medical mvr clearinghouse", perms: ["drivers.view", "fleet.view"], icon: FileText },
   { label: "Safety: Accidents & Inspections", href: "/safety", group: "Operations", keywords: "accident crash roadside inspection violation register claim", perms: ["drivers.view", "fleet.view"], icon: AlertTriangle },
   { label: "Driver Calendar & Days Off", href: "/time-off", group: "Operations", keywords: "home time vacation availability free drivers schedule", perms: ["dispatch.view", "drivers.view"], icon: Users },
+  { label: "Telegram: Chat & Found Facts", href: "/telegram", group: "Operations", keywords: "group chat drivers messages import bot learning", perms: ["dispatch.edit", "drivers.edit"], icon: Bot },
   { label: "Announcements", href: "/announcements", group: "Operations", keywords: "message drivers office broadcast telegram news", icon: ClipboardList },
   { label: "Alerts & Fraud Rules", href: "/alerts", group: "Operations", keywords: "f5 fuel fraud leaks", perms: ["alerts.view"], icon: AlertTriangle },
   { label: "Insights & Scorecards", href: "/insights", group: "Operations", keywords: "mpg drift performance", perms: ["dashboard.view", "reports.view", "finance.view", "maintenance.view"], icon: Lightbulb },

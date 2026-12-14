@@ -381,6 +381,7 @@ def added(phone, by, status="member"):
 @needs_db
 def test_only_the_owner_connects_a_group(phone):
     f = phone.f
+    f.without_chat()
     phone.link(f.anna)
     for who in (STRANGER, DRIVER):                                                            # a driver can't connect a group either
         texts, left = added(phone, who)
@@ -397,6 +398,7 @@ def test_only_the_owner_connects_a_group(phone):
 @needs_db
 def test_listens_without_a_word(phone):
     f = phone.f
+    f.without_chat()
     phone.link(f.anna)
     phone.link(chat=OFFICE)
     added(phone, OFFICE)
