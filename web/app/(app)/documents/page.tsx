@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { db, has } from "@/lib/auth";
 import { CATEGORY_LABEL, DOC_TYPES, typeLabel } from "@/lib/documents";
-import { date } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
 import { readWithAI } from "../inbox/actions";
+import { runPython } from "@/lib/python";
+import { DocumentsTable, type DocumentRow } from "./DocumentsTable";
 
 export const metadata = { title: "Documents" };
 
@@ -15,7 +16,7 @@ export default async function Documents(props: PageProps<"/documents">) {
     u,
     docs: await qq<{ id: number; title: string; category: string; doc_type: string; mime: string; size_bytes: number; expires_on: string | null; created_at: Date; expired: boolean;
       unit_no: string | null; truck_id: number | null; full_name: string | null; person_id: number | null; load_number: string | null; load_id: number | null; uploader: string | null }>(
-      `select d.id, d.title, d.category, d.doc_type, d.mime, d.size_bytes, d.expires_on, d.created_at, d.expires_on < current_date expired, t.unit_no, d.truck_id, p.full_name, d.person_id,
+      `select d.id, d.title, d.category, d.doc_type, d.mime, d.size_bytes, d.expires_on::text, d.created_at, d.expires_on < current_date expired, t.unit_no, d.truck_id, p.full_name, d.person_id,
               coalesce(l.load_number, l.trip_id) load_number, d.load_id, us.name uploader
          from documents d left join trucks t on t.id = d.truck_id left join people p on p.id = d.person_id
          left join loads l on l.id = d.load_id left join users us on us.id = d.created_by
@@ -29,8 +30,26 @@ export default async function Documents(props: PageProps<"/documents">) {
     trucks: await qq<{ id: number; unit_no: string }>("select id, unit_no from trucks where active order by unit_no"),
     people: await qq<{ id: number; full_name: string }>("select id, full_name from people where active order by full_name"),
   }), "documents.view");
+  let passages: { source_kind?: string; document_id?: number; email_id?: number; load_id?: number; title: string; page_no: number; section_title?: string; text: string; from_addr?: string; unit_no?: string; full_name?: string; load_number?: string }[] = [];
+  if (q.trim().length >= 2) {
+    const truckUnit = truck ? d.trucks.find((t) => String(t.id) === truck)?.unit_no : undefined;
+    const personName = person ? d.people.find((p) => String(p.id) === person)?.full_name : undefined;
+    const args = ["search-chunks", "--query", q.trim()];
+    if (truckUnit) args.push("--truck", truckUnit);
+    if (personName) args.push("--person", personName);
+    const r = await runPython(args, d.u.id).catch(() => null);
+    const parsed = r?.ok ? (r.json as { passages?: typeof passages }) : null;
+    if (Array.isArray(parsed?.passages)) passages = parsed.passages;
+  }
   const total = d.counts.reduce((s, c) => s + c.n, 0);
   const link = (extra: Record<string, string>) => `/documents?${new URLSearchParams({ ...Object.fromEntries(Object.entries({ cat, q, truck, person, view }).filter(([, v]) => v)), ...extra })}`;
+  const serialized: DocumentRow[] = d.docs.map((x) => ({
+    ...x,
+    created_at: x.created_at.toISOString(),
+    category_label: CATEGORY_LABEL[x.category] ?? x.category,
+    type_label: typeLabel(x.category, x.doc_type),
+  }));
+
   return (
     <>
       <PageHeader title="Documents" showFilters={false} />
@@ -40,10 +59,10 @@ export default async function Documents(props: PageProps<"/documents">) {
         <div className="stack">
           <div className="row">
             <div className="seg">
-              <a href={link({ cat: "" })} className={!cat ? "on" : ""}>All ({total})</a>
-              {Object.keys(CATEGORY_LABEL).map((c) => <a key={c} href={link({ cat: c })} className={cat === c ? "on" : ""}>{CATEGORY_LABEL[c]} ({d.counts.find((x) => x.category === c)?.n ?? 0})</a>)}
+              <Link href={link({ cat: "" })} className={!cat ? "on" : ""}>All ({total})</Link>
+              {Object.keys(CATEGORY_LABEL).map((c) => <Link key={c} href={link({ cat: c })} className={cat === c ? "on" : ""}>{CATEGORY_LABEL[c]} ({d.counts.find((x) => x.category === c)?.n ?? 0})</Link>)}
             </div>
-            <a className={`btn small ${view === "expiring" ? "primary" : ""}`} href={link({ view: view === "expiring" ? "" : "expiring" })}>Expiring soon</a>
+            <Link className={`btn small ${view === "expiring" ? "primary" : ""}`} href={link({ view: view === "expiring" ? "" : "expiring" })}>Expiring soon</Link>
           </div>
           <form className="row">
             {cat && <input type="hidden" name="cat" value={cat} />}
@@ -53,28 +72,56 @@ export default async function Documents(props: PageProps<"/documents">) {
             <button className="small">Filter</button>
           </form>
           <div className="panel">
-            {d.docs.length === 0 ? <div className="empty"><b>No documents{q || cat || truck || person ? " match" : " yet"}</b>Upload registrations, insurance, licenses, rate confirmations, BOLs and receipts — each linked to its truck, driver or load.</div> : (
-              <div className="table-wrap"><table>
-                <thead><tr><th>Document</th><th>Type</th><th>Linked to</th><th>Expires</th><th>Added</th></tr></thead>
-                <tbody>{d.docs.map((x) => (
-                  <tr key={x.id}>
-                    <td><a href={`/api/documents/${x.id}`} target="_blank" rel="noreferrer">{x.title}</a> <a className="faint small" href={`/api/documents/${x.id}?download=1`}>download</a>
-                      {x.category === "load" || x.category === "financial" ? <form action={readWithAI.bind(null, x.id)} style={{ display: "inline" }}><button className="small" style={{ marginLeft: 6, padding: "1px 7px" }} title="Read this with AI into the AI inbox">Read with AI</button></form> : null}</td>
-                    <td className="small">{CATEGORY_LABEL[x.category]} · {typeLabel(x.category, x.doc_type)}</td>
-                    <td className="small">
-                      {x.truck_id && <Link href={`/trucks/${x.truck_id}?tab=docs`}>Truck {x.unit_no} </Link>}
-                      {x.person_id && <Link href={`/people/${x.person_id}?tab=docs`}>{x.full_name} </Link>}
-                      {x.load_id && <Link href={`/dispatch/loads/${x.load_id}`}>Load {x.load_number}</Link>}
-                    </td>
-                    <td className="small">{x.expires_on ? <span className={x.expired ? "neg" : ""}>{date(x.expires_on)}</span> : <span className="faint">—</span>}</td>
-                    <td className="small muted">{date(x.created_at.toISOString())} · {x.uploader ?? "—"}</td>
-                  </tr>))}</tbody>
-              </table></div>
-            )}
+            <DocumentsTable docs={serialized} readWithAIAction={readWithAI} />
           </div>
+          {passages.length > 0 && (
+            <div className="panel space-y-2.5">
+              <div className="panel-head mb-0">
+                <h2>Matching passages (documents, emails, load notes &amp; Telegram)</h2>
+                <span className="badge">{passages.length} passage{passages.length === 1 ? "" : "s"}</span>
+              </div>
+              <div className="divide-y divide-[#27272A]">
+                {passages.map((p, idx) => (
+                  <div key={`${p.source_kind ?? "doc"}-${p.document_id ?? p.email_id ?? p.load_id ?? idx}-${p.page_no}-${idx}`} className="py-2 text-xs space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      {p.source_kind === "load_note" && p.load_id ? (
+                        <Link href={`/dispatch/loads/${p.load_id}`} className="font-medium text-zinc-100 hover:underline">
+                          {p.title}
+                        </Link>
+                      ) : p.source_kind === "telegram" ? (
+                        <Link href={`/telegram?tab=chat${p.load_number ? `&q=${encodeURIComponent(p.load_number)}` : ""}`} className="font-medium text-zinc-100 hover:underline">{p.title}</Link>
+                      ) : p.source_kind === "email" ? (
+                        <span className="font-medium text-zinc-100">
+                          Email: {p.title}{p.from_addr ? ` (${p.from_addr})` : ""}
+                        </span>
+                      ) : (
+                        <a
+                          href={`/api/documents/${p.document_id}#page=${p.page_no}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-medium text-zinc-100 hover:underline"
+                        >
+                          {p.title} · <span className="font-mono text-zinc-400">p. {p.page_no}</span>
+                        </a>
+                      )}
+                      <span className="font-mono text-[11px] text-zinc-500">
+                        {[p.load_number, p.unit_no, p.full_name, p.section_title].filter(Boolean).join(" · ")}
+                      </span>
+                    </div>
+                    <p className="text-zinc-300 leading-relaxed line-clamp-3">{p.text}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
         <div className="stack">
-          {d.expiring > 0 && <Link href="/documents?view=expiring" className="panel" style={{ borderColor: "rgba(255,155,87,.4)" }}><h2 className="neg">{d.expiring} item{d.expiring === 1 ? "" : "s"} expire within 30 days</h2><p className="muted small" style={{ marginBottom: 0 }}>Registrations, insurance, licenses, medical cards and documents.</p></Link>}
+          {d.expiring > 0 && (
+            <Link href="/documents?view=expiring" className="panel border-amber-500/40">
+              <h2 className="text-amber-400">{d.expiring} item{d.expiring === 1 ? "" : "s"} expire within 30 days</h2>
+              <p className="muted small mt-1">Registrations, insurance, licenses, medical cards and documents.</p>
+            </Link>
+          )}
           {has(d.u, "documents.create", "documents.edit") && (
             <div className="panel">
               <h2>Upload</h2>

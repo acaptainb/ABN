@@ -3,6 +3,7 @@ import { db, has } from "@/lib/auth";
 import { date, moneyExact } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
 import { recordPayment } from "../actions";
+import { DepositMatchesPanel } from "./DepositMatchesPanel";
 
 export const metadata = { title: "Payments received" };
 
@@ -24,6 +25,7 @@ export default async function Payments(props: PageProps<"/finance/payments">) {
       <p className="muted" style={{ marginTop: -8 }}><Link href="/finance/invoices">Invoices</Link> / money in from customers and brokers, applied to their oldest open invoices.</p>
       {sp.error && <div className="error" style={{ marginBottom: 12 }}>{String(sp.error)}</div>}
       {sp.saved && <div className="success" style={{ marginBottom: 12 }}>{String(sp.saved)}</div>}
+      <DepositMatchesPanel canEdit={has(d.u, "finance.create", "finance.edit")} />
       <div className="grid g-wide">
         <div className="panel">
           {d.rows.length === 0 ? <div className="empty"><b>No payments recorded</b>Record a payment here or on an invoice.</div> : (

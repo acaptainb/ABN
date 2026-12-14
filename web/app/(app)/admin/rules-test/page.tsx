@@ -1,10 +1,11 @@
 import Link from "next/link";
-import { db } from "@/lib/auth";
+import { db, requireUser } from "@/lib/auth";
 import { PageHeader } from "@/components/PageHeader";
 
 export const metadata = { title: "Test a rule" };
 
 export default async function RulesTest(props: PageProps<"/admin/rules-test">) {
+  await requireUser("finance.view");
   const sp = await props.searchParams;
   const text = typeof sp.d === "string" ? sp.d : "";
   const matches = text ? await db((q) => q<{ rule_id: number; pattern: string; match_field: string; category: string; priority: number }>("select * from app.test_rule($1, $1)", [text]), "finance.view") : [];

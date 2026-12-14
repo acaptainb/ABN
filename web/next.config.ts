@@ -7,7 +7,7 @@ const nextConfig: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR || ".next",
   cacheComponents: false,
   partialPrefetching: false,
-  serverExternalPackages: ["pg"],
+  serverExternalPackages: ["pg", "libpg-query"],
   experimental: { serverActions: { bodySizeLimit: "25mb" } },
 };
 

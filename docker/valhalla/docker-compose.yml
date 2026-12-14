@@ -1,0 +1,26 @@
+services:
+  valhalla:
+    image: ghcr.io/valhalla/valhalla-scripted:latest
+    container_name: abn-valhalla-lite
+    restart: unless-stopped
+    mem_limit: 3g
+    ports:
+      - "127.0.0.1:8002:8002"
+    volumes:
+      - ./custom_files:/custom_files
+    environment:
+      # Steady-state serving only: tiles are pre-built once into valhalla_tiles.tar
+      # via scripts/build-valhalla.sh using an osmium-filtered highway-only PBF.
+      server_threads: "1"
+      serve_tiles: "True"
+      build_tar: "True"
+      build_elevation: "False"
+      build_transit: "False"
+      build_admins: "False"
+      build_time_zones: "False"
+      use_tiles_ignore_pbf: "True"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8002/status >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

@@ -32,10 +32,15 @@ def load_d1(ctx: RuleContext):
                       join settlement_lines pl on pl.settlement_id = prev.id and pl.type = 'deduction' and pl.recurring_cost_id is not null
                                               and coalesce(pl.confirm_state, 'confirmed') = 'confirmed'
                      where s.period_end between %(start)s and %(end)s and s.status <> 'void'
+                       -- escrow that has reached its cap stops on purpose
+                       and not exists (select 1 from recurring_costs rc join recurring_cost_taken k on k.recurring_cost_id = rc.id
+                                        where rc.id = pl.recurring_cost_id and k.taken_cents >= rc.target_cap_cents)
                        and not exists (select 1 from settlement_lines x where x.settlement_id = s.id and x.recurring_cost_id = pl.recurring_cost_id
                                          and x.confirm_state in ('confirmed','waived'))""")
 
 
 def load_d2(ctx: RuleContext):
+    # From the first whole month with settlements made in ABN, and two weeks after the month: the last week's settlement comes later
     return ctx.q("""select o.*, p.fuel_cents from owner_recovery o join truck_month_pnl p on p.truck_id = o.truck_id and p.month = o.month
-                     where o.month = %(start)s and o.month < date_trunc('month', current_date)""")
+                     where o.month = %(start)s and o.month + interval '1 month 14 days' <= current_date
+                       and o.month >= (select min(s.period_start) from settlements s where s.entity_id = o.entity_id and s.status <> 'void')""")

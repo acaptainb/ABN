@@ -27,7 +27,7 @@ export async function POST() {
     const [ar] = await q<{ overdue_cents: number; open_cents: number }>(
       "select coalesce(sum(balance_cents) filter (where due_date < current_date), 0)::bigint overdue_cents, coalesce(sum(balance_cents), 0)::bigint open_cents from invoice_balances where balance_cents > 0").catch(() => [{ overdue_cents: 0, open_cents: 0 }]);
     const [ot] = await q<{ pct: number | null; n: number }>(
-      "select round(100.0 * count(*) filter (where result in ('on_time','early')) / nullif(count(result), 0), 1) pct, count(result)::int n from load_stops where arrived_at >= date_trunc('month', current_date)");
+      "select round(100.0 * count(*) filter (where result in ('on_time','early')) / nullif(count(result), 0), 1)::float8 pct, count(result)::int n from load_stops where arrived_at >= date_trunc('month', current_date)");
     return {
       month_so_far: m.cur.slice(0, 7), previous_month: m.prev.slice(0, 7),
       totals: tot.map((t) => ({ month: t.month, revenue_usd: usd(t.revenue_cents), profit_usd: usd(t.net_cents), loads: t.loads, miles: t.miles })),

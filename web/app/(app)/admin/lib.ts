@@ -4,7 +4,7 @@ import type { Section } from "@/lib/admin-config";
 
 export type RefOptions = Record<string, { id: number | string; label: string; group?: string }[]>;
 
-export async function loadRefOptions(q: Q, sec: Section): Promise<RefOptions> {
+export async function loadRefOptions(q: Q, sec: Section, activeOnly = false): Promise<RefOptions> {
   const out: RefOptions = {};
   for (const f of sec.fields) {
     if (f.type === "perms") {
@@ -13,9 +13,11 @@ export async function loadRefOptions(q: Q, sec: Section): Promise<RefOptions> {
       continue;
     }
     if (f.type !== "ref" || !f.ref) continue;
-    const activeCol = ["entities", "trucks", "people", "categories", "pay_tiers"].includes(f.ref.table) ? "active desc," : "";
+    const hasActive = ["entities", "trucks", "people", "categories", "pay_tiers"].includes(f.ref.table);
+    const activeCol = hasActive ? "active desc," : "";
+    const conds = [f.ref.where, activeOnly && hasActive ? "active" : null].filter(Boolean);
     out[f.name] = await q<{ id: number; label: string }>(
-      `select id, (${f.ref.label})::text as label from "${f.ref.table}" ${f.ref.where ? `where ${f.ref.where}` : ""} order by ${activeCol} 2`,
+      `select "${f.ref.pk ?? "id"}" as id, (${f.ref.label})::text as label from "${f.ref.table}" ${conds.length ? `where ${conds.join(" and ")}` : ""} order by ${activeCol} 2`,
     );
   }
   return out;
@@ -25,7 +27,7 @@ export async function loadRefOptions(q: Q, sec: Section): Promise<RefOptions> {
 export function listSql(sec: Section, search: boolean, activeOnly: boolean) {
   const refs = sec.fields
     .filter((f) => f.type === "ref" && f.ref)
-    .map((f) => `(select (${f.ref!.label})::text from "${f.ref!.table}" r where r.id = t."${f.name}") as "${f.name}__label"`);
+    .map((f) => `(select (${f.ref!.label})::text from "${f.ref!.table}" r where r."${f.ref!.pk ?? "id"}" = t."${f.name}") as "${f.name}__label"`);
   const where: string[] = [];
   if (search && sec.search?.length) where.push(`(${sec.search.map((c) => `t."${c}"::text ilike $1`).join(" or ")})`);
   if (activeOnly && sec.archive === "active") where.push("t.active");

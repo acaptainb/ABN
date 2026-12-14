@@ -24,10 +24,13 @@ for f in migrations/*.sql; do
   if ! psql -d "$DB" -Atc "select 1 from schema_migrations where name='$name'" | grep -q 1; then
     echo "applying $name"
     psql -v ON_ERROR_STOP=1 -q -o /dev/null -d "$DB" -1 -f "$f"
-    psql -q -d "$DB" -c "insert into schema_migrations (name) values ('$name')"
+    psql -v ON_ERROR_STOP=1 -q -d "$DB" -c "insert into schema_migrations (name) values ('$name')"
   fi
 done
 
 psql -v ON_ERROR_STOP=1 -q -o /dev/null -d "$DB" -1 -f seed/base.sql
-[[ -z "${ABN_SKIP_LOCAL:-}" && -f seed/local.sql ]] && psql -v ON_ERROR_STOP=1 -q -d "$DB" -1 -f seed/local.sql && echo "applied local seed"
+if [[ -z "${ABN_SKIP_LOCAL:-}" && -f seed/local.sql ]]; then
+  psql -v ON_ERROR_STOP=1 -q -d "$DB" -1 -f seed/local.sql
+  echo "applied local seed"
+fi
 echo "database $DB is ready"

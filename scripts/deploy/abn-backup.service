@@ -1,0 +1,9 @@
+[Unit]
+Description=ABN Nightly Encrypted Restic Backup
+
+[Service]
+Type=oneshot
+User=abn
+WorkingDirectory=/opt/abn
+EnvironmentFile=/opt/abn/web/.env.local
+ExecStart=/opt/abn/scripts/backup-restic.sh

@@ -2,14 +2,21 @@ import Link from "next/link";
 import { db } from "@/lib/auth";
 import { dateTime } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
-import { addMailbox, toggleMailbox } from "./actions";
+import { addMailbox, retryOutboundEmail, toggleMailbox } from "./actions";
 
 export const metadata = { title: "Email" };
 
 export default async function EmailSettings(props: PageProps<"/admin/email">) {
   const sp = await props.searchParams;
-  const boxes = await db((q) => q<{ id: number; address: string; active: boolean; last_checked_at: Date | null; last_error: string | null; last_uid: number }>(
-    "select id, address, active, last_checked_at, last_error, last_uid from mailboxes order by address"), "settings.edit", "settings.manage");
+  const d = await db(async (q) => ({
+    boxes: await q<{ id: number; address: string; active: boolean; last_checked_at: Date | null; last_error: string | null; last_uid: number }>(
+      "select id, address, active, last_checked_at, last_error, last_uid from mailboxes order by address",
+    ),
+    outbound: await q<{ id: number; recipient: string; kind: string; subject: string; status: string; attempts: number; sent_at: Date | null; last_error: string | null; created_at: Date }>(
+      "select id, recipient, kind, subject, status, attempts, sent_at, last_error, created_at from outbound_emails order by id desc limit 20",
+    ),
+  }), "settings.edit", "settings.manage");
+  const { boxes, outbound } = d;
   return (
     <>
       <PageHeader title="Email (Gmail)" showFilters={false} />
@@ -43,6 +50,31 @@ export default async function EmailSettings(props: PageProps<"/admin/email">) {
           </form>
           <p className="small faint mt">ABN only reads: mail stays unread and unchanged in Gmail. Each email is downloaded once.</p>
         </div>
+      </div>
+      <div className="panel mt">
+        <div className="panel-head">
+          <h2>Outbound email queue</h2>
+          <span className="muted small">Invite links, password resets, and notifications sent through your Gmail mailbox</span>
+        </div>
+        {outbound.length === 0 ? <p className="muted small">No outbound emails queued yet.</p> : (
+          <div className="table-wrap mt">
+            <table>
+              <thead><tr><th>To</th><th>Kind</th><th>Subject</th><th>Status</th><th>Time</th><th></th></tr></thead>
+              <tbody>
+                {outbound.map((o) => (
+                  <tr key={o.id}>
+                    <td className="mono small">{o.recipient}</td>
+                    <td><span className="badge">{o.kind}</span></td>
+                    <td>{o.subject}{o.last_error && <div className="small neg">{o.last_error}</div>}</td>
+                    <td><span className={`badge ${o.status === "sent" ? "ok" : o.status === "failed" ? "high" : "warn"}`}>{o.status}</span></td>
+                    <td className="small muted">{dateTime(o.sent_at ?? o.created_at)}</td>
+                    <td>{o.status === "failed" && <form action={retryOutboundEmail.bind(null, o.id)}><button className="small">Retry</button></form>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </>
   );

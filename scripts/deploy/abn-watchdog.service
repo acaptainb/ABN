@@ -1,0 +1,8 @@
+[Unit]
+Description=ABN Health Watchdog
+
+[Service]
+Type=oneshot
+User=abn
+WorkingDirectory=/opt/abn
+ExecStart=/opt/abn/scripts/abn-watchdog.sh

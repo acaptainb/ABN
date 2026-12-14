@@ -1,0 +1,24 @@
+# Example Cloudflare Tunnel config exposing ONLY /portal, /track/*, and static assets publicly.
+# Office/admin routes return 404 on the public tunnel (access them over Tailscale or a separate
+# Cloudflare Access-protected hostname).
+
+tunnel: <TUNNEL_UUID>
+credentials-file: /etc/cloudflared/<TUNNEL_UUID>.json
+
+ingress:
+  # Driver PWA & offline outbox endpoints
+  - hostname: abn.yourdomain.com
+    path: ^/(portal|api/portal|login|manifest\.webmanifest|icon\.svg|icon-192\.png|icon-512\.png|_next/static)(/.*)?$
+    service: http://127.0.0.1:3000
+
+  # Zero-login broker tracking links
+  - hostname: abn.yourdomain.com
+    path: ^/track/[A-Za-z0-9_-]+$
+    service: http://127.0.0.1:3000
+
+  # Dedicated office hostname protected by Cloudflare Access (Zero Trust OTP / SSO)
+  - hostname: ops.abn.yourdomain.com
+    service: http://127.0.0.1:3000
+
+  # Block everything else on the public tunnel
+  - service: http_status:404

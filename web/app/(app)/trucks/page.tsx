@@ -1,11 +1,10 @@
 import Link from "next/link";
 import { db } from "@/lib/auth";
 import { entitiesQ, entityCond } from "@/lib/queries";
-import { readFilters, href } from "@/lib/filters";
-import { money, num, monthLabel, signClass } from "@/lib/format";
+import { readFilters } from "@/lib/filters";
+import { monthLabel } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
-import { Sparkline } from "@/components/charts";
-import { TruckStatus } from "@/components/TruckStatus";
+import { TrucksTable, type TruckListRow } from "./TrucksTable";
 
 export const metadata = { title: "Trucks" };
 
@@ -14,16 +13,19 @@ export default async function Trucks(props: PageProps<"/trucks">) {
   const f = readFilters(sp);
   const d = await db(async (q) => ({
     entities: await entitiesQ(q),
-    rows: await q<{
-      id: number; unit_no: string; short_name: string; ownership: string; active: boolean; people: string | null; status: string | null; active_load_id: number | null; load_number: string | null; expiring: number;
-      gross_cents: number | null; truck_net_cents: number | null; overhead_share_cents: number | null; miles: number | null;
-      mpg: number | null; loaded_pct: number | null; trend: number[] | null; missing: string[];
-    }>(
+    trailers: (await q<{ total: number; expiring: number }>(
+      `select count(*)::int total,
+              count(*) filter (where exists (
+                select 1 from expirations x where x.kind = 'trailer' and x.ref_id = trailers.id and x.expires_on <= current_date + 30
+              ))::int expiring
+         from trailers where active`,
+    ))[0] ?? { total: 0, expiring: 0 },
+    rows: await q<TruckListRow>(
       `select t.id, t.unit_no, e.short_name, t.ownership, t.active, s.status, s.active_load_id, s.load_number,
               (select count(*)::int from expirations x where x.kind = 'truck' and x.ref_id = t.id and x.expires_on <= current_date + 30) expiring,
               (select string_agg(p.full_name, ' & ' order by a.seat) from truck_assignments a join people p on p.id = a.person_id
                 where a.truck_id = t.id and $2::date between a.start_date and coalesce(a.end_date,'infinity')) people,
-              m.gross_cents, m.truck_net_cents, m.overhead_share_cents, m.miles, m.mpg, m.loaded_pct,
+              m.gross_cents, m.truck_net_cents, m.overhead_share_cents, m.miles::float8, m.mpg::float8, m.loaded_pct::float8,
               (select array_agg(coalesce(x.truck_net_cents,0) order by g.mm)
                  from generate_series(($1::date - interval '5 months'), $1::date, interval '1 month') g(mm)
                  left join truck_month_pnl x on x.truck_id = t.id and x.month = g.mm::date) trend,
@@ -41,41 +43,21 @@ export default async function Trucks(props: PageProps<"/trucks">) {
       [f.month, f.monthEnd, f.entityId],
     ),
   }), "fleet.view", "dispatch.view");
+
+  const keepQs = new URLSearchParams();
+  if (typeof sp.co === "string" && sp.co) keepQs.set("co", sp.co);
+  if (typeof sp.m === "string" && sp.m) keepQs.set("m", sp.m);
+  const qs = keepQs.toString() ? `?${keepQs}` : "";
+
   return (
     <>
-      <PageHeader title={`Trucks · ${monthLabel(f.month)}`} entities={d.entities} />
+      <PageHeader title={`Trucks · ${monthLabel(f.month)}`} entities={d.entities}>
+        <Link className="btn" href="/admin/trailers">
+          Trailers ({d.trailers.total}{d.trailers.expiring ? ` · ${d.trailers.expiring} expiring` : ""})
+        </Link>
+      </PageHeader>
       <div className="panel">
-        {d.rows.length === 0 ? (
-          <div className="empty"><b>No trucks yet</b><Link href="/admin/trucks/new">Add your first truck</Link> — unit number, company, ownership and tank size.</div>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>Unit</th><th>Status</th><th>Co.</th><th>Type</th><th>On the truck</th><th className="num">Miles</th><th className="num">Revenue</th>
-                <th className="num">Net (after overhead)</th><th className="num">MPG</th><th className="num">Loaded %</th><th>6-month net</th><th>Setup</th></tr></thead>
-              <tbody>
-                {d.rows.map((t) => {
-                  const net = t.truck_net_cents == null ? 0 : t.truck_net_cents - (t.overhead_share_cents ?? 0);
-                  return (
-                    <tr key={t.id}>
-                      <td><Link href={href(`/trucks/${t.id}`, sp)}><b>{t.unit_no}</b></Link></td>
-                      <td><TruckStatus s={t.status} load={t.load_number} loadId={t.active_load_id} /></td>
-                      <td className="muted">{t.short_name}</td>
-                      <td className="muted small">{t.ownership === "owner_op" ? "Owner-op" : "Company"}</td>
-                      <td>{t.people ?? <span className="neg small">nobody assigned</span>}</td>
-                      <td className="num">{num(t.miles)}</td>
-                      <td className="num">{money(t.gross_cents ?? 0)}</td>
-                      <td className={`num ${signClass(net)}`}>{money(net, { sign: true })}</td>
-                      <td className="num">{t.mpg ?? "—"}</td>
-                      <td className="num">{t.loaded_pct != null ? `${t.loaded_pct}%` : "—"}</td>
-                      <td><Sparkline values={t.trend ?? []} /></td>
-                      <td>{t.expiring > 0 && <span className="badge warn" style={{ marginRight: 4 }}>{t.expiring} expiring</span>}{t.missing.length ? t.missing.map((m) => <span key={m} className="badge warn" style={{ marginRight: 4 }}>{m}</span>) : <span className="badge ok">complete</span>}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <TrucksTable rows={d.rows} qs={qs} />
       </div>
     </>
   );

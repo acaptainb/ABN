@@ -8,7 +8,7 @@ export const metadata = { title: "ABN AI" };
 
 export default async function AiPage(props: PageProps<"/ai">) {
   const sp = await props.searchParams;
-  const convId = typeof sp.c === "string" ? Number(sp.c) : null;
+  const convId = typeof sp.c === "string" && /^\d{1,15}$/.test(sp.c) ? Number(sp.c) : null;
   const d = await db(async (q) => ({
     convs: await q<{ id: number; title: string | null; updated_at: Date }>(
       "select id, title, updated_at from ai_conversations where user_id = app.uid() order by updated_at desc limit 30"),
@@ -40,7 +40,7 @@ export default async function AiPage(props: PageProps<"/ai">) {
               (for example <span className="mono">ollama pull qwen2.5vl:7b</span>), set <span className="mono">OLLAMA_MODEL</span> in the server settings file, then restart ABN.
             </div>
           ) : (
-            <Chat conversationId={convId} initial={d.msgs} />
+            <Chat key={convId ?? "new"} conversationId={convId} initial={d.msgs} />
           )}
           <p className="small faint mt">
             ABN AI runs on your own server and only reads — it can&apos;t change anything — and it sees only what your role allows. Every number, date and load or invoice number in an answer is checked against the data it looked up;

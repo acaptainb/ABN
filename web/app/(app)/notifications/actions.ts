@@ -22,8 +22,15 @@ export async function markAllRead() {
 export async function savePrefs(fd: FormData) {
   await db(async (q) => {
     for (const kind of Object.keys(NOTIFICATION_KINDS)) {
-      await q(`insert into notification_prefs (kind, in_app) values ($1, $2)
-               on conflict (user_id, kind) do update set in_app = excluded.in_app`, [kind, fd.get(`k_${kind}`) === "on"]);
+      const inApp = fd.get(`k_${kind}`) === "on";
+      const emailOn = fd.get(`e_${kind}`) === "on";
+      const pushOn = fd.get(`p_${kind}`) === "on";
+      await q(
+        `insert into notification_prefs (kind, in_app, push) values ($1, $2, $3)
+         on conflict (user_id, kind) do update set in_app = excluded.in_app, push = excluded.push`,
+        [kind, inApp, pushOn],
+      );
+      await q("select app.set_email_pref($1, $2)", [kind, emailOn]);
     }
   });
   redirect("/notifications?saved=Saved");

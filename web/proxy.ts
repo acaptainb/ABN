@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 // Optimistic check only (cookie present). Every page and action verifies the
 // signed session again on the server, and the database enforces roles.
-const PUBLIC = ["/login", "/setup", "/link"];
+const PUBLIC = ["/login", "/setup", "/link", "/track", "/site", "/customer"];
 
 export function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname;
@@ -13,7 +13,13 @@ export function proxy(req: NextRequest) {
   // pass the current path so server components can build "come back here" links
   const headers = new Headers(req.headers);
   headers.set("x-abn-path", path + req.nextUrl.search);
-  return NextResponse.next({ request: { headers } });
+  const res = NextResponse.next({ request: { headers } });
+  if (path.startsWith("/track") || path.startsWith("/customer")) {
+    res.headers.set("Referrer-Policy", "no-referrer");
+    res.headers.set("Cache-Control", "private, no-store");
+    res.headers.set("X-Robots-Tag", "noindex, nofollow");
+  }
+  return res;
 }
 
 export const config = {

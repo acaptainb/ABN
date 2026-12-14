@@ -5,6 +5,7 @@ import { db, has } from "@/lib/auth";
 import { money, date, dateTime } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
 import { addNote, closeAlert } from "../actions";
+import { AfterAlert } from "../AfterAlert";
 
 function Evidence({ ev }: { ev: Record<string, unknown> }) {
   const rows = (ev.rows as Record<string, unknown>[] | undefined) ?? [];
@@ -26,6 +27,7 @@ function Evidence({ ev }: { ev: Record<string, unknown> }) {
 
 export default async function AlertPage(props: PageProps<"/alerts/[id]">) {
   const { id } = await props.params;
+  if (!/^\d{1,15}$/.test(id)) notFound();
   const sp = await props.searchParams;
   const d = await db(async (q, u) => {
     const [a] = await q<{ id: number; rule_code: string; severity: string; title: string; status: string; note: string | null; amount_cents: number | null; evidence: Record<string, unknown>;
@@ -77,6 +79,7 @@ export default async function AlertPage(props: PageProps<"/alerts/[id]">) {
               </form>
             </div>
           )}
+          <AfterAlert a={a} />
           <div className="panel">
             <h2>Notes</h2>
             <div className="stack mt" style={{ gap: 10 }}>

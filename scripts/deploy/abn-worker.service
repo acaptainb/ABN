@@ -1,0 +1,19 @@
+[Unit]
+Description=ABN Fleet OS — 24/7 Python Worker (AI, Email, GPS, Alerts, Telegram)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=abn
+WorkingDirectory=/opt/abn
+EnvironmentFile=/opt/abn/web/.env.local
+Environment=OLLAMA_MAX_LOADED_MODELS=1
+Environment=OLLAMA_NUM_PARALLEL=1
+Environment=OLLAMA_KEEP_ALIVE=24h
+ExecStart=/opt/abn/ingest/.venv/bin/python -m ingest worker
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

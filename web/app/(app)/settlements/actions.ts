@@ -1,7 +1,7 @@
 "use server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { db, type Perm } from "@/lib/auth";
+import { db, rethrowNext, type Perm } from "@/lib/auth";
 import { runPython } from "@/lib/python";
 
 const toCents = (v: FormDataEntryValue | null) => {
@@ -16,6 +16,7 @@ async function change(id: number, fn: Parameters<typeof db>[0], ...perms: Perm[]
   try {
     await db(fn, ...(perms.length ? perms : (["settlements.edit"] as Perm[])));
   } catch (e) {
+    rethrowNext(e);
     back(id, (e as Error).message, true);
   }
   revalidatePath(`/settlements/${id}`);

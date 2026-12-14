@@ -14,10 +14,11 @@ class FakeConn:
         class R:
             def __init__(self, row): self.row = row
             def fetchone(self): return self.row
+            def fetchall(self): return self.row
         if "from loads" in sql:
             return R(self.loads.get(params[0]))
         if "from customers" in sql:
-            return R(next(iter(self.customers.values()), None) if self.customers else None)
+            return R([{"mc": None, **c} for c in self.customers.values()])
         return R(None)
 
 
@@ -26,7 +27,7 @@ RATE_CON = {
     "broker": {"name": "Test Broker Inc", "mc": "MC 123456", "email": None, "phone": None},
     "load_number": "TB-55012", "reference_numbers": "PO 991", "rate_total": 2450.0,
     "line_items": [{"description": "Linehaul", "amount": 2200.0}, {"description": "Fuel surcharge", "amount": 250.0}],
-    "equipment": "Reefer", "commodity": "Produce", "weight_lbs": 40000, "loaded_miles": 780,
+    "equipment": "Reefer", "reefer": {"temp_f": 34, "mode": "continuous", "precool_required": None}, "commodity": "Produce", "weight_lbs": 40000, "loaded_miles": 780,
     "stops": [
         {"kind": "pickup", "facility": "A", "address": None, "city": "Joliet", "state": "IL", "zip": None, "appt_start": "2026-12-14T08:00", "appt_end": None, "notes": None},
         {"kind": "delivery", "facility": "B", "address": None, "city": "Dallas", "state": "TX", "zip": None, "appt_start": "2026-12-15T14:00", "appt_end": None, "notes": None},
@@ -35,7 +36,7 @@ RATE_CON = {
     "evidence": [{"field": "load_number", "quote": "Load # TB-55012"}, {"field": "rate_total", "quote": "Total: $2,450.00"}],
     "uncertain": [],
 }
-DOC = "RATE CONFIRMATION Load # TB-55012 Pickup Joliet, IL 12/14 08:00 Deliver Dallas, TX Total: $2,450.00 Linehaul 2,200.00 FSC 250.00"
+DOC = "RATE CONFIRMATION Load # TB-55012 Pickup Joliet, IL 12/14 08:00 Deliver Dallas, TX Reefer 34 F Total: $2,450.00 Linehaul 2,200.00 FSC 250.00"
 
 
 def names(checks):

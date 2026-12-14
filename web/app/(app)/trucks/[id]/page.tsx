@@ -6,51 +6,66 @@ import { money, moneyExact, num, date, dateTime, monthLabel, signClass } from "@
 import { PageHeader } from "@/components/PageHeader";
 import { entitiesQ } from "@/lib/queries";
 import { DocsPanel } from "@/components/DocsPanel";
+import { DotFileCard } from "@/components/DotFileCard";
+import { Timeline } from "@/components/Timeline";
 import { TruckStatus } from "@/components/TruckStatus";
 
 export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
   const { id } = await props.params;
+  if (!/^\d{1,15}$/.test(id)) notFound();
   const sp = await props.searchParams;
   const f = readFilters(sp);
   const tab = typeof sp.tab === "string" ? sp.tab : "profile";
   const d = await db(async (q, u) => {
-    const [t] = await q<Record<string, unknown> & { id: number; unit_no: string; short_name: string; ownership: string; tank_capacity_gal: number; eld_device_id: string | null; gps_device_id: string | null; make: string | null; model: string | null; year: number | null;
+    const [t] = await q<Record<string, unknown> & { id: number; unit_no: string; short_name: string; ownership: string; tank_capacity_gal: number; eld_device_id: string | null; gps_device_id: string | null; toll_transponder: string | null; make: string | null; model: string | null; year: number | null;
       vin: string | null; plate: string | null; plate_state: string | null; registration_expires: string | null; insurance_expires: string | null; inspection_expires: string | null; insurance_policy: string | null;
       odometer: number | null; odometer_at: string | null; live_status: string | null; active_load_id: number | null; load_number: string | null; drivers: string | null }>(
-      `select t.*, e.short_name, s.status live_status, s.active_load_id, s.load_number, s.drivers
+      `select t.id, t.unit_no, t.ownership, t.tank_capacity_gal::float8, t.eld_device_id, t.gps_device_id, t.toll_transponder, t.make, t.model, t.year,
+              t.vin, t.plate, t.plate_state, t.registration_expires, t.insurance_expires, t.inspection_expires, t.insurance_policy,
+              t.odometer::float8, t.odometer_at::text, e.short_name, s.status live_status, s.active_load_id, s.load_number, s.drivers
          from trucks t join entities e on e.id = t.entity_id left join truck_status_now s on s.truck_id = t.id where t.id = $1`, [id]);
     if (!t) return null;
     return {
       u, t,
       entities: await entitiesQ(q),
       months: await q<Record<string, number> & { month: string }>(
-        `select g.mm::date::text as month, p.* from generate_series(($2::date - interval '5 months'), $2::date, interval '1 month') g(mm)
+        `select g.mm::date::text as month, p.gross_cents, p.owner_pay_cents, p.driver_pay_cents, p.fuel_cents, p.truck_payment_cents,
+                p.insurance_cents, p.repairs_cents, p.trailer_cents, p.other_cents, p.recovered_cents, p.truck_net_cents,
+                p.overhead_share_cents, p.miles::float8, p.mpg::float8
+           from generate_series(($2::date - interval '5 months'), $2::date, interval '1 month') g(mm)
            left join truck_month_pnl_alloc p on p.truck_id = $1 and p.month = g.mm::date order by g.mm desc`, [id, f.month]),
       assignments: await q<{ id: number; full_name: string; person_id: number; seat: string; tier: string; start_date: string; end_date: string | null }>(
-        `select a.id, p.full_name, p.id person_id, a.seat, t.label || ' ' || t.percent || '%' tier, a.start_date, a.end_date
+        `select a.id, p.full_name, p.id person_id, a.seat,
+                case t.basis when 'percent' then t.label || ' ' || t.percent || '%'
+                             when 'per_load' then t.label || ' $' || round(t.rate_cents / 100.0, 2) || '/load'
+                             else t.label || ' ' || round(t.rate_cents, 2) || '¢/mi' end tier,
+                a.start_date, a.end_date
            from truck_assignments a join people p on p.id = a.person_id join pay_tiers t on t.id = a.pay_tier_id
           where a.truck_id = $1 order by a.start_date desc`, [id]),
       loads: await q<{ id: number; trip_id: string; load_id: string; pu_date: string; origin_city: string; origin_state: string; dest_city: string; dest_state: string; loaded_miles: number; revenue_cents: number; status: string; rate_verified: boolean; load_count_in_trip: number | null; dispatched_name: string | null }>(
-        `select id, trip_id, load_id, pu_date, origin_city, origin_state, dest_city, dest_state, loaded_miles, revenue_cents, status, rate_verified, load_count_in_trip, dispatched_name
+        `select id, trip_id, load_id, pu_date, origin_city, origin_state, dest_city, dest_state, loaded_miles::float8, revenue_cents, status, rate_verified, load_count_in_trip, dispatched_name
            from loads where truck_id = $1 and pu_date between $2 and $3 order by pu_date`, [id, f.month, f.monthEnd]),
       fuel: await q<{ id: number; ts: Date; merchant: string; city: string; state: string; product: string; gallons: number; amount_cents: number; card_last4: string; flagged: boolean }>(
-        `select f.id, f.ts, f.merchant, f.city, f.state, f.product, f.gallons, f.amount_cents, f.card_last4,
+        `select f.id, f.ts, f.merchant, f.city, f.state, f.product, f.gallons::float8, f.amount_cents, f.card_last4,
                 exists (select 1 from alerts a where a.evidence->'fuel_tx_ids' @> to_jsonb(f.id)) flagged
            from fuel_tx f where f.truck_id = $1 and f.ts >= $2::date and f.ts < ($3::date + 1) order by f.ts`, [id, f.month, f.monthEnd]),
-      costs: await q<{ id: number; type: string; amount_cents: number; frequency: string; charge_to: string; start_date: string; end_date: string | null }>(
-        "select id, type, amount_cents, frequency, charge_to, start_date, end_date from recurring_costs where truck_id = $1 order by coalesce(end_date,'infinity') desc", [id]),
+      costs: await q<{ id: number; type: string; amount_cents: number; target_cap_cents: number | null; taken_cents: number; frequency: string; charge_to: string; start_date: string; end_date: string | null }>(
+        `select rc.id, rc.type, rc.amount_cents, rc.target_cap_cents, coalesce(t.taken_cents, 0)::bigint taken_cents,
+                rc.frequency, rc.charge_to, rc.start_date, rc.end_date
+           from recurring_costs rc left join recurring_cost_taken t on t.recurring_cost_id = rc.id
+          where rc.truck_id = $1 order by coalesce(rc.end_date,'infinity') desc`, [id]),
       cards: await q<{ id: number; provider: string; last4: string; status: string; start_date: string; end_date: string | null }>(
         "select id, provider, last4, status, start_date, end_date from fuel_cards where truck_id = $1 order by status, start_date desc", [id]),
       alerts: has(u, "alerts.view") ? await q<{ id: number; rule_code: string; severity: string; title: string; status: string; amount_cents: number | null; created_at: Date }>(
         "select id, rule_code, severity, title, status, amount_cents, created_at from alerts where truck_id = $1 order by created_at desc limit 50", [id]) : [],
       eld: await q<{ state: string; miles: number }>(
-        "select state, sum(miles) miles from eld_miles where truck_id = $1 and period_start between $2 and $3 group by state order by 2 desc", [id, f.month, f.monthEnd]),
+        "select state, sum(miles)::float8 miles from eld_miles where truck_id = $1 and period_start between $2 and $3 group by state order by 2 desc", [id, f.month, f.monthEnd]),
     };
   }, "fleet.view", "dispatch.view");
   if (!d) notFound();
   const { t } = d;
   const cur = d.months[0];
-  const tabs = [["profile", "Profile"], ["pnl", "Monthly P&L"], ["loads", `Loads (${d.loads.length})`], ["fuel", `Fuel (${d.fuel.length})`], ["miles", "Miles"], ["setup", "Setup"], ["docs", "Documents"], ["alerts", `Alerts (${d.alerts.filter((a) => a.status === "open").length})`]];
+  const tabs = [["profile", "Profile"], ["timeline", "Timeline"], ["pnl", "Monthly P&L"], ["loads", `Loads (${d.loads.length})`], ["fuel", `Fuel (${d.fuel.length})`], ["miles", "Miles"], ["setup", "Setup"], ["dot", "DOT file"], ["docs", "Documents"], ["alerts", `Alerts (${d.alerts.filter((a) => a.status === "open").length})`]];
   const loadedMiles = d.loads.reduce((s, l) => s + Number(l.loaded_miles ?? 0), 0);
   const eldMiles = d.eld.reduce((s, e) => s + Number(e.miles), 0);
   const rows: [string, string][] = [["gross_cents", "Gross revenue"], ["owner_pay_cents", "Owner pay"], ["driver_pay_cents", "Driver pay"], ["fuel_cents", "Fuel"], ["truck_payment_cents", "Truck payment"], ["insurance_cents", "Insurance"], ["repairs_cents", "Repairs"], ["trailer_cents", "Trailer"], ["other_cents", "Tolls, ELD, other"], ["recovered_cents", "Owner deductions recovered"], ["truck_net_cents", "Truck net"], ["overhead_share_cents", "Overhead share"]];
@@ -78,6 +93,7 @@ export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
               <dt>Driver(s) now</dt><dd>{t.drivers ?? <span className="neg">nobody assigned</span>}</dd>
               <dt>Odometer</dt><dd>{t.odometer ? `${num(t.odometer)} mi` : "—"}{t.odometer_at ? <span className="faint"> on {date(t.odometer_at)}</span> : null}</dd>
               <dt>Tank</dt><dd>{t.tank_capacity_gal} gal</dd>
+              <dt>Toll transponder</dt><dd className="mono">{t.toll_transponder ?? "—"}</dd>
             </dl>
           </div>
           <div className="panel">
@@ -93,6 +109,8 @@ export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
         </div>
       )}
 
+      {tab === "timeline" && <Timeline subject="truck" id={t.id} path={`/trucks/${t.id}`} sp={sp} />}
+      {tab === "dot" && <DotFileCard subject="truck" id={t.id} />}
       {tab === "docs" && <DocsPanel link={{ truck_id: t.id }} category="truck" title="Truck documents" hint="Registration, insurance, inspections, repairs, permits" />}
 
       {tab === "pnl" && (
@@ -187,8 +205,20 @@ export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
             <div className="panel-head"><h2>Recurring costs</h2>{has(d.u, "fleet.edit") && <Link className="small" href={`/admin/recurring-costs/new?truck_id=${t.id}`}>+ Add cost</Link>}</div>
             {d.costs.length === 0 ? <p className="muted">None yet: truck payment, insurance, IFTA/ELD, trailer rent.</p> : (
               <table><tbody>{d.costs.map((c) => (
-                <tr key={c.id} style={c.end_date ? { opacity: 0.55 } : undefined}><td>{c.type.replace("_", " ")}</td><td className="num">{moneyExact(c.amount_cents)}</td><td className="muted small">{c.frequency.replace("_", " ")} · {c.charge_to === "owner" ? "deduct from owner" : "company pays"}</td>
-                  <td className="small">{date(c.start_date)}{c.end_date ? ` → ${date(c.end_date)}` : ""}</td><td><Link className="small" href={`/admin/recurring-costs/${c.id}`}>edit</Link></td></tr>))}</tbody></table>
+                <tr key={c.id} style={c.end_date ? { opacity: 0.55 } : undefined}>
+                  <td>{c.type.replace("_", " ")}</td>
+                  <td className="num">{moneyExact(c.amount_cents)}</td>
+                  <td className="muted small">
+                    {c.frequency.replace("_", " ")} · {c.charge_to === "owner" ? "deduct from owner" : "company pays"}
+                    {c.target_cap_cents != null && (
+                      <div className="font-mono text-[11px] text-emerald-400">
+                        escrow {moneyExact(c.taken_cents)} / {moneyExact(c.target_cap_cents)} cap
+                      </div>
+                    )}
+                  </td>
+                  <td className="small">{date(c.start_date)}{c.end_date ? ` → ${date(c.end_date)}` : ""}</td>
+                  <td><Link className="small" href={`/admin/recurring-costs/${c.id}`}>edit</Link></td>
+                </tr>))}</tbody></table>
             )}
           </div>
           <div className="panel">
@@ -199,7 +229,11 @@ export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
           </div>
           <div className="panel">
             <h2>Devices</h2>
-            <dl className="kv mt"><dt>ELD device</dt><dd>{t.eld_device_id ?? <span className="neg">not set</span>}</dd><dt>GPS device</dt><dd>{t.gps_device_id ?? <span className="muted">not connected</span>}</dd></dl>
+            <dl className="kv mt">
+              <dt>ELD device</dt><dd className="mono">{t.eld_device_id ?? <span className="neg">not set</span>}</dd>
+              <dt>GPS device</dt><dd className="mono">{t.gps_device_id ?? <span className="muted">not connected</span>}</dd>
+              <dt>Toll transponder</dt><dd className="mono">{t.toll_transponder ?? <span className="muted">not set</span>}</dd>
+            </dl>
           </div>
         </div>
       )}

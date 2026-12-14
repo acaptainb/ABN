@@ -11,7 +11,7 @@ export type Field = {
   type: FieldType;
   required?: boolean;
   options?: { value: string; label: string }[];
-  ref?: { table: string; label: string; where?: string };
+  ref?: { table: string; label: string; where?: string; pk?: string };   // pk: when the key column isn't id
   hint?: string;
   list?: boolean;         // show in list view
   createOnly?: boolean;   // can't change after creation
@@ -44,6 +44,9 @@ const ENTITY = { table: "entities", label: "short_name" };
 const TRUCK = { table: "trucks", label: "unit_no" };
 const PERSON = { table: "people", label: "full_name" };
 
+export const BUDGET_BUCKETS = opt(["revenue", "Revenue"], ["driver_pay", "Driver pay"], ["owner_pay", "Owner pay"], ["fuel", "Fuel"], ["truck_payment", "Truck payment"],
+  ["insurance", "Insurance"], ["repairs", "Repairs"], ["trailer", "Trailer"], ["other", "Tolls, ELD, other"], ["overhead", "Overhead"]);
+
 export const SECTIONS: Section[] = [
   {
     key: "companies", table: "entities", area: "settings", title: "Companies", singular: "company", group: "Fleet",
@@ -63,7 +66,7 @@ export const SECTIONS: Section[] = [
   {
     key: "trucks", table: "trucks", area: "fleet", title: "Trucks", singular: "truck", group: "Fleet",
     description: "Power units. The truck is the unit every dollar attaches to.",
-    orderBy: "unit_no", search: ["unit_no", "vin", "plate"], archive: "active",
+    orderBy: "unit_no", search: ["unit_no", "vin", "plate", "toll_transponder"], archive: "active",
     detailLink: (id) => `/trucks/${id}`,
     fields: [
       { name: "unit_no", label: "Unit number", type: "text", required: true, list: true },
@@ -73,6 +76,7 @@ export const SECTIONS: Section[] = [
       { name: "tank_capacity_gal", label: "Tank capacity (gal)", type: "number", required: true, list: true, hint: "Total of both tanks. Used by fuel rule F1" },
       { name: "eld_device_id", label: "ELD device ID", type: "text", hint: "Panda vehicle id; maps ELD miles to this truck" },
       { name: "gps_device_id", label: "GPS device ID", type: "text", hint: "Tracker / Traccar id — connect later" },
+      { name: "toll_transponder", label: "Toll transponder", type: "text", hint: "PrePass / Bestpass / I-PASS / E-ZPass tag #. Used by toll import & rule T1" },
       { name: "vin", label: "VIN", type: "text" },
       { name: "year", label: "Year", type: "number" },
       { name: "make", label: "Make", type: "text", list: true },
@@ -89,6 +93,24 @@ export const SECTIONS: Section[] = [
       { name: "out_of_service_date", label: "Out of service", type: "date" },
       { name: "active", label: "Active", type: "bool", default: "true", list: true },
       { name: "notes", label: "Notes", type: "textarea", full: true },
+    ],
+  },
+  {
+    key: "facilities", table: "facilities", area: "dispatch", title: "Facilities", singular: "facility", group: "Fleet",
+    description: "Shippers, receivers and docks. Confirmed geofence pins drive automatic arrival/departure and detention.",
+    orderBy: "confirmed asc, name", search: ["name", "city", "state", "address"],
+    detailLink: (id) => `/dispatch/facilities?id=${id}`,
+    fields: [
+      { name: "name", label: "Name", type: "text", required: true, list: true },
+      { name: "address", label: "Street address", type: "text", full: true },
+      { name: "city", label: "City", type: "text", required: true, list: true },
+      { name: "state", label: "State", type: "text", required: true, list: true },
+      { name: "zip", label: "ZIP", type: "text" },
+      { name: "lat", label: "Latitude", type: "number", list: true },
+      { name: "lon", label: "Longitude", type: "number", list: true },
+      { name: "radius_mi", label: "Geofence radius (mi)", type: "number", default: "0.5", list: true },
+      { name: "confirmed", label: "Pin confirmed", type: "bool", list: true },
+      { name: "notes", label: "Dock notes", type: "textarea", full: true },
     ],
   },
   {
@@ -126,7 +148,7 @@ export const SECTIONS: Section[] = [
       { name: "truck_id", label: "Truck", type: "ref", ref: TRUCK, required: true, list: true },
       { name: "person_id", label: "Person", type: "ref", ref: PERSON, required: true, list: true },
       { name: "seat", label: "Seat", type: "select", required: true, list: true, options: opt(["solo", "Solo"], ["team_a", "Team A"], ["team_b", "Team B"]) },
-      { name: "pay_tier_id", label: "Pay tier", type: "ref", ref: { table: "pay_tiers", label: "label || ' (' || percent || '%)'" }, required: true, list: true },
+      { name: "pay_tier_id", label: "Pay tier", type: "ref", ref: { table: "pay_tiers", label: "case basis when 'percent' then label || ' (' || percent || '%)' when 'per_load' then label || ' ($' || round(rate_cents / 100.0, 2) || '/load)' else label || ' (' || round(rate_cents, 2) || '¢/mi)' end" }, required: true, list: true },
       { name: "start_date", label: "Start date", type: "date", required: true, list: true },
       { name: "end_date", label: "End date", type: "date", list: true, hint: "Last day on this truck. Empty = current" },
       { name: "notes", label: "Notes", type: "textarea", full: true },
@@ -156,6 +178,7 @@ export const SECTIONS: Section[] = [
       { name: "person_id", label: "Person (optional)", type: "ref", ref: PERSON, list: true },
       { name: "type", label: "Type", type: "select", required: true, list: true, options: opt(["truck_payment", "Truck payment"], ["insurance", "Insurance"], ["ifta_eld", "IFTA / ELD"], ["trailer_rent", "Trailer rent"], ["permit", "Permit"], ["other", "Other"]) },
       { name: "amount_cents", label: "Amount", type: "money", required: true, list: true },
+      { name: "target_cap_cents", label: "Escrow cap", type: "money", hint: "Stops deducting once cumulative deductions reach this cap (optional)" },
       { name: "frequency", label: "Frequency", type: "select", required: true, list: true, options: opt(["per_period", "Every pay period"], ["monthly", "Monthly"], ["annual", "Annual"], ["one_time", "One time"]) },
       { name: "charge_to", label: "Charge to", type: "select", required: true, list: true, options: opt(["company", "Company pays"], ["owner", "Deduct from owner"]) },
       { name: "start_date", label: "Start date", type: "date", required: true, list: true },
@@ -197,13 +220,22 @@ export const SECTIONS: Section[] = [
   },
   {
     key: "trailers", table: "trailers", area: "fleet", title: "Trailers", singular: "trailer", group: "Fleet",
-    description: "Trailers and who owns them.",
-    orderBy: "number", search: ["number"], archive: "active",
+    description: "Trailers, compliance dates, and which truck usually pulls them.",
+    orderBy: "number", search: ["number", "vin", "license_plate"], archive: "active",
     fields: [
       { name: "number", label: "Number", type: "text", required: true, list: true },
       { name: "type", label: "Type", type: "select", required: true, list: true, options: opt(["reefer", "Reefer"], ["dry", "Dry van"], ["other", "Other"]) },
       { name: "owned_by", label: "Owned by", type: "select", required: true, list: true, options: opt(["company", "Company"], ["owner_op", "Owner-operator"], ["leased", "Leased"]) },
+      { name: "status", label: "Status", type: "select", default: "available", list: true, options: opt(["available", "Available"], ["maintenance", "In shop"], ["out_of_service", "Out of service"], ["inactive", "Inactive"]) },
       { name: "truck_id", label: "Usually on truck", type: "ref", ref: TRUCK, list: true },
+      { name: "make", label: "Make", type: "text" },
+      { name: "model_year", label: "Year", type: "number" },
+      { name: "vin", label: "VIN", type: "text" },
+      { name: "license_plate", label: "Plate", type: "text" },
+      { name: "plate_state", label: "Plate state", type: "text" },
+      { name: "registration_expires", label: "Registration expires", type: "date", list: true },
+      { name: "inspection_expires", label: "Annual inspection expires", type: "date", list: true },
+      { name: "reefer_hours", label: "Reefer hours", type: "number" },
       { name: "active", label: "Active", type: "bool", default: "true", list: true },
       { name: "notes", label: "Notes", type: "textarea", full: true },
     ],
@@ -263,6 +295,33 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
+    key: "factoring-companies", table: "factoring_companies", area: "finance", editPerm: "finance.edit",
+    title: "Factoring companies", singular: "factoring company", group: "Money",
+    description: "Factoring partners (e.g. OTR Solutions). Controls advance %, fee %, recourse days, and pay-to notice on sold invoices.",
+    orderBy: "active desc, name", search: ["name"], archive: "active",
+    fields: [
+      { name: "name", label: "Name", type: "text", required: true, list: true },
+      { name: "advance_pct", label: "Advance %", type: "percent", required: true, list: true, hint: "e.g. 95" },
+      { name: "fee_pct", label: "Fee %", type: "percent", required: true, list: true, hint: "e.g. 2.5" },
+      { name: "recourse_days", label: "Recourse days", type: "number", list: true, hint: "Leave empty for non-recourse" },
+      { name: "remit_to", label: "Remit-to instructions", type: "textarea", full: true, hint: "Printed on invoices sold to this factoring company" },
+      { name: "active", label: "Active", type: "bool", default: "true", list: true },
+      { name: "notes", label: "Notes", type: "textarea", full: true },
+    ],
+  },
+  {
+    key: "budgets", table: "budgets", area: "finance", title: "Budgets", singular: "budget", group: "Money",
+    description: "Planned monthly amount per company and cost type. It holds until a newer one for the same company and type. See Reports → Budget.",
+    orderBy: "entity_id, bucket, from_month desc",
+    fields: [
+      { name: "entity_id", label: "Company", type: "ref", ref: ENTITY, required: true, list: true },
+      { name: "bucket", label: "Type", type: "select", required: true, list: true, options: BUDGET_BUCKETS },
+      { name: "from_month", label: "From month", type: "date", required: true, list: true, hint: "Any day of the month: it is saved as the 1st" },
+      { name: "amount_cents", label: "Per month", type: "money", required: true, list: true, hint: "0 = nothing planned" },
+      { name: "note", label: "Note", type: "text", list: true, full: true },
+    ],
+  },
+  {
     key: "targets", table: "profit_targets", area: "finance", title: "Profit targets", singular: "target", group: "Money",
     description: "Expected monthly net profit. Feeds the “Gap vs. expected” card.",
     orderBy: "month desc",
@@ -284,6 +343,21 @@ export const SECTIONS: Section[] = [
       { name: "enabled", label: "Enabled", type: "bool", list: true },
       { name: "severity", label: "Severity", type: "select", required: true, list: true, options: opt(["low", "Low"], ["med", "Medium"], ["high", "High"]) },
       { name: "params", label: "Thresholds (JSON)", type: "json", list: true, full: true },
+    ],
+  },
+  {
+    key: "alert-exceptions", table: "alert_exceptions", area: "alerts", editPerm: "alerts.approve", title: "Alert exceptions", singular: "exception", group: "System",
+    description: "Known cases a rule should stay quiet about. Easiest to add from the alert itself.",
+    orderBy: "active desc, id desc", archive: "active",
+    fields: [
+      { name: "rule_code", label: "Rule", type: "ref", ref: { table: "alert_rule_settings", label: "rule_code || ' · ' || name", pk: "rule_code" }, required: true, list: true },
+      { name: "truck_id", label: "Truck", type: "ref", ref: TRUCK, list: true, hint: "Give at least a truck, a person or a text" },
+      { name: "person_id", label: "Person", type: "ref", ref: PERSON, list: true },
+      { name: "text_contains", label: "Alert contains", type: "text", list: true, hint: "At least 4 letters, e.g. a payee" },
+      { name: "max_cents", label: "Still alert above", type: "money", list: true },
+      { name: "until", label: "Until", type: "date", list: true, hint: "Empty = no end" },
+      { name: "reason", label: "Reason", type: "text", required: true, list: true, full: true },
+      { name: "active", label: "Active", type: "bool", default: "true", list: true },
     ],
   },
   {
@@ -322,6 +396,7 @@ export const SECTIONS: Section[] = [
       { name: "mc", label: "MC #", type: "text", list: true },
       { name: "contact_name", label: "Contact", type: "text", list: true },
       { name: "email", label: "Email", type: "text" },
+      { name: "verified_domains", label: "Verified email domains", type: "tags", hint: "Comma-separated broker domains (e.g. tql.com) for anti-spoofing" },
       { name: "phone", label: "Phone", type: "text", list: true },
       { name: "address", label: "Address", type: "text", full: true },
       { name: "payment_terms_days", label: "Pays within (days)", type: "number", default: "30", list: true },
@@ -338,6 +413,20 @@ export const SECTIONS: Section[] = [
       { name: "key", label: "Short key", type: "text", required: true, createOnly: true, list: true, hint: "Lowercase, no spaces (e.g. safety_manager)" },
       { name: "description", label: "Description", type: "text", list: true, full: true },
       { name: "perms", label: "Permissions", type: "perms", full: true },
+    ],
+  },
+  {
+    key: "lane-floors", table: "lane_floors", area: "dispatch", title: "Lane rate floors", singular: "lane floor", group: "Fleet",
+    description: "Minimum rate per mile or flat rate by state-to-state lane (use * for any state). Warns on new loads and AI inbox rate cons.",
+    orderBy: "active desc, origin_state, dest_state", search: ["origin_state", "dest_state", "equipment"], archive: "active",
+    fields: [
+      { name: "origin_state", label: "Origin state", type: "text", required: true, list: true, hint: "2-letter state (e.g. IL) or * for any" },
+      { name: "dest_state", label: "Dest state", type: "text", required: true, list: true, hint: "2-letter state (e.g. TX) or * for any" },
+      { name: "equipment", label: "Equipment (optional)", type: "text", list: true, hint: "e.g. Reefer 53 (empty = any)" },
+      { name: "min_rate_per_mile_cents", label: "Min cents / mile", type: "number", list: true, hint: "e.g. 240 = $2.40/mi" },
+      { name: "min_flat_cents", label: "Min flat rate", type: "money", list: true, hint: "Minimum total rate ($)" },
+      { name: "active", label: "Active", type: "bool", default: "true", list: true },
+      { name: "notes", label: "Notes", type: "textarea", full: true },
     ],
   },
 ];

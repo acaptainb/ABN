@@ -7,20 +7,25 @@ import { addLine, applyRepayment, removeLine, setLine, setStatus } from "../acti
 
 export default async function SettlementReview(props: PageProps<"/settlements/[id]">) {
   const { id: raw } = await props.params;
+  if (!/^\d{1,15}$/.test(raw)) notFound();
   const id = Number(raw);
   const sp = await props.searchParams;
   const d = await db(async (q, u) => {
     const [s] = await q<{ id: number; person_id: number; full_name: string; role: string; unit_no: string; truck_id: number; short_name: string; period_start: string; period_end: string;
       gross_cents: number; tier_percent: number; pay_cents: number; additions_cents: number; deductions_cents: number; net_cents: number; status: string; review_notes: string | null;
       team_split: boolean; void_reason: string | null; paid_at: string | null; paid_method: string | null; approver: string | null; approved_at: Date | null }>(
-      `select s.*, p.full_name, p.role, t.unit_no, e.short_name, us.name approver from settlements s join people p on p.id = s.person_id
+      `select s.id, s.person_id, s.truck_id, s.entity_id, s.period_start, s.period_end, s.gross_cents, s.tier_percent::float8 tier_percent,
+              s.pay_cents, s.additions_cents, s.deductions_cents, s.net_cents, s.status, s.review_notes, s.team_split, s.void_reason,
+              s.paid_at, s.paid_method, s.approved_at, p.full_name, p.role, t.unit_no, e.short_name, us.name approver
+         from settlements s join people p on p.id = s.person_id
          join trucks t on t.id = s.truck_id join entities e on e.id = s.entity_id left join users us on us.id = s.approved_by where s.id = $1`, [id]);
     if (!s) return null;
     return {
       u, s,
-      lines: await q<{ id: number; type: string; label: string; amount_cents: number; tier_percent: number | null; pay_cents: number | null; confirm_state: string | null; note: string | null; recurring_cost_id: number | null;
-        trip_id: string | null; pu_date: string | null; rate_verified: boolean | null; load_count_in_trip: number | null; status: string | null }>(
-        `select sl.*, l.trip_id, l.pu_date, l.rate_verified, l.load_count_in_trip, l.status from settlement_lines sl left join loads l on l.id = sl.load_id
+      lines: await q<{ id: number; type: string; label: string; amount_cents: number; tier_percent: number | null; pay_cents: number | null; confirm_state: string | null; note: string | null; recurring_cost_id: number | null; origin: string | null;
+        trip_id: string | null; pu_date: string | null; rate_verified: boolean | null; load_count_in_trip: number | null; status: string | null; pod_hold_pay: boolean | null; pod_verified: boolean | null }>(
+        `select sl.id, sl.type, sl.label, sl.amount_cents, sl.tier_percent::float8 tier_percent, sl.pay_cents, sl.confirm_state, sl.note, sl.recurring_cost_id, sl.origin,
+                l.trip_id, l.pu_date, l.rate_verified, l.load_count_in_trip, l.status, l.pod_hold_pay, l.pod_verified from settlement_lines sl left join loads l on l.id = sl.load_id
           where sl.settlement_id = $1 order by sl.type <> 'load', l.pu_date, sl.id`, [id]),
       balance: (await q<{ b: number }>("select coalesce(sum(amount_cents),0)::bigint b from person_ledger where person_id = $1", [s.person_id]))[0].b,
     };
@@ -55,7 +60,7 @@ export default async function SettlementReview(props: PageProps<"/settlements/[i
               <thead><tr><th>Pickup</th><th>Trip</th><th>Route</th><th className="num">Rate</th><th className="num">Pay terms</th><th className="num">Pay</th><th>Flags</th></tr></thead>
               <tbody>{loads.map((l) => (
                 <tr key={l.id}><td className="small">{date(l.pu_date)}</td><td className="mono">{l.trip_id}</td><td>{l.label}</td><td className="num">{moneyExact(l.amount_cents)}</td><td className="num small">{l.tier_percent != null ? `${Number(l.tier_percent)}%` : l.note}</td><td className="num">{l.pay_cents != null ? moneyExact(l.pay_cents) : "—"}</td>
-                  <td>{(l.load_count_in_trip ?? 1) > 1 && !l.rate_verified && <span className="badge high">rate unverified</span>}{l.status === "tonu" && <span className="badge med">TONU</span>}</td></tr>))}
+                  <td>{(l.load_count_in_trip ?? 1) > 1 && !l.rate_verified && <span className="badge high">rate unverified</span>}{l.status === "tonu" && <span className="badge med">TONU</span>}{l.pod_hold_pay && !l.pod_verified && <span className="badge high">POD hold</span>}</td></tr>))}
                 {loads.length === 0 && <tr><td colSpan={7} className="muted">No loads this period.</td></tr>}
               </tbody>
             </table></div>
@@ -71,7 +76,7 @@ export default async function SettlementReview(props: PageProps<"/settlements/[i
             {deds.length === 0 ? <p className="muted">None{s.role === "driver" ? " — company drivers usually have no deductions" : ""}.</p> : (
               <table className="mt"><tbody>{deds.map((l) => (
                 <tr key={l.id} style={l.confirm_state === "waived" ? { opacity: 0.5 } : undefined}>
-                  <td>{l.label}{l.note && <div className="small muted">{l.note}</div>}</td>
+                  <td>{l.label}{l.origin === "carryover" && <> <span className="badge warn">carryover</span></>}{l.note && <div className="small muted">{l.note}</div>}</td>
                   <td className="num">{l.confirm_state === "waived" ? <s>{moneyExact(l.amount_cents)}</s> : moneyExact(l.amount_cents)}</td>
                   <td>{l.confirm_state === "pending" ? <span className="badge warn">confirm?</span> : <span className={`badge ${l.confirm_state === "waived" ? "" : "ok"}`}>{l.confirm_state ?? "confirmed"}</span>}</td>
                   <td>{editable && (

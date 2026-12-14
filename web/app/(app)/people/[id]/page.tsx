@@ -4,11 +4,15 @@ import { db, has } from "@/lib/auth";
 import { href } from "@/lib/filters";
 import { money, moneyExact, date, signClass } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
-import { addLedgerEntry } from "../actions";
+import { addLedgerEntry, createPersonTelegramCode, unlinkPersonTelegram } from "../actions";
 import { DocsPanel } from "@/components/DocsPanel";
+import { DotFileCard } from "@/components/DotFileCard";
+import { Timeline } from "@/components/Timeline";
+import { TelegramPairCard, type TelegramLinkRow } from "@/components/TelegramPairCard";
 
 export default async function PersonPage(props: PageProps<"/people/[id]">) {
   const { id } = await props.params;
+  if (!/^\d{1,15}$/.test(id)) notFound();
   const sp = await props.searchParams;
   const tab = typeof sp.tab === "string" ? sp.tab : "overview";
   const d = await db(async (q, u) => {
@@ -21,10 +25,14 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
     return {
       u, p, money_ok,
       assignments: await q<{ id: number; truck_id: number; unit_no: string; seat: string; tier: string; start_date: string; end_date: string | null }>(
-        `select a.id, t.id truck_id, t.unit_no, a.seat, pt.label || ' ' || pt.percent || '%' tier, a.start_date, a.end_date from truck_assignments a
+        `select a.id, t.id truck_id, t.unit_no, a.seat,
+                case pt.basis when 'percent' then pt.label || ' ' || pt.percent || '%'
+                              when 'per_load' then pt.label || ' $' || round(pt.rate_cents / 100.0, 2) || '/load'
+                              else pt.label || ' ' || round(pt.rate_cents, 2) || '¢/mi' end tier,
+                a.start_date, a.end_date from truck_assignments a
            join trucks t on t.id = a.truck_id join pay_tiers pt on pt.id = a.pay_tier_id where a.person_id = $1 order by a.start_date desc`, [id]),
-      overrides: await q<{ id: number; percent: number; start_date: string; end_date: string | null; reason: string }>(
-        "select id, percent, start_date, end_date, reason from person_pay_overrides where person_id = $1 order by start_date desc", [id]),
+      overrides: await q<{ id: number; basis: string; percent: number | null; rate_cents: number | null; start_date: string; end_date: string | null; reason: string }>(
+        "select id, basis, percent::float8, rate_cents::float8, start_date, end_date, reason from person_pay_overrides where person_id = $1 order by start_date desc", [id]),
       settlements: money_ok ? await q<{ id: number; period_start: string; period_end: string; gross_cents: number; pay_cents: number; deductions_cents: number; net_cents: number; status: string }>(
         "select id, period_start, period_end, gross_cents, pay_cents, deductions_cents, net_cents, status from settlements where person_id = $1 order by period_end desc limit 52", [id]) : [],
       ledger: money_ok ? await q<{ id: number; ts: string; type: string; amount_cents: number; note: string | null; balance_cents: number; settlement_id: number | null }>(
@@ -32,12 +40,21 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
       cards: await q<{ id: number; provider: string; last4: string; status: string }>("select id, provider, last4, status from fuel_cards where person_id = $1", [id]),
       alerts: has(u, "alerts.view") ? await q<{ id: number; rule_code: string; severity: string; title: string; status: string }>(
         "select id, rule_code, severity, title, status from alerts where person_id = $1 order by created_at desc limit 30", [id]) : [],
+      telegramLinks: await q<{ id: number; username: string | null; first_name: string | null; language: string; linked_at: Date; last_seen_at: Date | null }>(
+        "select id, username, first_name, language, linked_at, last_seen_at from telegram_links where person_id = $1 and active order by linked_at desc",
+        [id],
+      ),
     };
   }, "drivers.view");
   if (!d) notFound();
   const { p } = d;
+  const tgLinks: TelegramLinkRow[] = d.telegramLinks.map((l) => ({
+    ...l,
+    linked_at: l.linked_at.toISOString(),
+    last_seen_at: l.last_seen_at ? l.last_seen_at.toISOString() : null,
+  }));
   const balance = d.ledger[0]?.balance_cents ?? 0;
-  const tabs: [string, string][] = [["overview", "Overview"], ...(d.money_ok ? [["settlements", `Settlements (${d.settlements.length})`], ["ledger", "Ledger"]] as [string, string][] : []), ["docs", "Documents"], ["alerts", `Alerts (${d.alerts.length})`]];
+  const tabs: [string, string][] = [["overview", "Overview"], ["timeline", "Timeline"], ...(d.money_ok ? [["settlements", `Settlements (${d.settlements.length})`], ["ledger", "Ledger"]] as [string, string][] : []), ["dot", "DOT file"], ["docs", "Documents"], ["alerts", `Alerts (${d.alerts.length})`]];
   const today = new Date().toISOString().slice(0, 10);
   return (
     <>
@@ -79,12 +96,25 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
           <div className="panel">
             <h2>Pay overrides</h2>
             {d.overrides.length === 0 ? <p className="muted">Standard tier.</p> : (
-              <table className="mt"><tbody>{d.overrides.map((o) => <tr key={o.id}><td>{o.percent}%</td><td className="small">{date(o.start_date)} → {o.end_date ? date(o.end_date) : "now"}</td><td className="muted small">{o.reason}</td></tr>)}</tbody></table>
+              <table className="mt"><tbody>{d.overrides.map((o) => (
+                <tr key={o.id}>
+                  <td>{o.basis === "percent" ? `${o.percent}%` : o.basis === "per_load" ? `${moneyExact(o.rate_cents ?? 0)}/load` : `${o.rate_cents ?? 0}¢/mi`}</td>
+                  <td className="small">{date(o.start_date)} → {o.end_date ? date(o.end_date) : "now"}</td>
+                  <td className="muted small">{o.reason}</td>
+                </tr>
+              ))}</tbody></table>
             )}
             <h2 className="mt">Fuel cards</h2>
             {d.cards.length === 0 ? <p className="muted">None in their name.</p> : <p>{d.cards.map((c) => `${c.provider} ····${c.last4} (${c.status})`).join(", ")}</p>}
             {p.notes && <><h2 className="mt">Notes</h2><p className="muted">{p.notes}</p></>}
           </div>
+          <TelegramPairCard
+            links={tgLinks}
+            personId={p.id}
+            canManage={has(d.u, "drivers.edit", "employees.edit")}
+            createOfficeCode={createPersonTelegramCode}
+            unlinkOffice={unlinkPersonTelegram}
+          />
         </div>
       )}
 
@@ -133,6 +163,8 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
         </div>
       )}
 
+      {tab === "timeline" && <Timeline subject="person" id={p.id} path={`/people/${p.id}`} sp={sp} />}
+      {tab === "dot" && <DotFileCard subject="driver" id={p.id} />}
       {tab === "docs" && <DocsPanel link={{ person_id: p.id }} category="driver" title="Driver documents" hint="CDL, medical card, agreements, training" />}
 
       {tab === "alerts" && (
