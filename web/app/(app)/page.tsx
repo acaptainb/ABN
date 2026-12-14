@@ -153,7 +153,9 @@ export default async function Overview(props: PageProps<"/">) {
   return (
     <>
       <LiveRefresh topics={["gps", "loads", "alerts", "fleet"]} wait={5000} />
-      <PageHeader title={`Overview · ${monthLabel(f.month)}`} entities={d.entities} />
+      <PageHeader title={`Overview · ${monthLabel(f.month)}`} entities={d.entities}>
+        <Link className="btn" href="/brief">Morning brief</Link>
+      </PageHeader>
 
       {sp.denied && <div className="error" style={{ marginBottom: 12 }}>Your role can&apos;t open that page.</div>}
       {d.canOps && (() => {
