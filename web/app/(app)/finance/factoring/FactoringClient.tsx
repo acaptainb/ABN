@@ -18,7 +18,7 @@ export type FactorCompanyBalance = {
   name: string;
   advance_pct: number;
   fee_pct: number;
-  recourse_days: number;
+  recourse_days: number | null;
   active: boolean;
   open_invoices: number;
   open_cents: number;
@@ -48,8 +48,8 @@ export type FactorItem = {
   funded_on: string | null;
   closed_on: string | null;
   note: string | null;
-  days_out: number;
-  recourse_on: string;
+  days_out: number | null;
+  recourse_on: string | null;
   paid_to_us: boolean;
 };
 
@@ -137,7 +137,7 @@ export function FactoringClient({
   const previewFeeCents = selectedCompany
     ? Math.round((selectedTotalCents * selectedCompany.fee_pct) / 100)
     : 0;
-  const previewReserveCents = Math.max(0, selectedTotalCents - previewAdvanceCents);
+  const previewReserveCents = Math.max(0, selectedTotalCents - previewAdvanceCents - previewFeeCents);
 
   const submittedBatches = useMemo(() => {
     const map = new Map<
@@ -167,7 +167,7 @@ export function FactoringClient({
       }
       b.items.push(item);
       b.total_cents += item.amount_cents;
-      b.expected_net_cents += Math.max(0, item.advance_cents - item.fee_cents);
+      b.expected_net_cents += item.advance_cents;
     }
     return [...map.values()].sort((a, b) => b.batch_id - a.batch_id);
   }, [items]);
@@ -206,7 +206,7 @@ export function FactoringClient({
                 <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
                   <strong>{c.name}</strong>
                   <span className="badge small">
-                    {num(c.advance_pct, 1)}% adv · {num(c.fee_pct, 2)}% fee · {c.recourse_days}d
+                    {num(c.advance_pct, 1)}% adv · {num(c.fee_pct, 2)}% fee · {c.recourse_days != null ? `${c.recourse_days}d` : "non-recourse"}
                   </span>
                 </div>
                 <div className="small muted mt" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
@@ -299,7 +299,7 @@ export function FactoringClient({
                     <>
                       {" "}· Est. advance <b>{moneyExact(previewAdvanceCents)}</b> · Fee{" "}
                       <b>{moneyExact(previewFeeCents)}</b> · Net wire{" "}
-                      <b>{moneyExact(Math.max(0, previewAdvanceCents - previewFeeCents))}</b> · Reserve{" "}
+                      <b>{moneyExact(previewAdvanceCents)}</b> · Reserve{" "}
                       <b>{moneyExact(previewReserveCents)}</b>
                     </>
                   )}
@@ -421,7 +421,7 @@ export function FactoringClient({
             </thead>
             <tbody>
               {filteredItems.map((item) => {
-                const recoursePast = item.status === "funded" && item.recourse_on <= today;
+                const recoursePast = item.status === "funded" && item.recourse_on != null && item.recourse_on <= today;
                 const isEditing = activeActionRow?.id === item.id;
                 return (
                   <React.Fragment key={item.id}>
@@ -436,7 +436,7 @@ export function FactoringClient({
                         <span className={STATUS_CLASS[item.status]}>{STATUS_LABEL[item.status]}</span>
                         {item.status === "funded" && (
                           <div className={`small ${recoursePast ? "neg" : "muted"}`}>
-                            {item.days_out}d out {recoursePast ? "(past recourse)" : `(recourse ${date(item.recourse_on)})`}
+                            {item.days_out ?? 0}d out {item.recourse_on == null ? "(non-recourse)" : recoursePast ? "(past recourse)" : `(recourse ${date(item.recourse_on)})`}
                           </div>
                         )}
                         {item.note && <div className="small muted">{item.note}</div>}
@@ -506,7 +506,7 @@ export function FactoringClient({
                               <input
                                 name="reserve_paid"
                                 inputMode="decimal"
-                                placeholder={(Math.max(0, item.reserve_cents - item.fee_cents) / 100).toFixed(2)}
+                                placeholder={(item.reserve_cents / 100).toFixed(2)}
                               />
                             </div>
                             <button className="primary small" disabled={settlePending}>

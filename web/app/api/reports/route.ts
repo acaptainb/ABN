@@ -9,7 +9,7 @@ const csv = (rows: Record<string, unknown>[]) => {
     const s = v == null ? "" : v instanceof Date ? v.toISOString().slice(0, 10) : String(v);
     // neutralize spreadsheet formulas
     const safe = /^[=+\-@]/.test(s) && !/^-?\d/.test(s) ? `'${s}` : s;
-    return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+    return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
   };
   return [cols.join(","), ...rows.map((r) => cols.map((c) => esc(r[c])).join(","))].join("\n");
 };
@@ -19,13 +19,18 @@ export async function GET(req: NextRequest) {
   if (!u) return NextResponse.json({ error: "sign in" }, { status: 401 });
   if (!has(u, "reports.view", "finance.view")) return NextResponse.json({ error: "You don't have access to reports" }, { status: 403 });
   const p = req.nextUrl.searchParams;
-  const co = p.get("co") ? Number(p.get("co")) : null;
+  const coRaw = p.get("co");
+  if (coRaw && !/^\d{1,15}$/.test(coRaw)) return NextResponse.json({ error: "Invalid company filter" }, { status: 400 });
+  const co = coRaw ? Number(coRaw) : null;
+  const isDate = (v: string | null): v is string => Boolean(v && /^\d{4}-\d{2}-\d{2}$/.test(v));
+  const from = p.get("from") ?? "1900-01-01", to = p.get("to") ?? "2999-12-31";
+  if (!isDate(from) || !isDate(to)) return NextResponse.json({ error: "Invalid date range" }, { status: 400 });
   let rows: Record<string, unknown>[] = [], name = "report";
   await withUser(u.id, async (q) => {
     const type = p.get("type");
-    const from = p.get("from") ?? "1900-01-01", to = p.get("to") ?? "2999-12-31";
     if (type === "ifta") {
       const qd = p.get("q") ?? new Date().toISOString().slice(0, 10);
+      if (!isDate(qd)) throw new Error("Invalid quarter date");
       name = `abn-ifta-${qd.slice(0, 7)}`;
       rows = await q("select state, round(miles::numeric, 1) miles, round(gps_miles::numeric, 1) gps_miles, round(gallons::numeric, 3) gallons from ifta_by_state where quarter = date_trunc('quarter', $1::date)::date order by state", [qd]);
       return;
@@ -50,7 +55,10 @@ export async function GET(req: NextRequest) {
       name = `abn-quickbooks-payments-${from}-to-${to}`;
       rows = await q(`select to_char(p.received_on, 'MM/DD/YYYY') as "Date", c.name as "Customer", round(p.amount_cents / 100.0, 2) as "Amount", p.method as "Method", p.reference as "Reference",
                              (select string_agg(i.invoice_number, ' ') from payment_allocations a join invoices i on i.id = a.invoice_id where a.payment_id = p.id) as "Invoices"
-                        from customer_payments p join customers c on c.id = p.customer_id where p.received_on between $1 and $2 order by p.received_on`, [from, to]);
+                        from customer_payments p join customers c on c.id = p.customer_id
+                       where p.received_on between $1 and $2
+                         and ($3::bigint is null or exists (select 1 from payment_allocations pa join invoices inv on inv.id = pa.invoice_id where pa.payment_id = p.id and inv.entity_id = $3))
+                       order by p.received_on`, [from, to, co]);
       return;
     }
     if (type === "cpa") {
@@ -62,7 +70,8 @@ export async function GET(req: NextRequest) {
                   left join trucks tr on tr.id = t.truck_id left join entities e on e.id = t.entity_id
                  where t.posted_date between $1 and $2 and ($3::bigint is null or t.entity_id = $3) order by t.posted_date, t.id`, [from, to, co]);
     } else {
-      const year = Number(p.get("year") ?? new Date().getFullYear());
+      const yearRaw = p.get("year");
+      const year = yearRaw && /^\d{4}$/.test(yearRaw) ? Number(yearRaw) : new Date().getFullYear();
       name = `abn-pnl-${year}`;
       rows = await q(`select p.month, e.short_name company, round(gross_cents/100.0,2) gross, round(owner_pay_cents/100.0,2) owner_pay,
                        round(driver_pay_cents/100.0,2) driver_pay, round(fuel_cents/100.0,2) fuel, round(truck_payment_cents/100.0,2) truck_payments,

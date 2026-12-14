@@ -32,7 +32,11 @@ def _body_text(msg: EmailMessage) -> str:
     part = msg.get_body(preferencelist=("plain", "html"))
     if not part:
         return ""
-    text = part.get_content()
+    try:
+        text = part.get_content()
+    except (LookupError, UnicodeDecodeError):
+        raw = part.get_payload(decode=True)
+        text = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw or "")
     if part.get_content_type() == "text/html":
         text = re.sub(r"<(script|style)[\s\S]*?</\1>", " ", text, flags=re.I)
         text = re.sub(r"<br\s*/?>|</p>|</div>|</tr>", "\n", text, flags=re.I)
@@ -207,9 +211,11 @@ def _fetch_new(conn, imap, mailbox_label: str, state: dict, days: int) -> tuple[
     uids = sorted(int(u) for u in (data[0].split() if typ == "OK" and data and data[0] else []) if int(u) > last)
     for uid in uids[:300]:
         typ, msg_data = imap.uid("fetch", str(uid), "(BODY.PEEK[])")
-        if typ == "OK" and msg_data and isinstance(msg_data[0], tuple):
-            for k, v in process_message(conn, msg_data[0][1], mailbox_label).items():
-                totals[k] = totals.get(k, 0) + v
+        if typ == "OK" and msg_data:
+            raw_msg = next((item[1] for item in msg_data if isinstance(item, tuple) and len(item) >= 2), None)
+            if raw_msg:
+                for k, v in process_message(conn, raw_msg, mailbox_label).items():
+                    totals[k] = totals.get(k, 0) + v
         last = uid
         conn.commit()
     return totals, {"uidvalidity": uidvalidity, "last_uid": last}

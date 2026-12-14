@@ -1,7 +1,7 @@
 "use server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { db } from "@/lib/auth";
+import { db, rethrowNext } from "@/lib/auth";
 
 const s = (v: FormDataEntryValue | null) => (v == null ? "" : String(v).trim());
 const n = (v: FormDataEntryValue | null) => (s(v) === "" ? null : Number(s(v).replace(/,/g, "")));
@@ -24,7 +24,7 @@ export async function addPlan(fd: FormData) {
                values ($1,$2,$3,$4,$5,$6,$7,$8)`,
         [n(fd.get("truck_id")), s(fd.get("kind")) || "other", s(fd.get("title")) || "Service", miles, days, d(fd.get("last_done_on")), n(fd.get("last_done_miles")), s(fd.get("notes")) || null]);
     }, "maintenance.create", "maintenance.edit");
-  } catch (e) { back((e as Error).message, true); }
+  } catch (e) { rethrowNext(e); back((e as Error).message, true); }
   revalidatePath("/maintenance");
   back("Schedule added.");
 }
@@ -46,7 +46,7 @@ export async function openService(fd: FormData) {
          fd.get("done") === "on" ? (d(fd.get("opened_on")) ?? new Date().toISOString().slice(0, 10)) : null,
          n(fd.get("odometer")), n(fd.get("shop_id")), cents(fd.get("cost")), fd.get("out_of_service") === "on", s(fd.get("notes")) || null]);
     }, "maintenance.create", "maintenance.edit");
-  } catch (e) { back((e as Error).message, true); }
+  } catch (e) { rethrowNext(e); back((e as Error).message, true); }
   revalidatePath("/maintenance");
   back("Service recorded.");
 }
@@ -58,7 +58,7 @@ export async function closeService(id: number, fd: FormData) {
                       odometer = coalesce($4, odometer) where id = $1 and closed_on is null`,
         [id, d(fd.get("closed_on")), cents(fd.get("cost")), n(fd.get("odometer"))]);
     }, "maintenance.edit");
-  } catch (e) { back((e as Error).message, true); }
+  } catch (e) { rethrowNext(e); back((e as Error).message, true); }
   revalidatePath("/maintenance");
   back("Service closed — truck available again if nothing else is open.");
 }
@@ -69,7 +69,7 @@ export async function addShop(fd: FormData) {
     await db(async (q) => {
       await q("insert into shops (name, phone, city, state) values ($1,$2,$3,$4)", [s(fd.get("name")), s(fd.get("phone")) || null, s(fd.get("city")) || null, s(fd.get("state")).toUpperCase().slice(0, 2) || null]);
     }, "maintenance.create", "maintenance.edit");
-  } catch (e) { back((e as { code?: string }).code === "23505" ? "That shop already exists." : (e as Error).message, true); }
+  } catch (e) { rethrowNext(e); back((e as { code?: string }).code === "23505" ? "That shop already exists." : (e as Error).message, true); }
   revalidatePath("/maintenance");
   back("Shop added.");
 }

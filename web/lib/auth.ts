@@ -59,7 +59,8 @@ export function unsign(token: string | undefined, maxAgeS = MAX_AGE_S): { uid: n
 
 export async function startSession(uid: number) {
   const jti = randomBytes(16).toString("hex");
-  const iat = Math.floor(Date.now() / 1000);
+  const iatMs = Date.now();
+  const iat = Math.floor(iatMs / 1000);
   let ua = "";
   let ip = "local";
   try {
@@ -74,7 +75,7 @@ export async function startSession(uid: number) {
     "select app.create_session($1, $2, $3, $4, to_timestamp($5))",
     [uid, jti, ua, ip, iat + MAX_AGE_S],
   ).catch(() => {});
-  (await cookies()).set(COOKIE, sign({ uid, iat, jti }), {
+  (await cookies()).set(COOKIE, sign({ uid, iat, iatMs, jti }), {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
@@ -132,7 +133,8 @@ export async function getUser(): Promise<SessionUser | null> {
       : Promise.resolve(true),
   ]);
   if (!u || !u.active || !u.org_active || !sessionValid) return null;
-  if (u.sessions_revoked_at && u.sessions_revoked_at.getTime() / 1000 > p.iat) return null;
+  const issuedMs = typeof p.iatMs === "number" ? p.iatMs : p.iat * 1000;
+  if (u.sessions_revoked_at && u.sessions_revoked_at.getTime() > issuedMs) return null;
   return {
     id: u.id, name: u.name, email: u.email, orgId: u.org_id, orgName: u.org_name,
     roleKey: u.role_key, roleName: u.role_name, isOwner: u.is_owner, perms: u.perms ?? [], personId: u.person_id,
@@ -152,6 +154,13 @@ export function homeFor(u: SessionUser): string {
   if (has(u, "dispatch.view")) return "/trucks";
   if (has(u, "finance.view")) return "/expenses";
   return "/account";
+}
+
+/** Rethrow Next.js internal navigation errors (redirect / notFound) inside server action catch blocks. */
+export function rethrowNext(e: unknown): void {
+  if (typeof e === "object" && e !== null && "digest" in e && typeof (e as { digest?: unknown }).digest === "string" && ((e as { digest: string }).digest).startsWith("NEXT_")) {
+    throw e;
+  }
 }
 
 /** Use at the top of every page/action. Redirects to /login when signed out, home when not allowed. */

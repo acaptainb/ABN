@@ -174,7 +174,7 @@ export function TrucksTable({ rows, qs }: { rows: TruckListRow[]; qs: string }) 
     [],
   );
 
-  const sel = selected;
+  const sel = selected ? rows.find((r) => r.id === selected.id) ?? null : null;
   const selNet = sel ? (sel.truck_net_cents == null ? 0 : sel.truck_net_cents - (sel.overhead_share_cents ?? 0)) : 0;
 
   return (

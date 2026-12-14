@@ -11,6 +11,7 @@ import { TelegramPairCard, type TelegramLinkRow } from "@/components/TelegramPai
 
 export default async function PersonPage(props: PageProps<"/people/[id]">) {
   const { id } = await props.params;
+  if (!/^\d{1,15}$/.test(id)) notFound();
   const sp = await props.searchParams;
   const tab = typeof sp.tab === "string" ? sp.tab : "overview";
   const d = await db(async (q, u) => {
@@ -23,10 +24,14 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
     return {
       u, p, money_ok,
       assignments: await q<{ id: number; truck_id: number; unit_no: string; seat: string; tier: string; start_date: string; end_date: string | null }>(
-        `select a.id, t.id truck_id, t.unit_no, a.seat, pt.label || ' ' || pt.percent || '%' tier, a.start_date, a.end_date from truck_assignments a
+        `select a.id, t.id truck_id, t.unit_no, a.seat,
+                case pt.basis when 'percent' then pt.label || ' ' || pt.percent || '%'
+                              when 'per_load' then pt.label || ' $' || round(pt.rate_cents / 100.0, 2) || '/load'
+                              else pt.label || ' ' || round(pt.rate_cents, 2) || '¢/mi' end tier,
+                a.start_date, a.end_date from truck_assignments a
            join trucks t on t.id = a.truck_id join pay_tiers pt on pt.id = a.pay_tier_id where a.person_id = $1 order by a.start_date desc`, [id]),
-      overrides: await q<{ id: number; percent: number; start_date: string; end_date: string | null; reason: string }>(
-        "select id, percent::float8, start_date, end_date, reason from person_pay_overrides where person_id = $1 order by start_date desc", [id]),
+      overrides: await q<{ id: number; basis: string; percent: number | null; rate_cents: number | null; start_date: string; end_date: string | null; reason: string }>(
+        "select id, basis, percent::float8, rate_cents::float8, start_date, end_date, reason from person_pay_overrides where person_id = $1 order by start_date desc", [id]),
       settlements: money_ok ? await q<{ id: number; period_start: string; period_end: string; gross_cents: number; pay_cents: number; deductions_cents: number; net_cents: number; status: string }>(
         "select id, period_start, period_end, gross_cents, pay_cents, deductions_cents, net_cents, status from settlements where person_id = $1 order by period_end desc limit 52", [id]) : [],
       ledger: money_ok ? await q<{ id: number; ts: string; type: string; amount_cents: number; note: string | null; balance_cents: number; settlement_id: number | null }>(
@@ -90,7 +95,13 @@ export default async function PersonPage(props: PageProps<"/people/[id]">) {
           <div className="panel">
             <h2>Pay overrides</h2>
             {d.overrides.length === 0 ? <p className="muted">Standard tier.</p> : (
-              <table className="mt"><tbody>{d.overrides.map((o) => <tr key={o.id}><td>{o.percent}%</td><td className="small">{date(o.start_date)} → {o.end_date ? date(o.end_date) : "now"}</td><td className="muted small">{o.reason}</td></tr>)}</tbody></table>
+              <table className="mt"><tbody>{d.overrides.map((o) => (
+                <tr key={o.id}>
+                  <td>{o.basis === "percent" ? `${o.percent}%` : o.basis === "per_load" ? `${moneyExact(o.rate_cents ?? 0)}/load` : `${o.rate_cents ?? 0}¢/mi`}</td>
+                  <td className="small">{date(o.start_date)} → {o.end_date ? date(o.end_date) : "now"}</td>
+                  <td className="muted small">{o.reason}</td>
+                </tr>
+              ))}</tbody></table>
             )}
             <h2 className="mt">Fuel cards</h2>
             {d.cards.length === 0 ? <p className="muted">None in their name.</p> : <p>{d.cards.map((c) => `${c.provider} ····${c.last4} (${c.status})`).join(", ")}</p>}

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { db } from "@/lib/auth";
+import { db, rethrowNext } from "@/lib/auth";
 import { monthLabel, dateTime } from "@/lib/format";
 import { PageHeader } from "@/components/PageHeader";
 
@@ -11,9 +11,14 @@ async function lockMonth(fd: FormData) {
   "use server";
   const m = String(fd.get("month") ?? "");
   if (!/^\d{4}-\d{2}$/.test(m)) redirect("/admin/close-month?error=Pick+a+month");
-  await db(async (q, u) => { await q("insert into month_locks (month, locked_by) values ($1, $2) on conflict do nothing", [`${m}-01`, u.id]); }, "finance.manage");
+  try {
+    await db(async (q, u) => { await q("insert into month_locks (month, locked_by) values ($1, $2) on conflict do nothing", [`${m}-01`, u.id]); }, "finance.manage");
+  } catch (e) {
+    rethrowNext(e);
+    redirect(`/admin/close-month?m=${encodeURIComponent(m)}&error=${encodeURIComponent((e as Error).message.split("\n")[0])}`);
+  }
   revalidatePath("/admin/close-month");
-  redirect("/admin/close-month?saved=1");
+  redirect(`/admin/close-month?m=${encodeURIComponent(m)}&saved=1`);
 }
 
 export default async function CloseMonth(props: PageProps<"/admin/close-month">) {
@@ -54,6 +59,7 @@ export default async function CloseMonth(props: PageProps<"/admin/close-month">)
       </PageHeader>
       <p className="muted" style={{ marginTop: -8 }}><Link href="/admin">Admin</Link> / Month-close checklist (~1 hour). After locking, corrections show as adjustments.</p>
       {sp.saved && <div className="success" style={{ marginBottom: 12 }}>Month locked.</div>}
+      {sp.error && <div className="error" style={{ marginBottom: 12 }}>{String(sp.error)}</div>}
       <div className="grid g-wide">
         <div className="panel">
           <table><tbody>{checks.map(([label, ok, detail]) => (

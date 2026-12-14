@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getUser, has } from "@/lib/auth";
 import { withUser } from "@/lib/db";
@@ -25,9 +25,26 @@ export async function POST(req: NextRequest) {
   const category = combo ? combo.split(":")[0] : String(fd.get("category") ?? "");
   const docType = combo ? combo.split(":")[1] : String(fd.get("doc_type") ?? "other");
   if (!DOC_TYPES[category] || !DOC_TYPES[category].some((t) => t.value === docType)) return fail("Choose a category and document type.");
-  const num = (k: string) => (fd.get(k) ? Number(fd.get(k)) : null);
+  const num = (k: string) => {
+    const raw = String(fd.get(k) ?? "").trim();
+    if (!raw) return null;
+    if (!/^\d{1,15}$/.test(raw)) throw new Error(`Invalid ${k.replace("_id", "")} ID.`);
+    return Number(raw);
+  };
   const dateOrNull = (k: string) => (/^\d{4}-\d{2}-\d{2}$/.test(String(fd.get(k) ?? "")) ? String(fd.get(k)) : null);
 
+  let truckId: number | null, personId: number | null, loadId: number | null, entityId: number | null, customerId: number | null;
+  try {
+    truckId = num("truck_id");
+    personId = num("person_id");
+    loadId = num("load_id");
+    entityId = num("entity_id");
+    customerId = num("customer_id");
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+
+  const createdFiles: string[] = [];
   try {
     await withUser(u.id, async (q) => {
       for (const f of files) {
@@ -40,21 +57,27 @@ export async function POST(req: NextRequest) {
         const dir = path.join(ROOT, String(u.orgId), sha.slice(0, 2));
         await mkdir(dir, { recursive: true });
         const stored = path.join(dir, sha + ext);
-        await writeFile(stored, buf);
+        try {
+          await writeFile(stored, buf, { flag: "wx" });
+          createdFiles.push(stored);
+        } catch (err) {
+          if ((err as { code?: string }).code !== "EEXIST") throw err;
+        }
         const title = String(fd.get("title") ?? "").trim() || f.name.replace(/\.[^.]+$/, "");
         await q(
           `insert into documents (category, doc_type, title, file_name, mime, size_bytes, sha256, stored_path,
                                   truck_id, person_id, load_id, entity_id, customer_id, issued_on, expires_on, notes)
            values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
           [category, docType, files.length > 1 ? f.name.replace(/\.[^.]+$/, "") : title, f.name.slice(-200), mime, f.size, sha, stored,
-           num("truck_id"), num("person_id"), num("load_id"), num("entity_id"), num("customer_id"),
+           truckId, personId, loadId, entityId, customerId,
            dateOrNull("issued_on"), dateOrNull("expires_on"), String(fd.get("notes") ?? "").trim() || null]);
-        if (num("load_id")) {
-          await q("insert into load_events (load_id, kind, body) values ($1, 'document', $2)", [num("load_id"), `Document added: ${f.name}`]);
+        if (loadId && has(u, "dispatch.view", "dispatch.create", "dispatch.edit")) {
+          await q("insert into load_events (load_id, kind, body) values ($1, 'document', $2)", [loadId, `Document added: ${f.name}`]);
         }
       }
     });
   } catch (e) {
+    await Promise.all(createdFiles.map((p) => unlink(p).catch(() => {})));
     return fail((e as Error).message.split("\n")[0]);
   }
   // pull searchable text out of new PDFs in the background (no waiting)

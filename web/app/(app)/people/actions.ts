@@ -1,7 +1,7 @@
 "use server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { db } from "@/lib/auth";
+import { db, rethrowNext } from "@/lib/auth";
 
 export async function addLedgerEntry(personId: number, fd: FormData) {
   const type = String(fd.get("type"));
@@ -14,9 +14,14 @@ export async function addLedgerEntry(personId: number, fd: FormData) {
   // + means the person owes the company (deposit owed back, advance); − means the company owes them
   if (type === "repayment") cents = -cents;
   if (type === "adjustment" && fd.get("direction") === "company_owes") cents = -cents;
-  await db(async (q) => {
-    await q("insert into person_ledger (person_id, ts, type, amount_cents, note) values ($1,$2,$3,$4,$5)", [personId, ts, type, cents, note || null]);
-  }, "settlements.edit");
+  try {
+    await db(async (q) => {
+      await q("insert into person_ledger (person_id, ts, type, amount_cents, note) values ($1,$2,$3,$4,$5)", [personId, ts, type, cents, note || null]);
+    }, "settlements.edit");
+  } catch (e) {
+    rethrowNext(e);
+    redirect(`/people/${personId}?tab=ledger&error=${encodeURIComponent((e as Error).message.split("\n")[0])}`);
+  }
   revalidatePath(`/people/${personId}`);
   redirect(`/people/${personId}?tab=ledger&saved=1`);
 }

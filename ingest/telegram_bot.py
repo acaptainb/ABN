@@ -264,6 +264,7 @@ class App:
     # papers ------------------------------------------------------------
     async def photos_ready(self, chat: int, items: list[tuple[int, bytes]]) -> None:
         lang = "tg"
+        lang = "tg"
         try:
             me = await self.db.me(chat)
             if not me:
@@ -284,7 +285,10 @@ class App:
             await self.save_photos(me, chat, photos)
         except Exception as e:  # noqa: BLE001 — always tell the driver, never fail silently
             log(f"photo failed: {said(e)}")
-            await self.bot.send_message(chat, t("error", lang))
+            try:
+                await self.bot.send_message(chat, t("error", lang))
+            except Exception:  # noqa: BLE001
+                pass
 
     async def save_photos(self, me: dict, chat: int, photos: list[bytes]) -> None:
         if len(photos) == 1:
@@ -531,6 +535,9 @@ def make_dispatcher(app: App) -> Dispatcher:
         chat = q.message.chat.id
         res = await db.one("select app.telegram_stop(%s,%s,%s)", chat, callback_data.stop, callback_data.which)
         me = await db.me(chat)
+        if not me:
+            await q.answer()
+            return
         await q.answer(t("already" if res == "already" else f"{callback_data.which}_ok", me["language"]))
         x = next((x for x in me["loads"] if any(s["id"] == callback_data.stop for s in x["stops"])), None)
         if x and res != "already":

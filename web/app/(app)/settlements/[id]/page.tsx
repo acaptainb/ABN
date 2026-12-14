@@ -7,6 +7,7 @@ import { addLine, applyRepayment, removeLine, setLine, setStatus } from "../acti
 
 export default async function SettlementReview(props: PageProps<"/settlements/[id]">) {
   const { id: raw } = await props.params;
+  if (!/^\d{1,15}$/.test(raw)) notFound();
   const id = Number(raw);
   const sp = await props.searchParams;
   const d = await db(async (q, u) => {

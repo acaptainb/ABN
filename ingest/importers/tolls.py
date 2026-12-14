@@ -29,6 +29,7 @@ TOLL_COLS = {
 }
 # Money put into the account, not a toll
 NOT_A_TOLL = re.compile(r"payment|replenish|pre-?paid|deposit|balance|statement|account fee", re.I)
+TOLL_CREDIT = re.compile(r"credit|refund|rebate|revers|adjust", re.I)
 
 
 def tag(v) -> str:
@@ -54,7 +55,8 @@ class TollImporter(Importer):
                     c = cents(m.get(row, "amount")) if row else None
                 except RowError:
                     continue
-                if c and not NOT_A_TOLL.search(str(m.get(row, "kind") or "")):
+                kind_str = str(m.get(row, "kind") or "")
+                if c and not NOT_A_TOLL.search(kind_str) and not TOLL_CREDIT.search(kind_str):
                     minus, plus = minus + (c < 0), plus + (c > 0)
         ctx.cache["toll_sign"] = -1 if minus > plus else 1
         return m
@@ -72,7 +74,7 @@ class TollImporter(Importer):
         if ts is None:
             raise RowError("missing date")
         has_time = (ts.hour, ts.minute, ts.second) != (0, 0, 0) or m.get(row, "time") not in (None, "")
-        if has_time:
+        if has_time and ts.tzinfo is CENTRAL:
             ts = ts.replace(tzinfo=tz_for(state))
         plate = re.sub(r"[^A-Z0-9]", "", str(m.get(row, "plate") or "").upper()) or None
         rec = dict(provider=str(m.get(row, "provider") or "").strip() or "Toll", transponder=tag(m.get(row, "transponder")), plate=plate,

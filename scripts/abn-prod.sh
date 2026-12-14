@@ -45,7 +45,9 @@ fi
 echo "[abn-prod] Starting ABN Python worker..."
 (cd "$ROOT" && "$PY" -m ingest worker) &
 WORKER_PID=$!
-trap 'kill "$WORKER_PID" 2>/dev/null || true' EXIT
 
 echo "[abn-prod] Starting Next.js on 127.0.0.1:$PORT..."
-exec npx next start -H 127.0.0.1 -p "$PORT"
+npx next start -H 127.0.0.1 -p "$PORT" &
+WEB_PID=$!
+trap 'kill "$WEB_PID" "$WORKER_PID" 2>/dev/null || true' EXIT INT TERM
+wait "$WEB_PID"

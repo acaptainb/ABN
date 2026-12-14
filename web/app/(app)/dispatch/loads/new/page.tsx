@@ -9,10 +9,10 @@ export const metadata = { title: "New load" };
 
 export default async function NewLoad(props: PageProps<"/dispatch/loads/new">) {
   const sp = await props.searchParams;
-  const fromId = sp.from ? Number(sp.from) : 0;
-  const data = await db(async (q) => {
+  const fromId = typeof sp.from === "string" && /^\d{1,15}$/.test(sp.from) ? Number(sp.from) : 0;
+  const data = await db(async (q, u) => {
     const opts = await loadFormOptions(q);
-    if (!fromId) return { opts, template: undefined };
+    if (!fromId) return { opts, isOwner: u.isOwner, template: undefined };
     const [src] = await q<{
       customer_id: number | null;
       entity_id: number;
@@ -31,13 +31,14 @@ export default async function NewLoad(props: PageProps<"/dispatch/loads/new">) {
          from loads where id = $1`,
       [fromId],
     );
-    if (!src) return { opts, template: undefined };
+    if (!src) return { opts, isOwner: u.isOwner, template: undefined };
     const stops = await q<{ kind: string; facility: string | null; address: string | null; city: string; state: string; zip: string | null; notes: string | null }>(
       "select kind, facility, address, city, state, zip, notes from load_stops where load_id = $1 order by seq",
       [fromId],
     );
     return {
       opts,
+      isOwner: u.isOwner,
       template: {
         load_number: "",
         customer_id: src.customer_id,
@@ -68,14 +69,14 @@ export default async function NewLoad(props: PageProps<"/dispatch/loads/new">) {
       },
     };
   }, "dispatch.create", "dispatch.edit");
-  const { opts: o, template } = data;
+  const { opts: o, isOwner, template } = data;
   return (
     <>
       <PageHeader title="New load" showFilters={false} />
       <p className="muted" style={{ marginTop: -8 }}><Link href="/dispatch">Dispatch</Link> / {template ? `Cloned from load #${fromId}` : "New load"}</p>
       {sp.error && <div className="error" style={{ marginBottom: 12 }}>{String(sp.error)}</div>}
       {o.entities.length === 0 && <div className="notice" style={{ marginBottom: 12 }}>Add your company (LLC) first in <Link href="/admin/companies/new">Admin → Companies</Link>.</div>}
-      <LoadForm action={saveLoad.bind(null, null)} submit="Create load" initial={template} {...o} />
+      <LoadForm action={saveLoad.bind(null, null)} submit="Create load" initial={template} isOwner={isOwner} {...o} />
     </>
   );
 }

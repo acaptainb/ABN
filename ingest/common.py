@@ -167,7 +167,8 @@ def _plain(v):
 
 def read_table(path: Path) -> list[list]:
     """Rows of cells from CSV/TXT, XLSX (the first sheet with a table), or a web page named .xls. Goes by the content, not the file name."""
-    start = path.open("rb").read(8)
+    with path.open("rb") as fh:
+        start = fh.read(8)
     if start.startswith(b"PK"):
         from openpyxl import load_workbook
         try:
@@ -175,12 +176,15 @@ def read_table(path: Path) -> list[list]:
         except Exception as e:
             raise RowError("This file isn't an Excel sheet ABN can open. Save it as .xlsx or .csv and try again.") from e
         rows: list[list] = []
-        for ws in wb.worksheets:
-            ws.reset_dimensions()                         # some programs write a wrong size, which would hide rows
-            rows = [[_plain(c) for c in r] for r in ws.iter_rows(values_only=True)]
-            if sum(1 for r in rows if sum(c not in (None, "") for c in r) >= 2) >= 2:
-                return rows
-        return rows
+        try:
+            for ws in wb.worksheets:
+                ws.reset_dimensions()                         # some programs write a wrong size, which would hide rows
+                rows = [[_plain(c) for c in r] for r in ws.iter_rows(values_only=True)]
+                if sum(1 for r in rows if sum(c not in (None, "") for c in r) >= 2) >= 2:
+                    return rows
+            return rows
+        finally:
+            wb.close()
     if start.startswith(b"\xd0\xcf\x11\xe0"):
         raise RowError("This is the old Excel format (.xls), or a password-protected file. Open it in Excel, choose Save As .xlsx without a password, and import that.")
     if start.startswith(b"%PDF"):

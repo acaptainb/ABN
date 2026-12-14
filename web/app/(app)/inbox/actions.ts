@@ -1,7 +1,7 @@
 "use server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { db } from "@/lib/auth";
+import { db, rethrowNext } from "@/lib/auth";
 import { runPython } from "@/lib/python";
 
 const s = (v: FormDataEntryValue | null) => (v == null ? "" : String(v).trim());
@@ -32,6 +32,7 @@ export async function createCustomerFromItem(id: number) {
       await q("update ai_inbox set suggestions = suggestions || jsonb_build_object('customer_id', $2::bigint), updated_at = now() where id = $1", [id, c.id]);
     }, "dispatch.edit", "dispatch.create");
   } catch (e) {
+    rethrowNext(e);
     back(id, (e as Error).message, true);
   }
   revalidatePath(`/inbox/${id}`);
@@ -53,6 +54,7 @@ export async function approveDocument(id: number, fd: FormData) {
       await q("update ai_inbox set status = 'approved', result_load_id = $2, reviewed_by = $3, reviewed_at = now(), updated_at = now() where id = $1", [id, loadId, u.id]);
     }, "dispatch.edit");
   } catch (e) {
+    rethrowNext(e);
     back(id, (e as Error).message, true);
   }
   revalidatePath("/inbox");
@@ -81,6 +83,7 @@ export async function approvePayment(id: number, fd: FormData) {
       await q("update ai_inbox set status = 'approved', reviewed_by = $2, reviewed_at = now(), updated_at = now(), result_note = 'payment #' || $3 where id = $1", [id, u.id, p.id]);
     }, "finance.edit", "finance.create");
   } catch (e) {
+    rethrowNext(e);
     back(id, (e as Error).message, true);
   }
   revalidatePath("/inbox");
@@ -189,6 +192,7 @@ export async function approveInvoiceDraft(id: number, fd: FormData) {
       );
     }, "finance.edit", "finance.create");
   } catch (e) {
+    rethrowNext(e);
     back(id, (e as Error).message, true);
   }
   revalidatePath("/inbox");
@@ -255,6 +259,7 @@ export async function approveDetentionCharge(id: number, fd: FormData) {
       );
     }, "dispatch.edit", "finance.edit");
   } catch (e) {
+    rethrowNext(e);
     back(id, (e as Error).message, true);
   }
   revalidatePath("/inbox");

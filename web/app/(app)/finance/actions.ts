@@ -1,7 +1,7 @@
 "use server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { db } from "@/lib/auth";
+import { db, rethrowNext } from "@/lib/auth";
 
 const s = (v: FormDataEntryValue | null) => (v == null ? "" : String(v).trim());
 function cents(v: FormDataEntryValue | null): number | null {
@@ -50,6 +50,7 @@ export async function createInvoice(fd: FormData) {
       return inv.id;
     }, "finance.create", "finance.edit");
   } catch (e) {
+    rethrowNext(e);
     const err = e as { message: string };
     back(`/finance/invoices/new?customer=${customer || ""}`, err.message.includes("another invoice") ? "One of those loads is already on another invoice." : err.message, true);
   }
@@ -68,6 +69,7 @@ export async function addInvoiceLine(id: number, fd: FormData) {
       await q("insert into invoice_lines (invoice_id, description, amount_cents) values ($1, $2, $3)", [id, desc, amount]);
     }, "finance.edit");
   } catch (e) {
+    rethrowNext(e);
     back(`/finance/invoices/${id}`, (e as Error).message, true);
   }
   revalidatePath(`/finance/invoices/${id}`);
@@ -96,6 +98,7 @@ export async function setInvoiceStatus(id: number, status: "sent" | "void", fd: 
       }
     }, "finance.edit");
   } catch (e) {
+    rethrowNext(e);
     back(`/finance/invoices/${id}`, (e as Error).message, true);
   }
   revalidatePath("/finance/invoices");
@@ -127,6 +130,7 @@ export async function recordPayment(fd: FormData) {
       }
     }, "finance.create", "finance.edit");
   } catch (e) {
+    rethrowNext(e);
     back(backTo, (e as Error).message, true);
   }
   revalidatePath("/finance");
@@ -166,6 +170,7 @@ export async function confirmDepositMatch(fd: FormData) {
       }
     }, "finance.create", "finance.edit");
   } catch (e) {
+    rethrowNext(e);
     back("/finance/payments", (e as Error).message, true);
   }
   revalidatePath("/finance");

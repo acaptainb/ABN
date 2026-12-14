@@ -4,8 +4,9 @@ Every draft goes to a human review screen; nothing here is final.
 """
 from __future__ import annotations
 
+from calendar import monthrange
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 
@@ -162,9 +163,9 @@ def due_in_period(c: RecurringCost, start: date, end: date) -> bool:
         return start <= c.start <= end
     # monthly / annual: due on the same day-of-month (and month) as the start date
     d = start
-    from datetime import timedelta
     while d <= end:
-        if d >= c.start and d.day == min(c.start.day, 28 if d.month == 2 else c.start.day):
+        last_day = monthrange(d.year, d.month)[1]
+        if d >= c.start and d.day == min(c.start.day, last_day):
             if c.frequency == "monthly" or d.month == c.start.month:
                 return True
         d += timedelta(days=1)

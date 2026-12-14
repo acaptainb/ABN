@@ -56,6 +56,10 @@ export async function verify2fa(_: FormState, fd: FormData): Promise<FormState> 
   if (!uid) redirect("/login");
   const ip = await clientIp();
   const [info] = await anon<{ email: string }>("select email from app.session_user_info($1)", [uid]);
+  if (!info) {
+    await clearPending2fa();
+    redirect("/login");
+  }
   const [{ blocked }] = await anon<{ blocked: boolean }>("select app.login_blocked($1, $2) blocked", [info.email, ip]);
   if (blocked) return { error: "Too many failed attempts. Wait 15 minutes." };
   const [u] = await anon<{ totp_secret: string | null; totp_enabled: boolean }>("select totp_secret, totp_enabled from app.find_login($1)", [info.email]);

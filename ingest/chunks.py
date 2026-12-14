@@ -215,7 +215,9 @@ def search(conn, query: str, truck: str | None = None, person: str | None = None
                                                   where c.id = any(%s)""", (best,)).fetchall()}
     out, per = [], {}
     for i in best:
-        r = found[i]
+        r = found.get(i)
+        if not r:
+            continue
         src_key = (r["source_kind"], r.get("document_id") or r.get("email_id") or r.get("load_event_id"))
         if per.get(src_key, 0) < PER_DOCUMENT and len(out) < limit:
             per[src_key] = per.get(src_key, 0) + 1

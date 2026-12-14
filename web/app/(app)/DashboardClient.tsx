@@ -164,7 +164,7 @@ export function DashboardTruckTable({
     [fleetMpg],
   );
 
-  const sel = selected;
+  const sel = selected ? trucks.find((t) => t.id === selected.id) ?? null : null;
   const selProfit = sel ? (sel.truck_net_cents ?? 0) - (sel.overhead_share_cents ?? 0) : 0;
   const selRev = sel?.gross_cents ?? 0;
   const selCostPerMile =
@@ -193,7 +193,7 @@ export function DashboardTruckTable({
         data={trucks}
         searchPlaceholder="Filter unit, company, setup…"
         onRowClick={(r) => setSelected(r)}
-        rowClassName={(r) => (selected?.id === r.id ? "bg-blue-500/10" : undefined)}
+        rowClassName={(r) => (sel?.id === r.id ? "bg-blue-500/10" : undefined)}
         emptyTitle="No trucks yet"
         emptySubtitle="Add trucks in Admin → Trucks, then import loads."
         toolbarExtra={<span className="text-zinc-500">Click row for P&amp;L drawer</span>}

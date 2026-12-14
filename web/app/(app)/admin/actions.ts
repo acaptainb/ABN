@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { baseUrl, hashToken, newToken } from "@/lib/tokens";
 import { revalidatePath } from "next/cache";
-import { db, has, hashPassword, type Perm, type SessionUser } from "@/lib/auth";
+import { db, has, hashPassword, rethrowNext, type Perm, type SessionUser } from "@/lib/auth";
 import { sectionByKey, secPerms, type Field, type Section } from "@/lib/admin-config";
 import type { Q } from "@/lib/db";
 
@@ -115,9 +115,14 @@ export async function saveRecord(key: string, id: string | null, fd: FormData) {
         vals[cols.indexOf("end_date")] = new Date().toISOString().slice(0, 10);
       }
       if (sec.key === "pay-tiers" && id) {
-        const [cur] = await q<{ code: string; percent: number; team_model: string }>("select code, percent, team_model from pay_tiers where id = $1", [id]);
-        if (cur && (Number(cur.percent) !== row.percent || cur.team_model !== row.team_model) && fd.get("confirm") !== cur.code) {
-          throw new UserError(`Changing a standard tier's percent or team model needs confirmation: type "${cur.code}".`);
+        const [cur] = await q<{ code: string; basis: string; percent: number | null; rate_cents: number | null; team_model: string }>(
+          "select code, basis, percent::float8, rate_cents::float8, team_model from pay_tiers where id = $1",
+          [id],
+        );
+        const curPct = cur?.percent == null ? null : Number(cur.percent);
+        const curRate = cur?.rate_cents == null ? null : Number(cur.rate_cents);
+        if (cur && (cur.basis !== row.basis || curPct !== row.percent || curRate !== row.rate_cents || cur.team_model !== row.team_model) && fd.get("confirm") !== cur.code) {
+          throw new UserError(`Changing a standard tier's pay terms needs confirmation: type "${cur.code}".`);
         }
       }
       if (sec.key === "budgets" && row.from_month) {
@@ -171,6 +176,7 @@ export async function saveRecord(key: string, id: string | null, fd: FormData) {
       return `/admin/${key}/${encodeURIComponent(newId)}?saved=1`;
     });
   } catch (e) {
+    rethrowNext(e);
     const msg = friendly(e);
     const back = id ? `/admin/${key}/${encodeURIComponent(id)}` : `/admin/${key}/new`;
     redirect(`${back}?error=${encodeURIComponent(msg)}`);
@@ -191,6 +197,7 @@ export async function archiveRecord(key: string, id: string) {
       else await q(`update ${ident(sec.table)} set end_date = coalesce(end_date, current_date) ${sec.key === "fuel-cards" ? ", status = case when status = 'active' then 'closed' else status end" : ""} where id = $1`, [id]);
     });
   } catch (e) {
+    rethrowNext(e);
     msg = friendly(e);
     redirect(`/admin/${key}/${id}?error=${encodeURIComponent(msg)}`);
   }
@@ -206,6 +213,7 @@ export async function deleteRecord(key: string, id: string) {
       await q(`delete from ${ident(sec.table)} where ${ident(sec.pk ?? "id")} = $1`, [id]);
     }, secPerms(sec).remove as Perm);
   } catch (e) {
+    rethrowNext(e);
     redirect(`/admin/${key}/${encodeURIComponent(id)}?error=${encodeURIComponent(friendly(e))}`);
   }
   revalidatePath("/", "layout");
@@ -215,11 +223,16 @@ export async function deleteRecord(key: string, id: string) {
 /** One-time invite or password-reset link, shown once to the admin. */
 export async function createLink(id: string, kind: "invite" | "reset") {
   const token = newToken();
-  await db(async (q) => {
-    await q("update auth_tokens set used_at = now() where user_id = $1 and used_at is null", [id]);
-    await q("insert into auth_tokens (user_id, kind, token_hash, expires_at) values ($1, $2, $3, now() + $4::interval)",
-      [id, kind, hashToken(token), kind === "invite" ? "7 days" : "24 hours"]);
-  }, "employees.edit", "employees.manage");
+  try {
+    await db(async (q) => {
+      await q("update auth_tokens set used_at = now() where user_id = $1 and used_at is null", [id]);
+      await q("insert into auth_tokens (user_id, kind, token_hash, expires_at) values ($1, $2, $3, now() + $4::interval)",
+        [id, kind, hashToken(token), kind === "invite" ? "7 days" : "24 hours"]);
+    }, "employees.edit", "employees.manage");
+  } catch (e) {
+    rethrowNext(e);
+    redirect(`/admin/users/${encodeURIComponent(id)}?error=${encodeURIComponent(friendly(e))}`);
+  }
   (await cookies()).set("abn_flash_link", `${await baseUrl()}/link/${token}`, { httpOnly: true, sameSite: "lax", path: "/admin", maxAge: 120 });
   redirect(`/admin/users/${id}?link=${kind}`);
 }
@@ -242,6 +255,7 @@ export async function mergeCustomers(dupId: number, fd: FormData) {
       await q("select app.merge_customers($1::bigint, $2::bigint)", [keepId, dupId]);
     });
   } catch (e) {
+    rethrowNext(e);
     redirect(`/admin/customers/${dupId}?error=${encodeURIComponent(friendly(e))}`);
   }
   revalidatePath("/", "layout");

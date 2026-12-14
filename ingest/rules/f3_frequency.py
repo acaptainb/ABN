@@ -1,6 +1,7 @@
 """F3 — too many diesel stops in a short window (24 h count, or two stops within N hours). Several sales at one stop count once."""
 from datetime import timedelta
 
+from ..common import CENTRAL
 from .base import Alert, RuleContext
 from .visits import date_only, visits
 
@@ -26,7 +27,7 @@ def detect(fills: list[dict], params: dict) -> list[Alert]:
                 sales = [x for s in group for x in s]
                 flagged.update(x["id"] for x in sales)
                 out.append(Alert(CODE, f"{truck}:{f['id']}", f"{len(group)} diesel fills in {'24 h' if len(window) > max24 else f'under {hours:g} h'}",
-                                 truck_id=truck, amount_cents=sum(x["amount_cents"] for x in sales), period_start=f["ts"].date(), period_end=sales[-1]["ts"].date(),
+                                 truck_id=truck, amount_cents=sum(x["amount_cents"] for x in sales), period_start=f["ts"].astimezone(CENTRAL).date(), period_end=sales[-1]["ts"].astimezone(CENTRAL).date(),
                                  evidence={"fuel_tx_ids": [x["id"] for x in sales], "rows": [
                                      {"when": x["ts"], "merchant": x["merchant"], "card": x["card_last4"], "gallons": x["gallons"], "amount_cents": x["amount_cents"]} for x in sales]}))
     return out
@@ -34,4 +35,4 @@ def detect(fills: list[dict], params: dict) -> list[Alert]:
 
 def load(ctx: RuleContext):
     return ctx.q("""select id, ts, product, gallons, amount_cents, merchant, city, card_last4, truck_id from fuel_tx
-                     where truck_id is not null and ts >= %(start)s::date - 1 and ts < %(end)s::date + 1""")
+                     where truck_id is not null and ts >= ((%(start)s::date - 1)::timestamp at time zone 'America/Chicago') and ts < ((%(end)s::date + 1)::timestamp at time zone 'America/Chicago')""")

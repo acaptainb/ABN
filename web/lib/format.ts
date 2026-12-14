@@ -76,7 +76,10 @@ export function monthLabel(m: string): string {
 
 /** 'YYYY-MM' → first day 'YYYY-MM-01'. Defaults to last full month before today's month if today is in the first week. */
 export function resolveMonth(m?: string | null): string {
-  if (m && /^\d{4}-\d{2}$/.test(m)) return `${m}-01`;
+  if (m && /^\d{4}-\d{2}$/.test(m)) {
+    const [y, mm] = m.split("-").map(Number);
+    if (y >= 1900 && y <= 2999 && mm >= 1 && mm <= 12) return `${m}-01`;
+  }
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
 }

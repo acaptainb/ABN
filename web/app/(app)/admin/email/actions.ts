@@ -1,7 +1,7 @@
 "use server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { db } from "@/lib/auth";
+import { db, rethrowNext } from "@/lib/auth";
 
 const s = (v: FormDataEntryValue | null) => (v == null ? "" : String(v).trim());
 const back = (msg: string, err = false): never => redirect(`/admin/email?${err ? "error" : "saved"}=${encodeURIComponent(msg)}`);
@@ -17,7 +17,7 @@ export async function addMailbox(fd: FormData) {
                on conflict (org_id, address) do update set app_password = excluded.app_password, active = true, last_error = null`,
         [address, pw, s(fd.get("imap_host")) || "imap.gmail.com"]);
     }, "settings.edit", "settings.manage");
-  } catch (e) { back((e as Error).message, true); }
+  } catch (e) { rethrowNext(e); back((e as Error).message, true); }
   revalidatePath("/admin/email");
   back("Mailbox saved. ABN checks it every 2 minutes (only new mail; nothing is marked read or changed in Gmail).");
 }

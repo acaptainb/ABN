@@ -7,6 +7,7 @@ export const metadata = { title: "Invoice" };
 
 export default async function PrintInvoice(props: PageProps<"/invoice/[id]">) {
   const { id } = await props.params;
+  if (!/^\d{1,15}$/.test(id)) notFound();
   const d = await db(async (q) => {
     const [i] = await q<{ invoice_number: string; issue_date: string; due_date: string; display_status: string; total_cents: number; paid_cents: number; balance_cents: number;
       e_name: string; e_address: string | null; e_phone: string | null; usdot: string | null; mc: string | null; c_name: string; c_address: string | null; c_mc: string | null; notes: string | null }>(

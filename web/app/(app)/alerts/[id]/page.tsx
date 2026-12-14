@@ -27,6 +27,7 @@ function Evidence({ ev }: { ev: Record<string, unknown> }) {
 
 export default async function AlertPage(props: PageProps<"/alerts/[id]">) {
   const { id } = await props.params;
+  if (!/^\d{1,15}$/.test(id)) notFound();
   const sp = await props.searchParams;
   const d = await db(async (q, u) => {
     const [a] = await q<{ id: number; rule_code: string; severity: string; title: string; status: string; note: string | null; amount_cents: number | null; evidence: Record<string, unknown>;
