@@ -62,7 +62,7 @@ def main(argv=None) -> int:
     sc.add_argument("--query", required=True)
     sc.add_argument("--truck")
     sc.add_argument("--person")
-    sc.add_argument("--kind", choices=["document", "email", "load_note"])
+    sc.add_argument("--kind", choices=["document", "email", "load_note", "telegram"])
     dt = sub.add_parser("doctext")
     dt.add_argument("--id", type=int)
     md = sub.add_parser("match-deposits")
@@ -81,6 +81,12 @@ def main(argv=None) -> int:
     rp = sub.add_parser("report")
     rp.add_argument("--id", type=int, required=True)
     rp.add_argument("--out", required=True)
+    th = sub.add_parser("telegram-import")        # the old group chat, exported from Telegram Desktop
+    th.add_argument("path")
+    th.add_argument("--mode", default="preview", choices=["preview", "commit"])
+    sub.add_parser("telegram-link")               # driver, truck and load of every saved message, again
+    tt = sub.add_parser("telegram-training")
+    tt.add_argument("--out", required=True)
     sub.add_parser("worker")
     sub.add_parser("telegram")      # the Telegram bot alone (the worker runs it too)
     sub.add_parser("ai-queue")      # run queued AI jobs now
@@ -108,6 +114,19 @@ def main(argv=None) -> int:
                 else:
                     out = run_import(IMPORTERS[a.source](), conn, Path(a.file), a.filename or Path(a.file).name, a.mode,
                                      account_id=a.account_id, entity_id=a.entity_id)
+            elif a.cmd == "telegram-import":
+                from .telegram_history import NotAnExport, run as telegram_import
+                try:
+                    out = telegram_import(conn, Path(a.path), a.mode)
+                except NotAnExport as e:
+                    out = {"error": str(e)}
+            elif a.cmd == "telegram-link":
+                from .telegram_history import link
+                out = {"linked": link(conn)}
+                conn.commit()
+            elif a.cmd == "telegram-training":
+                from .telegram_brain import training_file
+                out = training_file(conn, Path(a.out))
             elif a.cmd == "rules":
                 from .rules import run_rules
                 out = run_rules(conn, a.month)

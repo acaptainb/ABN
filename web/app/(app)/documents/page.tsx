@@ -77,7 +77,7 @@ export default async function Documents(props: PageProps<"/documents">) {
           {passages.length > 0 && (
             <div className="panel space-y-2.5">
               <div className="panel-head mb-0">
-                <h2>Matching passages (documents, emails &amp; load notes)</h2>
+                <h2>Matching passages (documents, emails, load notes &amp; Telegram)</h2>
                 <span className="badge">{passages.length} passage{passages.length === 1 ? "" : "s"}</span>
               </div>
               <div className="divide-y divide-[#27272A]">
@@ -88,6 +88,8 @@ export default async function Documents(props: PageProps<"/documents">) {
                         <Link href={`/dispatch/loads/${p.load_id}`} className="font-medium text-zinc-100 hover:underline">
                           {p.title}
                         </Link>
+                      ) : p.source_kind === "telegram" ? (
+                        <Link href={`/telegram?tab=chat${p.load_number ? `&q=${encodeURIComponent(p.load_number)}` : ""}`} className="font-medium text-zinc-100 hover:underline">{p.title}</Link>
                       ) : p.source_kind === "email" ? (
                         <span className="font-medium text-zinc-100">
                           Email: {p.title}{p.from_addr ? ` (${p.from_addr})` : ""}

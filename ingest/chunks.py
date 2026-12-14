@@ -163,12 +163,14 @@ def search(conn, query: str, truck: str | None = None, person: str | None = None
                left join documents d on d.id = c.document_id
                left join email_messages e on e.id = c.email_id
                left join load_events ev on ev.id = c.load_event_id
-               left join loads l on l.id = coalesce(d.load_id, ev.load_id)
-               left join trucks t on t.id = coalesce(d.truck_id, l.truck_id)
-               left join people p on p.id = coalesce(d.person_id, l.person_id)
+               left join telegram_messages tm on tm.id = c.telegram_id
+               left join loads l on l.id = coalesce(d.load_id, ev.load_id, tm.load_id)
+               left join trucks t on t.id = coalesce(d.truck_id, tm.truck_id, l.truck_id)
+               left join people p on p.id = coalesce(d.person_id, (select s.person_id from telegram_senders s where s.id = tm.sender and s.confirmed), l.person_id)
                where (c.source_kind <> 'document' or (d.id is not null and not d.archived))
                  and (c.source_kind <> 'email' or (e.id is not null and e.status <> 'ignored'))
                  and (c.source_kind <> 'load_note' or ev.id is not null)
+                 and (c.source_kind <> 'telegram' or tm.id is not null)
                  and (%(kind)s::text is null or c.source_kind = %(kind)s)
                  and (%(truck)s::text is null or t.unit_no = %(truck)s)
                  and (%(person)s::text is null or strpos(lower(p.full_name), lower(%(person)s)) > 0)"""
@@ -195,10 +197,11 @@ def search(conn, query: str, truck: str | None = None, person: str | None = None
             near = np.frombuffer(b"".join(r["embedding"] for r in rows), dtype="<f4").reshape(len(rows), -1) @ _unit(_model().query_embed(query))[0]
             rankings.append((1.0, [rows[i]["id"] for i in np.argsort(-near, kind="stable")[:POOL]]))
     best = fuse(rankings)
-    found = {r["id"]: r for r in conn.execute("""select c.id, c.source_kind, d.id document_id, e.id email_id, ev.id load_event_id,
-                                                        coalesce(d.load_id, ev.load_id) load_id,
+    found = {r["id"]: r for r in conn.execute("""select c.id, c.source_kind, d.id document_id, e.id email_id, ev.id load_event_id, tm.id telegram_id,
+                                                        coalesce(d.load_id, ev.load_id, tm.load_id) load_id,
                                                         case c.source_kind
                                                           when 'email' then coalesce(nullif(btrim(e.subject), ''), '(no subject)')
+                                                          when 'telegram' then 'Telegram · ' || to_char(tm.sent_at, 'Mon DD, YYYY')
                                                           when 'load_note' then 'Load note · ' || coalesce(l.load_number, l.trip_id, '#' || l.id::text)
                                                           else d.title
                                                         end title,
@@ -209,16 +212,17 @@ def search(conn, query: str, truck: str | None = None, person: str | None = None
                                                    left join documents d on d.id = c.document_id
                                                    left join email_messages e on e.id = c.email_id
                                                    left join load_events ev on ev.id = c.load_event_id
-                                                   left join loads l on l.id = coalesce(d.load_id, ev.load_id)
-                                                   left join trucks t on t.id = coalesce(d.truck_id, l.truck_id)
-                                                   left join people p on p.id = coalesce(d.person_id, l.person_id)
+                                                   left join telegram_messages tm on tm.id = c.telegram_id
+                                                   left join loads l on l.id = coalesce(d.load_id, ev.load_id, tm.load_id)
+                                                   left join trucks t on t.id = coalesce(d.truck_id, tm.truck_id, l.truck_id)
+                                                   left join people p on p.id = coalesce(d.person_id, (select s.person_id from telegram_senders s where s.id = tm.sender and s.confirmed), l.person_id)
                                                   where c.id = any(%s)""", (best,)).fetchall()}
     out, per = [], {}
     for i in best:
         r = found.get(i)
         if not r:
             continue
-        src_key = (r["source_kind"], r.get("document_id") or r.get("email_id") or r.get("load_event_id"))
+        src_key = (r["source_kind"], r.get("document_id") or r.get("email_id") or r.get("load_event_id") or r.get("telegram_id"))
         if per.get(src_key, 0) < PER_DOCUMENT and len(out) < limit:
             per[src_key] = per.get(src_key, 0) + 1
             out.append({k: v for k, v in r.items() if k != "id" and v is not None})

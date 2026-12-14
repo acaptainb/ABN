@@ -6,8 +6,9 @@
   Papers     photos, albums or PDFs → checked for blur/darkness at once → one PDF → saved → the local AI reads it
   Stops      Arrived / Left buttons, same rules as the driver portal
   Messages   any text goes to dispatch on the current load
-  Sends      new load, detention watchdog (15 min before free time ends), urgent office notifications; money only to owner/finance
-  Groups     private chats only. The bot leaves any group it's added to and never answers in one.
+  Sends      announcements from the office (with an "I read it" button), new load, detention watchdog (15 min before free time ends), urgent office notifications; money only to owner/finance
+  Groups     added by someone who linked their own Telegram and may change the settings in ABN: the bot says once that messages are saved,
+             then only listens (telegram_history.py and telegram_brain.py do the rest). It leaves every other group.
 
 It asks Telegram for messages (long polling), so nothing on this server is open to the internet. What a chat may do is decided
 in the database (0025_telegram_bot.sql), not here.
@@ -82,6 +83,16 @@ T = {
                    "en": "📄 Load {ref} is delivered. Please send a photo of the signed BOL/POD here."},
     "pod_again": {"tg": "📄 Барои бори {ref} ҳанӯз BOL/POD-и имзошуда нест. Бе он ҳисобнома фиристодан мумкин нест. Лутфан аксашро фиристед.",
                   "en": "📄 We still have no signed BOL/POD for load {ref}. Without it the load can't be invoiced. Please send a photo."},
+    "off_approved": {"tg": "✅ Рӯзҳои истироҳат тасдиқ шуданд: {days}", "en": "✅ Your days off are approved: {days}"},
+    "off_declined": {"tg": "❌ Рӯзҳои истироҳат тасдиқ нашуданд: {days}", "en": "❌ Your days off were not approved: {days}"},
+    "off_cancelled": {"tg": "Рӯзҳои истироҳат бекор шуданд: {days}", "en": "Your days off were cancelled: {days}"},
+    "group_hello": {"tg": "📋 Салом! Аз ҳоло паёмҳо ва аксҳои ин гурӯҳ дар барномаи ширкат (ABN) нигоҳ дошта мешаванд, то диспетчер чизи муҳимро аз даст надиҳад. Онҳоро танҳо диспетчер ва роҳбарият мебинанд.",
+                    "en": "📋 Hello! From now on, messages and photos in this group are saved in the company's program (ABN), so dispatch doesn't miss anything important. Only dispatch and management can see them."},
+    "group_unknown": {"tg": "Ин гурӯҳ ба ABN пайваст нест. Аввал роҳбар бояд Telegram-и худро дар ABN пайваст кунад, баъд маро илова кунад.",
+                      "en": "This group isn't connected to ABN. The owner has to link their own Telegram in ABN first, and then add me."},
+    "confirm": {"tg": "Лутфан хонед ва тугмаро пахш кунед.", "en": "Please read this and tap the button."},
+    "confirmed": {"tg": "✅ Раҳмат", "en": "✅ Thank you"},
+    "withdrawn": {"tg": "Ин хабар бекор шудааст.", "en": "This message was withdrawn."},
     "new_load": {"tg": "🆕 Бори нав", "en": "🆕 New load"},
     "detention": {"tg": "⏱ Вақти ройгон дар {place} баъди 15 дақиқа тамом мешавад (бори {ref}).\nЛутфан дар BOL вақти омадан ва рафтанро нависонед ва имзо гиред. Агар рафта бошед, тугмаро пахш кунед.",
                   "en": "⏱ Free time at {place} ends in 15 minutes (load {ref}).\nAsk them to write and sign your in and out times on the BOL. If you already left, tap the button."},
@@ -112,6 +123,10 @@ class LoadCb(CallbackData, prefix="l"):
 class StopCb(CallbackData, prefix="s"):
     stop: int
     which: str
+
+
+class ReadCb(CallbackData, prefix="a"):
+    ann: int
 
 
 class LangCb(CallbackData, prefix="g"):
@@ -264,7 +279,6 @@ class App:
     # papers ------------------------------------------------------------
     async def photos_ready(self, chat: int, items: list[tuple[int, bytes]]) -> None:
         lang = "tg"
-        lang = "tg"
         try:
             me = await self.db.me(chat)
             if not me:
@@ -330,6 +344,16 @@ class App:
                 return None
             text, buttons = load_card(load, lang)
             return f"{t('new_load', lang)}\n{text}", buttons
+        if m["kind"] == "time_off":
+            a, b = (datetime.fromisoformat(m["data"][k]) for k in ("from", "to"))
+            days = f"{a:%d.%m}" if a == b else f"{a:%d.%m} – {b:%d.%m}"
+            return t(f"off_{m['data']['status']}", lang, days=f"{a:%b} {a.day}" + (f" – {b:%b} {b.day}" if b != a else "") if lang == "en" else days) + (f"\n{m['body']}" if m["body"] else ""), None
+        if m["kind"] == "announcement":
+            text, buttons = f"📢 {m['title']}\n\n{m['body']}", None
+            if m["data"]["confirm"]:
+                text += f"\n\n{t('confirm', lang)}"
+                buttons = InlineKeyboardBuilder().button(text="✅ I read it · Хондам", callback_data=ReadCb(ann=m["data"]["id"])).as_markup()
+            return text, buttons
         mark = "🔴" if m["kind"] in ("alerts", "insight") else "🔔"
         return f"{mark} {m['title']}" + (f"\n{m['body']}" if m["body"] else ""), None
 
@@ -371,6 +395,67 @@ async def private_only(handler, event, data):
     return await handler(event, data)
 
 
+GROUPS = (ChatType.GROUP, ChatType.SUPERGROUP)
+
+
+def group_message(m: Message) -> tuple[dict, object | None]:
+    """A group message as our columns, and the file to fetch, if any."""
+    media, what, name, mime = None, None, None, None
+    if m.photo:
+        media, what, mime = "photo", m.photo[-1], "image/jpeg"
+    elif m.document:
+        media, what, name, mime = "file", m.document, m.document.file_name, m.document.mime_type
+    elif m.voice or m.audio:
+        media, what = "voice", m.voice or m.audio
+        mime = what.mime_type
+    elif m.video or m.video_note or m.animation:
+        media = "video"
+    elif m.sticker:
+        media = "sticker"
+    elif m.location or m.venue:
+        media = "location"
+    elif m.contact:
+        media = "contact"
+    at = m.location or (m.venue.location if m.venue else None)
+    who = None if m.sender_chat else m.from_user                 # written in the name of the group or a channel: no person
+    return {"id": m.message_id, "at": m.date.isoformat(), "from_id": who.id if who else None, "from": who.full_name if who else None, "username": who.username if who else None,
+            "reply_to": m.reply_to_message.message_id if m.reply_to_message else None, "text": (m.text or m.caption or "").replace("\0", "").strip(), "media": media,
+            "file_name": name, "mime": mime, "lat": at.latitude if at else None, "lon": at.longitude if at else None}, what
+
+
+def group_listener(db: Db) -> Router:
+    """Connected groups: save what is written, say nothing."""
+    g = Router()
+    g.message.filter(F.chat.type.in_(GROUPS))
+    g.edited_message.filter(F.chat.type.in_(GROUPS))
+
+    @g.message(F.migrate_to_chat_id)
+    async def moved(m: Message):
+        await db.rows("select app.telegram_group_moved(%s,%s)", m.chat.id, m.migrate_to_chat_id)
+
+    @g.message()
+    @g.edited_message()
+    async def heard(m: Message):
+        from .mail import save_file
+        row, what = group_message(m)
+        if (m.from_user and m.from_user.is_bot and not m.sender_chat) or not (row["text"] or row["media"]):
+            return
+        org = await db.one("select app.telegram_group_org(%s)", m.chat.id)
+        if not org:
+            return
+        if what is not None and (what.file_size or 0) <= MAX_FILE and not m.edit_date:
+            try:
+                out = io.BytesIO()
+                await m.bot.download(what, destination=out)
+                ext = os.path.splitext(row["file_name"] or "")[1].lower() or {"photo": ".jpg", "voice": ".ogg"}.get(row["media"], "")
+                row["sha"], path = await asyncio.to_thread(save_file, org, out.getvalue(), ext if re.fullmatch(r"\.[a-z0-9]{1,5}", ext) else "")
+                row["path"] = str(path)
+            except Exception as e:  # noqa: BLE001 — the message itself is still worth keeping
+                log(f"group file not saved: {said(e)}")
+        await db.rows("select app.telegram_group_message(%s,%s::jsonb)", m.chat.id, json.dumps(row))
+    return g
+
+
 def make_dispatcher(app: App) -> Dispatcher:
     r = Router()
     r.message.outer_middleware(private_only)
@@ -379,8 +464,22 @@ def make_dispatcher(app: App) -> Dispatcher:
 
     @r.my_chat_member()
     async def added_somewhere(e: ChatMemberUpdated, bot: Bot):
-        if e.chat.type != ChatType.PRIVATE and e.new_chat_member.status in ("member", "administrator", "restricted"):
-            log("added to a group: leaving")
+        if e.chat.type == ChatType.PRIVATE:
+            return
+        inside = ("member", "administrator", "restricted")
+        if e.new_chat_member.status not in inside:
+            await db.rows("select app.telegram_group_left(%s)", e.chat.id)
+            return
+        if await db.one("select app.telegram_group_org(%s)", e.chat.id):           # already connected, e.g. made an admin
+            return
+        if e.chat.type in GROUPS and await db.one("select app.telegram_group_added(%s,%s,%s)", e.chat.id, e.chat.title, e.from_user.id):
+            log("connected to a group")
+            await bot.send_message(e.chat.id, f"{t('group_hello', 'tg')}\n\n{t('group_hello', 'en')}")
+            return
+        log("added to a group nobody connected: leaving")
+        try:
+            await bot.send_message(e.chat.id, f"{t('group_unknown', 'tg')}\n\n{t('group_unknown', 'en')}")
+        finally:
             await bot.leave_chat(e.chat.id)
 
     async def pair(m: Message, code: str) -> None:
@@ -530,6 +629,13 @@ def make_dispatcher(app: App) -> Dispatcher:
         ref = next((x["ref"] for x in me["loads"] if x["id"] == callback_data.load), "")
         await q.message.edit_text(t("thanks", me["language"], what=ref))
 
+    @r.callback_query(ReadCb.filter())
+    async def confirm_read(q: CallbackQuery, callback_data: ReadCb):
+        me = await db.me(q.message.chat.id)
+        ok = bool(me) and await db.one("select app.telegram_confirm_announcement(%s,%s)", q.message.chat.id, callback_data.ann)
+        await q.answer(t("confirmed" if ok else "withdrawn", me["language"] if me else "tg"), show_alert=not ok)
+        await q.message.edit_reply_markup(reply_markup=None)
+
     @r.callback_query(StopCb.filter())
     async def tap_stop(q: CallbackQuery, callback_data: StopCb):
         chat = q.message.chat.id
@@ -558,6 +664,7 @@ def make_dispatcher(app: App) -> Dispatcher:
         return True
 
     dp = Dispatcher()
+    dp.include_router(group_listener(db))      # first: the router above turns away everything that isn't a private chat
     dp.include_router(r)
     return dp
 
@@ -595,7 +702,7 @@ async def serve(token: str, heartbeat=None) -> None:
     log(f"listening as @{who.username}")
     task = asyncio.create_task(sender())
     try:
-        await dp.start_polling(bot, handle_signals=False, allowed_updates=["message", "callback_query", "my_chat_member"], tasks_concurrency_limit=20)
+        await dp.start_polling(bot, handle_signals=False, allowed_updates=["message", "edited_message", "callback_query", "my_chat_member"], tasks_concurrency_limit=20)
     finally:
         task.cancel()
 

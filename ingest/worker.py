@@ -12,6 +12,7 @@ Jobs (each isolated: a failure is logged and retried next round, never stops the
   every 6 h    fraud and leak rules for this month and the last one (also runs with the button on the Alerts page)
   every 5 min  scheduled reports whose time has come (ingest/reports.py)
   every 60 s   email notifications to people who turned that on (never from a DEMO database)
+  every 60 s   group chat from Telegram: driver, truck and load of new messages, papers among the photos, conversations to the AI queue
   daily        clear old notifications
   always       Telegram bot (only when TELEGRAM_BOT_TOKEN is set)
   every 60 s   heartbeat (worker_heartbeats), so the app can show when this process has stopped
@@ -56,6 +57,8 @@ def job_notifications() -> dict:
     with plain() as c:
         r = c.execute("select app.make_notifications() r").fetchone()["r"]
         return {**r, "factoring": c.execute("select app.run_factoring() n").fetchone()["n"],
+                "announcements": c.execute("select app.run_announcements() n").fetchone()["n"],
+                "safety": c.execute("select app.run_safety() n").fetchone()["n"],
                 "alert_reminders": c.execute("select app.run_alert_reminders() n").fetchone()["n"]}
 
 
@@ -117,8 +120,8 @@ def ai_job_once() -> dict | None:
         uid = j["created_by"]
         if uid is not None:
             ok_user = c.execute(
-                """select 1 from users u join roles r on r.id = u.role_id
-                    where u.id = %s and u.active and (r.is_owner or r.perms && array['dispatch.edit','finance.edit','imports.create'])""",
+                # not from the users table: this connection has no user yet, so row security shows none
+                "select 1 from app.session_user_info(%s) where active and org_active and (is_owner or perms && array['dispatch.edit','finance.edit','imports.create'])",
                 (uid,),
             ).fetchone()
             if not ok_user:
@@ -140,6 +143,9 @@ def ai_job_once() -> dict | None:
         elif j["kind"] == "read_doc":
             from .mail import read_document
             result = read_document(conn, int(j["payload"]["document_id"]))
+        elif j["kind"] == "read_telegram":
+            from .telegram_brain import read
+            result = read(conn, [int(i) for i in j["payload"]["ids"]])
         else:
             result = {"error": f"unknown job {j['kind']}"}
         ok = "error" not in (result or {})
@@ -213,6 +219,11 @@ def job_proposals(conn) -> dict:
     return run(conn)
 
 
+def job_telegram_chat(conn) -> dict:
+    from .telegram_brain import job
+    return job(conn)
+
+
 def job_alert_mail(conn) -> dict:
     from .alert_mail import run
     return run(conn)
@@ -251,7 +262,8 @@ def main() -> int:
     jobs: list[tuple[str, float, object]] = [("ontime", 30, job_ontime), ("notifications", 60, job_notifications), ("prune", 86400, job_prune),
                                              ("doctext", 600, per_org(job_doctext)), ("chunks", 60, per_org(job_chunks)), ("insights", 1800, per_org(job_insights)),
                                              ("reports", 300, per_org(job_reports)), ("rules", 6 * 3600, per_org(job_rules)),
-                                             ("proposals", 300, per_org(job_proposals)), ("state-miles", 3600, per_org(job_state_miles))]
+                                             ("proposals", 300, per_org(job_proposals)), ("state-miles", 3600, per_org(job_state_miles)),
+                                             ("telegram-chat", 60, per_org(job_telegram_chat))]
     jobs.append(("email", 120, per_org(job_email)))      # every company's mailboxes (Admin → Email); nothing to do until one is added
     if os.environ.get("ABN_GEOCODER") == "census":
         jobs.append(("geocode", 60, per_org(job_geocode)))

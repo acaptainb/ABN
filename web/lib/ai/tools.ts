@@ -26,7 +26,7 @@ export const TOOL_DEFS: ToolDef[] = [
   },
   {
     name: "search_chunks",
-    description: "Find what documents, emails, and load notes SAY: the best matching passages from contracts, insurance policies, rate confirmations, broker emails, dispatch/driver load notes, and repair invoices. " +
+    description: "Find what documents, emails, load notes and the drivers' Telegram group SAY: the best matching passages from contracts, insurance policies, rate confirmations, broker emails, dispatch/driver load notes, repair invoices and chat conversations. " +
       "Use it for questions about terms, coverage, instructions, email exchanges, or load notes. Write the query in English, as a question or key words; include exact numbers (load, MC, VIN, policy) if you have them. " +
       "Money totals for the business come from run_sql, not from here.",
     input_schema: { type: "object", properties: { query: { ...str, description: "What to find, in English" }, truck_unit: optStr("Only this truck's documents"), person_name: optStr("Only this person's documents") }, required: ["query", "truck_unit", "person_name"], additionalProperties: false },
@@ -148,6 +148,8 @@ Key views (prefer these; they apply ABN's business rules):
 - truck_last_position(truck_id, unit_no, ts, lat, lon, speed_mph, heading)
 - maintenance_forecast(plan_id, truck_id, unit_no, kind, title, odometer, next_due_miles, miles_left, next_due_on, days_left, status, miles_per_day, est_due_on)
 - dot_file(subject 'driver'|'truck', subject_id, label, key, requirement, rule, document_id, valid_until, status 'missing'|'expired'|'due_soon'|'no_copy'|'ok'); dot_file_summary(subject, label, items, ok, missing, expired, due_soon, no_copy, next_date) — what a DOT audit would find in each driver's and truck's file
+- accidents(occurred_at, city, state, truck_id, person_id, description, injuries, fatalities, dot_recordable, test_required, preventable 'undecided'|'yes'|'no', claim_status, our_cost_cents, void_reason: skip rows where it is set); roadside_inspections(inspected_on, state, truck_id, person_id, certified_on, void_reason) with inspection_violations(inspection_id, code, description, area, out_of_service, challenge); safety_by_subject(subject 'driver'|'truck', subject_id, label, accidents, recordable, preventable, inspections, clean, violations, out_of_service; last 24 months); safety_todo(label, what, rule, due_at, overdue)
+- telegram_facts(happened_at, kind 'breakdown'|'repair_cost'|'delay'|'accident'|'ticket'|'detention'|'fuel'|'money'|'days_off'|'load_status'|'facility'|'other', summary, quote, truck_id, person_id, load_id, amount_cents, status): things drivers wrote in the group chat. Use status = 'approved' (checked by a person); anything else must be called unchecked. Never add their amounts to expenses
 - expirations(kind 'truck'|'person'|'document', ref_id, label, item, expires_on)
 - ifta_by_entity(quarter, entity_id, entity, usdot, state, miles, gallons, gps_miles) — IFTA is filed per company; ifta_by_truck adds truck_id, unit_no; ifta_by_state is the whole fleet. gps_miles = part of miles taken from GPS (days without an ELD report); state 'ZZ' = outside the US
 - bank_tx_lines(bank_tx_id, split_id, posted_date, description, payee, amount_cents (negative = money out), category_id, entity_id, truck_id, person_id, load_id, is_personal) — use this, not bank_tx, for money by category or truck: split payments are already divided

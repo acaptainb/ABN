@@ -3,7 +3,9 @@ export const DOC_TYPES: Record<string, { value: string; label: string }[]> = {
   company: [
     { value: "business_license", label: "Business license" }, { value: "registration", label: "Company registration" },
     { value: "contract", label: "Contract" }, { value: "policy", label: "Policy" }, { value: "insurance", label: "Insurance" },
-    { value: "financial_report", label: "Financial report" }, { value: "other", label: "Other" },
+    { value: "financial_report", label: "Financial report" },
+    { value: "accident_report", label: "Accident report (police, insurance)" }, { value: "accident_photo", label: "Accident photo" }, { value: "roadside_report", label: "Roadside inspection report" },
+    { value: "other", label: "Other" },
   ],
   driver: [
     { value: "license", label: "Driver license (CDL)" }, { value: "medical_card", label: "Medical card" },

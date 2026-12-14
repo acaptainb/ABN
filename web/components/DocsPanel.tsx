@@ -4,7 +4,7 @@ import { date } from "@/lib/format";
 import { headers } from "next/headers";
 import { IconFileText, IconPhoto, IconUpload } from "@tabler/icons-react";
 
-type Link = { truck_id?: number; person_id?: number; load_id?: number; entity_id?: number };
+type Link = { truck_id?: number; person_id?: number; load_id?: number; entity_id?: number; accident_id?: number; inspection_id?: number };
 
 /** Where an upload form returns to (this page), and what the last upload said. */
 export async function uploadState() {
@@ -15,7 +15,7 @@ export async function uploadState() {
 }
 
 /** Documents attached to one record, with an upload form. Used on truck, driver and load pages. */
-export async function DocsPanel({ link, category, title = "Documents", hint }: { link: Link; category: string; title?: string; hint?: string }) {
+export async function DocsPanel({ link, category, title = "Documents", hint, docTypes }: { link: Link; category: string; title?: string; hint?: string; docTypes?: string[] }) {
   const [col, val] = Object.entries(link)[0];
   const d = await db(async (q, u) => ({
     canSee: has(u, "documents.view"),
@@ -40,12 +40,12 @@ export async function DocsPanel({ link, category, title = "Documents", hint }: {
       )}
       {d.canAdd && (
         <details className="mt">
-          <summary className="small" style={{ cursor: "pointer", color: "var(--accent)" }}><IconUpload size={14} style={{ verticalAlign: -2 }} /> Upload</summary>
+          <summary className="small" style={{ cursor: "pointer", color: "var(--accent)" }}><IconUpload size={14} style={{ display: "inline", verticalAlign: -2 }} /> Upload</summary>
           <form action="/api/documents" method="post" encType="multipart/form-data" className="form mt" style={{ gridTemplateColumns: "1fr 1fr" }}>
             <input type="hidden" name="category" value={category} />
             <input type="hidden" name={col} value={val} />
             <input type="hidden" name="back" value={back} />
-            <div className="field"><label>Type</label><select name="doc_type">{DOC_TYPES[category].map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</select></div>
+            <div className="field"><label>Type</label><select name="doc_type">{DOC_TYPES[category].filter((t) => !docTypes || docTypes.includes(t.value)).map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</select></div>
             <div className="field"><label>Expires (if any)</label><input type="date" name="expires_on" /></div>
             <div className="field full"><label>File(s)</label><input type="file" name="file" multiple accept=".pdf,image/*,.doc,.docx,.xls,.xlsx,.csv,.txt" required /></div>
             <div className="full"><button className="primary small">Upload</button></div>

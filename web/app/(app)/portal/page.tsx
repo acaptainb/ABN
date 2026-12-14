@@ -5,6 +5,9 @@ import { LiveRefresh } from "@/components/Live";
 import { STATUS_LABEL, type LoadStatus } from "@/lib/dispatch";
 import { OutboxBanner, StopButtons, UploadPaper } from "./DriverTools";
 import { TelegramPairCard, type TelegramLinkRow } from "@/components/TelegramPairCard";
+import { AnnouncementList, myAnnouncements } from "@/components/Announcements";
+import { DaysOff, type MyDaysOff } from "./DaysOff";
+import { AccidentReport } from "./AccidentReport";
 import { driverNote } from "./actions";
 
 export const metadata = { title: "My work" };
@@ -38,6 +41,9 @@ export default async function Portal() {
     const ids = loads.map((l) => l.id);
     return {
       loads,
+      daysOff: await q<MyDaysOff>("select id, app.day_range(from_on, to_on) days, status, answer from driver_time_off where person_id = app.person_id() and to_on >= (now() at time zone app.org_tz())::date and status <> 'cancelled' order by from_on limit 10"),
+      today: (await q<{ d: string }>("select (now() at time zone app.org_tz())::date::text d"))[0].d,
+      announcements: (await myAnnouncements(q)).filter((a) => (a.needs_confirm && !a.confirmed_at) || a.sent_at.getTime() > Date.now() - 14 * 86_400_000).slice(0, 5),
       stops: ids.length ? await q<Stop>("select id, load_id, seq, kind, facility, address, city, state, zip, appt_start, appt_end, arrived_at, departed_at, notes, result, late_min from load_stops where load_id = any($1) order by load_id, seq", [ids]) : [],
       docs: ids.length ? await q<{ id: number; load_id: number; doc_type: string; created_at: Date }>("select id, load_id, doc_type, created_at from documents where load_id = any($1) order by created_at desc", [ids]) : [],
       events: ids.length ? await q<{ load_id: number; ts: Date; body: string | null; to_status: string | null; source: string }>(
@@ -50,6 +56,7 @@ export default async function Portal() {
         "select id, period_start, period_end, net_cents, status, paid_at from settlements order by period_end desc limit 12"),
       ledger: await q<{ ts: Date; type: string; amount_cents: number; note: string | null }>("select ts, type, amount_cents, note from person_ledger order by ts desc limit 10"),
       balance: (await q<{ b: number }>("select coalesce(sum(amount_cents), 0)::bigint b from person_ledger"))[0].b,
+      office: (await q<{ phone: string | null }>("select e.phone from people p join entities e on e.id = p.entity_id where p.id = app.person_id()"))[0]?.phone ?? null,
       telegramLinks: await q<{ id: number; username: string | null; first_name: string | null; language: string; linked_at: Date; last_seen_at: Date | null }>(
         "select id, username, first_name, language, linked_at, last_seen_at from telegram_links where active and (person_id = app.person_id() or user_id = app.uid()) order by linked_at desc",
       ),
@@ -71,6 +78,10 @@ export default async function Portal() {
       <LiveRefresh topics={["loads", "documents"]} wait={1500} />
       <PageHeader title={`Hi, ${u.name.split(" ")[0]}`} showFilters={false} />
       <OutboxBanner />
+
+      {d.announcements.length > 0 && (
+        <div className="panel"><h2>From the office</h2><div className="mt"><AnnouncementList items={d.announcements} /></div></div>
+      )}
 
       {missingPod.length > 0 && (
         <div className="notice" style={{ marginBottom: 12 }}>Please send the signed BOL/POD for: {missingPod.map((r) => r.ref).join(", ")}</div>
@@ -128,6 +139,8 @@ export default async function Portal() {
         </div>
       )}
 
+      <AccidentReport officePhone={d.office} />
+
       {upcoming.length > 0 && (
         <div className="panel">
           <h2>Next loads</h2>
@@ -138,6 +151,8 @@ export default async function Portal() {
           ))}
         </div>
       )}
+
+      <DaysOff items={d.daysOff} today={d.today} />
 
       <div className="panel">
         <h2>My pay</h2>

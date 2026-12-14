@@ -177,3 +177,15 @@ def test_rules_central_tz_boundary():
     assert len(a1) == 1 and a1[0].period_start == date(2026, 3, 31)
     a6 = f6_card.detect([f | {"truck_id": None}], {})
     assert len(a6) == 1 and a6[0].period_start == date(2026, 3, 31)
+
+
+def test_the_worker_can_check_who_asked_for_an_ai_job(db):  # noqa: F811
+    """The worker's plain connection has no user, so it sees no rows in users; the check must go through app.session_user_info."""
+    import inspect
+
+    from ingest import worker
+    src = inspect.getsource(worker.ai_job_once)
+    sql = next(line for line in src.splitlines() if "session_user_info" in line).strip().strip(',').strip('"')
+    db.c.execute("select set_config('app.user_id', '', true)")
+    assert db.c.execute("select count(*) n from users").fetchone()["n"] == 0
+    assert db.c.execute(sql, (db.owner,)).fetchone() and not db.c.execute(sql, (0,)).fetchone()
