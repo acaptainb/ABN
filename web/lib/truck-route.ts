@@ -62,6 +62,19 @@ export function straightEstimate(stops: { lat: number; lon: number }[]): { polyl
   return { polyline: JSON.stringify(coords), miles: Math.round(crow * 1.2 * 10) / 10 };
 }
 
+/** A driving route that follows roads. Used when our truck router is not running, so the map is not a straight line. */
+export function osrmUrl(stops: { lat: number; lon: number }[]): string {
+  const path = stops.map((s) => `${s.lon},${s.lat}`).join(";");
+  return `https://router.project-osrm.org/route/v1/driving/${path}?overview=full&geometries=geojson`;
+}
+
+export function parseOsrm(body: unknown): { polyline: string; miles: number } | null {
+  const route = (body as { routes?: { distance?: number; geometry?: { coordinates?: LonLat[] } }[] } | null)?.routes?.[0];
+  const coords = route?.geometry?.coordinates;
+  if (!coords || coords.length < 8 || route?.distance == null) return null;
+  return { polyline: encodePolyline6(coords), miles: Math.round((route.distance / 1609.344) * 10) / 10 };
+}
+
 export function valhallaRequest(stops: { lat: number; lon: number }[], weightLbs: number | null) {
   const weight = weightLbs && weightLbs > 0 ? weightLbs / 2204.6226218 : TRUCK.weightTonnes;
   return {

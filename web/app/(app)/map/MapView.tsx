@@ -364,32 +364,25 @@ export function MapView({
       "routes",
       fc(
         withPos
-          .filter((t) => t.stop_lat != null || (t.load_id && routePolylines[t.load_id]))
-          .map((t) => {
-            const raw = t.load_id ? routePolylines[t.load_id] : undefined;
+          .filter((t) => t.load_id && routePolylines[t.load_id])
+          .flatMap((t) => {
+            const raw = routePolylines[t.load_id!];
             const decoded = parseRoutePolyline(raw);
-            const estimate = !raw || isEstimateRoute(raw) || decoded.length < 2;
-            const coords =
-              !estimate && decoded.length >= 2
-                ? decoded
-                : [
-                    [Number(t.lon), Number(t.lat)],
-                    [Number(t.stop_lon), Number(t.stop_lat)],
-                  ];
+            if (!raw || isEstimateRoute(raw) || decoded.length < 8) return [];
             const plan = plans[t.id];
             const risk = plan?.risk ?? t.stop_risk ?? "ok";
             const color = risk === "late" ? "#F43F5E" : plan?.empty || t.stop_kind === "pickup" ? "#F59E0B" : "#22C55E";
-            return {
+            return [{
               type: "Feature" as const,
-              geometry: { type: "LineString" as const, coordinates: coords },
+              geometry: { type: "LineString" as const, coordinates: decoded },
               properties: {
                 color,
-                estimate: estimate ? 1 : 0,
+                estimate: 0,
                 miles: plan?.miles ?? null,
                 unit: t.unit_no,
                 empty: plan?.empty ? 1 : 0,
               },
-            };
+            }];
           }),
       ),
     );

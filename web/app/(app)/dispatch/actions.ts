@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db, rethrowNext } from "@/lib/auth";
 import type { Q } from "@/lib/db";
 import { withUser } from "@/lib/db";
-import { isEstimateRoute, parseValhalla, straightEstimate, valhallaRequest } from "@/lib/truck-route";
+import { osrmUrl, parseOsrm, parseValhalla, valhallaRequest } from "@/lib/truck-route";
 import { STATUSES, STATUS_LABEL, type LoadStatus } from "@/lib/dispatch";
 import { TZ } from "@/lib/format";
 
@@ -67,7 +67,7 @@ async function saveStops(q: Q, loadId: number, stops: Stop[]) {
       where l.id = $1`, [loadId, TZ]);
 }
 
-/** Save a straight estimate now, then ask Valhalla without making the save wait. */
+/** Ask for a truck road, then a public driving road. Never store a straight line. */
 async function cacheValhallaRoute(q: Q, loadId: number, userId: number) {
   const pts = await q<{ lat: number; lon: number }>(
     "select lat::float8 lat, lon::float8 lon from load_stops where load_id = $1 and lat is not null and lon is not null order by seq",
@@ -78,28 +78,38 @@ async function cacheValhallaRoute(q: Q, loadId: number, userId: number) {
     "select route_polyline, weight_lbs::float8 weight_lbs from loads where id = $1",
     [loadId],
   );
-  const hadRoad = !!row?.route_polyline && !isEstimateRoute(row.route_polyline);
-  if (!hadRoad) {
-    const est = straightEstimate(pts);
-    await q("update loads set route_polyline = $2, route_miles = $3 where id = $1", [loadId, est.polyline, est.miles]);
-  }
   const weight = row?.weight_lbs ?? null;
-  const endpoint = process.env.VALHALLA_URL || "http://127.0.0.1:8002/route";
-  const body = JSON.stringify(valhallaRequest(pts, weight));
+  const stops = pts;
   void withUser(userId, async (q2) => {
+    const save = async (polyline: string, miles: number) => {
+      await q2("update loads set route_polyline = $2, route_miles = $3 where id = $1", [loadId, polyline, miles]);
+    };
     try {
+      const endpoint = process.env.VALHALLA_URL || "http://127.0.0.1:8002/route";
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body,
+        body: JSON.stringify(valhallaRequest(stops, weight)),
         signal: AbortSignal.timeout(8000),
       });
-      if (!res.ok) return;
-      const parsed = parseValhalla(await res.json());
-      if (!parsed) return;
-      await q2("update loads set route_polyline = $2, route_miles = $3 where id = $1", [loadId, parsed.polyline, parsed.miles]);
+      if (res.ok) {
+        const parsed = parseValhalla(await res.json());
+        if (parsed) {
+          await save(parsed.polyline, parsed.miles);
+          return;
+        }
+      }
     } catch {
-      // The road server is optional. The straight estimate, if we wrote one, stays on the load.
+      // local truck router is down; fall through to a public road route
+    }
+    try {
+      const res = await fetch(osrmUrl(stops), { signal: AbortSignal.timeout(20000) });
+      if (!res.ok) return;
+      const parsed = parseOsrm(await res.json());
+      if (!parsed) return;
+      await save(parsed.polyline, parsed.miles);
+    } catch {
+      // no road yet; the map leaves the line off rather than drawing a straight guess
     }
   });
 }
