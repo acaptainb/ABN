@@ -232,6 +232,12 @@ export function MapView({
   const [deadheadRadar, setDeadheadRadar] = useState(false);
   const [sideOpen, setSideOpen] = useState(true);
   const [ready, setReady] = useState(0);
+
+  useEffect(() => {
+    if (embedded && window.innerWidth < 640) {
+      setSideOpen(false);
+    }
+  }, [embedded]);
   const [filter, setFilter] = useState<"all" | "moving" | "risk" | "silent">("all");
   const [selected, setSelected] = useState<number | null>(null);
   const [follow, setFollow] = useState(false);
@@ -929,7 +935,7 @@ export function MapView({
             <div className="value text-zinc-100">{kpis.on_time_pct != null ? `${kpis.on_time_pct}%` : "—"}</div>
             <div className="sub font-mono">{counts.risk} at risk / late</div>
           </button>
-          <Link href="/dispatch" className="kpi hover:border-zinc-700 transition-colors">
+          <Link href="/dispatch" className="kpi col-span-2 md:col-span-1 hover:border-zinc-700 transition-colors">
             <div className="label">Unbilled Detention</div>
             <div className={`value ${kpis.detention_active_count > 0 ? "text-amber-400" : "text-zinc-100"}`}>
               {kpis.detention_active_count}
@@ -940,76 +946,78 @@ export function MapView({
       )}
 
       <div className={embedded ? "" : "grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-3"}>
-        <div className="map-page" style={height ? { height, minHeight: height } : undefined}>
-          <div ref={el} className="map-canvas" />
+        <div className="relative min-w-0">
+          <div className="map-page" style={height ? ({ "--map-h": `${height}px` } as React.CSSProperties) : undefined}>
+            <div ref={el} className="map-canvas" />
 
-          {/* Embedded mode keeps compact, collapsible left overlay rail */}
-          {embedded && !sideOpen && (
-            <button
-              type="button"
-              onClick={() => setSideOpen(true)}
-              className="absolute top-3 left-3 z-[2] inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#111114] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-600"
-            >
-              Fleet ({visible.length})
-            </button>
-          )}
-          {embedded && sideOpen && (
-            <div className="map-side">
-              <div className="flex items-center justify-between gap-2 pb-0.5">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                  Fleet ({visible.length})
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setSideOpen(false)}
-                  className="px-1.5 py-0.5 text-[11px] text-zinc-400 hover:text-zinc-100 rounded border border-[#27272A] bg-[#09090B]"
-                  aria-label="Hide truck list"
-                >
-                  Hide
-                </button>
-              </div>
-              <div className="flex items-center justify-between gap-1.5">
-                <div className="seg">
+            {/* Embedded mode keeps compact, collapsible left overlay rail */}
+            {embedded && !sideOpen && (
+              <button
+                type="button"
+                onClick={() => setSideOpen(true)}
+                className="absolute top-3 left-3 z-[2] inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#111114] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-600"
+              >
+                Fleet ({visible.length})
+              </button>
+            )}
+            {embedded && sideOpen && (
+              <div className="map-side">
+                <div className="flex items-center justify-between gap-2 pb-0.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Fleet ({visible.length})
+                  </span>
                   <button
                     type="button"
-                    className={`border-0 rounded-none px-2 py-0.5 text-[11px] ${style === "dark" ? "bg-[#18181B] text-zinc-100" : "bg-transparent text-zinc-400"}`}
-                    onClick={() => setStyle("dark")}
+                    onClick={() => setSideOpen(false)}
+                    className="px-1.5 py-0.5 text-[11px] text-zinc-400 hover:text-zinc-100 rounded border border-[#27272A] bg-[#09090B]"
+                    aria-label="Hide truck list"
                   >
-                    Dark
-                  </button>
-                  <button
-                    type="button"
-                    className={`border-0 rounded-none px-2 py-0.5 text-[11px] ${style === "streets" ? "bg-[#18181B] text-zinc-100" : "bg-transparent text-zinc-400"}`}
-                    onClick={() => setStyle("streets")}
-                  >
-                    Streets
+                    Hide
                   </button>
                 </div>
-                <label className="check text-[11px]">
-                  <input type="checkbox" checked={showRoutes} onChange={(e) => setShowRoutes(e.target.checked)} /> Routes
-                </label>
-              </div>
-              {demo && gpsConnected && <div className="notice text-[11px] py-1.5 px-2"><b>DEMO:</b> simulated GPS.</div>}
-              {!gpsConnected && (
-                <div className="notice text-[11px] py-1.5 px-2">
-                  <b>No live GPS yet.</b> {gpsConfigured ? "Waiting for first position." : "Set GPS_INGEST_TOKEN."}
-                </div>
-              )}
-              {visible.slice(0, 12).map((t) => (
-                <button key={t.id} className={`item ${t.id === selected ? "on" : ""}`} onClick={() => pick(t)}>
-                  <div className="flex items-center justify-between gap-2">
-                    <b className="font-mono text-xs text-zinc-100 shrink-0">{t.unit_no}</b>
-                    <span className="text-[11px] font-mono shrink-0 whitespace-nowrap" style={{ color: st(t.state)[1] }}>● {st(t.state)[0]}</span>
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="seg">
+                    <button
+                      type="button"
+                      className={`border-0 rounded-none px-2 py-0.5 text-[11px] ${style === "dark" ? "bg-[#18181B] text-zinc-100" : "bg-transparent text-zinc-400"}`}
+                      onClick={() => setStyle("dark")}
+                    >
+                      Dark
+                    </button>
+                    <button
+                      type="button"
+                      className={`border-0 rounded-none px-2 py-0.5 text-[11px] ${style === "streets" ? "bg-[#18181B] text-zinc-100" : "bg-transparent text-zinc-400"}`}
+                      onClick={() => setStyle("streets")}
+                    >
+                      Streets
+                    </button>
                   </div>
-                  <div className="text-[11px] text-zinc-400 leading-snug mt-0.5">{t.drivers ?? t.short_name}</div>
-                </button>
-              ))}
-            </div>
-          )}
+                  <label className="check text-[11px]">
+                    <input type="checkbox" checked={showRoutes} onChange={(e) => setShowRoutes(e.target.checked)} /> Routes
+                  </label>
+                </div>
+                {demo && gpsConnected && <div className="notice text-[11px] py-1.5 px-2"><b>DEMO:</b> simulated GPS.</div>}
+                {!gpsConnected && (
+                  <div className="notice text-[11px] py-1.5 px-2">
+                    <b>No live GPS yet.</b> {gpsConfigured ? "Waiting for first position." : "Set GPS_INGEST_TOKEN."}
+                  </div>
+                )}
+                {visible.slice(0, 12).map((t) => (
+                  <button key={t.id} className={`item ${t.id === selected ? "on" : ""}`} onClick={() => pick(t)}>
+                    <div className="flex items-center justify-between gap-2">
+                      <b className="font-mono text-xs text-zinc-100 shrink-0">{t.unit_no}</b>
+                      <span className="text-[11px] font-mono shrink-0 whitespace-nowrap" style={{ color: st(t.state)[1] }}>● {st(t.state)[0]}</span>
+                    </div>
+                    <div className="text-[11px] text-zinc-400 leading-snug mt-0.5">{t.drivers ?? t.short_name}</div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
-          {/* Full Map v2 bottom-left layer toggles */}
+          {/* Layer toggles: below the map on phones so they never cover the map or ScaleControl; overlaid bottom-left on sm+ */}
           {!embedded && (
-            <div className="absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-1.5 rounded-md border border-[#27272A] bg-[#111114] p-1.5">
+            <div className="mt-2 sm:mt-0 sm:absolute sm:bottom-3 sm:left-3 sm:z-10 flex flex-wrap items-center gap-1.5 rounded-md border border-[#27272A] bg-[#111114] p-1.5">
               <button
                 type="button"
                 onClick={() => setStyle((s) => (s === "dark" ? "streets" : "dark"))}
@@ -1067,7 +1075,7 @@ export function MapView({
 
         {/* Right-hand Command Rail (Option B) */}
         {!embedded && (
-          <aside className="flex flex-col gap-2.5 max-h-[calc(100vh-180px)] min-h-[520px] overflow-y-auto">
+          <aside className="flex flex-col gap-2.5 lg:max-h-[calc(100vh-180px)] lg:min-h-[520px] lg:overflow-y-auto">
             {demo && gpsConnected && (
               <div className="notice small">
                 <b>DEMO:</b> simulated truck positions.
