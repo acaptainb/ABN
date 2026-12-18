@@ -207,7 +207,7 @@ export function StopButtons({ stopId, arrived, departed }: { stopId: number; arr
 }
 
 /** Photo upload: resized to ~1600px max edge on the phone first (faster on weak LTE). */
-async function shrink(f: File): Promise<Blob> {
+export async function shrinkImage(f: File): Promise<Blob> {
   if (!f.type.startsWith("image/") || f.type.includes("hei")) return f;
   const img = await createImageBitmap(f).catch(() => null);
   if (!img) return f;
@@ -248,7 +248,7 @@ export function UploadPaper({
 
     const prepared: { name: string; type: string; blob: Blob }[] = [];
     for (const f of Array.from(files)) {
-      const b = await shrink(f);
+      const b = await shrinkImage(f);
       const name = b === f ? f.name : f.name.replace(/\.[^.]+$/, "") + ".jpg";
       prepared.push({ name, type: b.type || f.type || "image/jpeg", blob: b });
     }

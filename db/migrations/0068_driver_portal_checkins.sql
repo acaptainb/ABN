@@ -1,0 +1,347 @@
+-- Driver portal structured check-ins (G10):
+-- Reuses loads (trailer_id, seal_number, weight_lbs, reefer_temp_f), trailers, load_stops,
+-- load_events (check_call), documents, trucks.odometer, and service_records.
+-- Adds only the missing pieces/lumper/dock/availability columns and driver-scoped RLS/RPCs.
+set client_min_messages = warning;
+
+alter table loads
+  add column if not exists pieces int check (pieces is null or pieces >= 0),
+  add column if not exists lumper_cents bigint check (lumper_cents is null or lumper_cents >= 0);
+
+alter table load_stops
+  add column if not exists dock_door text,
+  add column if not exists stop_stage text check (stop_stage is null or stop_stage in ('waiting','loading'));
+
+alter table people
+  add column if not exists ready_for_load boolean,
+  add column if not exists hos_hours_left numeric(4,1) check (hos_hours_left is null or (hos_hours_left >= 0 and hos_hours_left <= 70)),
+  add column if not exists preferred_next_area text,
+  add column if not exists availability_updated_at timestamptz;
+
+-- Allow drivers to read their own check_call events, read active trailers, and attach truck problem photos.
+drop policy if exists load_events_portal on load_events;
+create policy load_events_portal on load_events for select
+  using ((select app.can('portal.view')) and load_id in (select app.my_load_ids()) and kind in ('status','stop','document','note','check_call'));
+
+drop policy if exists trailers_portal on trailers;
+create policy trailers_portal on trailers for select
+  using ((select app.can('portal.view')) and org_id = (select app.org_id()));
+
+drop policy if exists documents_portal on documents;
+create policy documents_portal on documents for select
+  using ((select app.can('portal.view')) and not archived
+         and (load_id in (select app.my_load_ids())
+              or (person_id = (select app.person_id()) and category = 'driver')
+              or (category = 'truck' and truck_id in (select app.my_truck_ids()))));
+
+drop policy if exists documents_portal_insert on documents;
+create policy documents_portal_insert on documents for insert
+  with check ((select app.can('portal.view')) and org_id = (select app.org_id()) and source = 'driver'
+              and (load_id in (select app.my_load_ids())
+                   or (load_id is null and category = 'driver' and person_id = (select app.person_id()))
+                   or (load_id is null and category = 'truck' and truck_id in (select app.my_truck_ids()))));
+
+-- Pickup details: trailer number, seal number, pieces, weight, reefer set temperature.
+create or replace function app.driver_pickup_info(
+  p_load bigint,
+  p_trailer text default null,
+  p_seal text default null,
+  p_pieces int default null,
+  p_weight numeric default null,
+  p_reefer_temp smallint default null
+) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_person bigint := app.person_id();
+  v_org bigint := app.org_id();
+  v_trailer_txt text := nullif(left(trim(coalesce(p_trailer, '')), 40), '');
+  v_seal text := nullif(left(trim(coalesce(p_seal, '')), 60), '');
+  v_trailer_id bigint;
+  v_ref text;
+  v_parts text[] := '{}';
+begin
+  if not app.can('portal.view') or v_person is null then
+    raise exception 'Only drivers can do this';
+  end if;
+  if p_load is null or p_load not in (select app.my_load_ids()) then
+    raise exception 'That load is not one of yours';
+  end if;
+  if p_pieces is not null and p_pieces < 0 then
+    raise exception 'Pieces cannot be negative';
+  end if;
+  if p_weight is not null and p_weight < 0 then
+    raise exception 'Weight cannot be negative';
+  end if;
+
+  if v_trailer_txt is not null then
+    select tr.id into v_trailer_id
+      from trailers tr
+     where tr.org_id = v_org and tr.active and lower(tr.number) = lower(v_trailer_txt)
+     limit 1;
+  end if;
+
+  update loads
+     set trailer_id    = coalesce(v_trailer_id, trailer_id),
+         seal_number   = coalesce(v_seal, seal_number),
+         pieces        = coalesce(p_pieces, pieces),
+         weight_lbs    = coalesce(p_weight, weight_lbs),
+         reefer_temp_f = coalesce(p_reefer_temp, reefer_temp_f)
+   where id = p_load and org_id = v_org
+   returning coalesce(load_number, trip_id) into v_ref;
+
+  if v_trailer_txt is not null then v_parts := v_parts || ('Trailer ' || v_trailer_txt); end if;
+  if v_seal is not null then v_parts := v_parts || ('Seal ' || v_seal); end if;
+  if p_pieces is not null then v_parts := v_parts || (p_pieces || ' pcs'); end if;
+  if p_weight is not null then v_parts := v_parts || (round(p_weight)::text || ' lbs'); end if;
+  if p_reefer_temp is not null then v_parts := v_parts || ('Reefer ' || p_reefer_temp::text || '°F'); end if;
+
+  if array_length(v_parts, 1) is null then
+    raise exception 'Enter at least one pickup detail';
+  end if;
+
+  insert into load_events (org_id, load_id, kind, body, source, user_id)
+  values (v_org, p_load, 'check_call', 'Pickup info: ' || array_to_string(v_parts, ' · '), 'driver', app.uid());
+
+  perform app.notify(
+    v_org,
+    '{dispatch.view}',
+    'driver_message',
+    'Pickup info · load ' || v_ref,
+    array_to_string(v_parts, ' · '),
+    '/dispatch/loads/' || p_load,
+    'info',
+    'drvpu:' || p_load || ':' || extract(epoch from now())::bigint
+  );
+end $$;
+
+-- Road / stop / delivery check-in: on-time vs late, waiting/loading + dock door, damage/shortage, lumper amount.
+create or replace function app.driver_check_call(
+  p_load bigint,
+  p_stop bigint default null,
+  p_road_state text default null,
+  p_late_min int default null,
+  p_reason text default null,
+  p_stop_stage text default null,
+  p_dock_door text default null,
+  p_damage_note text default null,
+  p_lumper_cents bigint default null
+) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_person bigint := app.person_id();
+  v_org bigint := app.org_id();
+  v_ref text;
+  v_reason text := nullif(left(trim(coalesce(p_reason, '')), 300), '');
+  v_door text := nullif(left(trim(coalesce(p_dock_door, '')), 40), '');
+  v_damage text := nullif(left(trim(coalesce(p_damage_note, '')), 500), '');
+  v_stage text := nullif(trim(coalesce(p_stop_stage, '')), '');
+  v_road text := nullif(trim(coalesce(p_road_state, '')), '');
+  v_parts text[] := '{}';
+  v_sev text := 'info';
+begin
+  if not app.can('portal.view') or v_person is null then
+    raise exception 'Only drivers can do this';
+  end if;
+  if p_load is null or p_load not in (select app.my_load_ids()) then
+    raise exception 'That load is not one of yours';
+  end if;
+  if v_road is not null and v_road not in ('on_time','late') then
+    raise exception 'Invalid road status';
+  end if;
+  if v_stage is not null and v_stage not in ('waiting','loading') then
+    raise exception 'Invalid stop stage';
+  end if;
+  if p_lumper_cents is not null and p_lumper_cents < 0 then
+    raise exception 'Lumper amount cannot be negative';
+  end if;
+
+  select coalesce(load_number, trip_id) into v_ref from loads where id = p_load and org_id = v_org;
+
+  if p_stop is not null then
+    if not exists (select 1 from load_stops where id = p_stop and load_id = p_load and org_id = v_org) then
+      raise exception 'That stop is not on this load';
+    end if;
+    if v_stage is not null or v_door is not null then
+      update load_stops
+         set stop_stage = coalesce(v_stage, stop_stage),
+             dock_door  = coalesce(v_door, dock_door)
+       where id = p_stop and load_id = p_load;
+    end if;
+  end if;
+
+  if p_lumper_cents is not null then
+    update loads set lumper_cents = p_lumper_cents where id = p_load and org_id = v_org;
+  end if;
+
+  if v_road = 'on_time' then
+    v_parts := v_parts || 'On time';
+  elsif v_road = 'late' then
+    v_sev := 'warn';
+    v_parts := v_parts || (
+      'Running late'
+      || case when p_late_min is not null and p_late_min > 0 then ' +' || p_late_min || ' min' else '' end
+      || case when v_reason is not null then ' (' || v_reason || ')' else '' end
+    );
+  end if;
+  if v_stage is not null then
+    v_parts := v_parts || initcap(v_stage);
+  end if;
+  if v_door is not null then
+    v_parts := v_parts || ('Dock ' || v_door);
+  end if;
+  if v_damage is not null then
+    v_sev := 'warn';
+    v_parts := v_parts || ('Damage/shortage: ' || v_damage);
+  end if;
+  if p_lumper_cents is not null then
+    v_parts := v_parts || ('Lumper $' || to_char(p_lumper_cents / 100.0, 'FM9999990.00'));
+  end if;
+
+  if array_length(v_parts, 1) is null then
+    raise exception 'Choose at least one update';
+  end if;
+
+  insert into load_events (org_id, load_id, kind, body, source, user_id)
+  values (v_org, p_load, 'check_call', array_to_string(v_parts, ' · '), 'driver', app.uid());
+
+  perform app.notify(
+    v_org,
+    '{dispatch.view}',
+    'driver_message',
+    'Driver check-in · load ' || v_ref,
+    array_to_string(v_parts, ' · '),
+    '/dispatch/loads/' || p_load,
+    v_sev,
+    'drvcc:' || p_load || ':' || extract(epoch from now())::bigint
+  );
+end $$;
+
+-- Empty / availability update: ready for next load, hours left, preferred destination.
+create or replace function app.driver_empty_status(
+  p_ready boolean,
+  p_hours_left numeric default null,
+  p_next_area text default null
+) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_person bigint := app.person_id();
+  v_org bigint := app.org_id();
+  v_name text;
+  v_area text := nullif(left(trim(coalesce(p_next_area, '')), 120), '');
+  v_summary text;
+begin
+  if not app.can('portal.view') or v_person is null then
+    raise exception 'Only drivers can do this';
+  end if;
+  if p_hours_left is not null and (p_hours_left < 0 or p_hours_left > 70) then
+    raise exception 'Hours left must be between 0 and 70';
+  end if;
+
+  update people
+     set ready_for_load          = p_ready,
+         hos_hours_left          = p_hours_left,
+         preferred_next_area     = v_area,
+         availability_updated_at = now()
+   where id = v_person and org_id = v_org
+   returning full_name into v_name;
+
+  v_summary := case when p_ready then 'Ready for next load' else 'Not ready yet' end
+    || case when p_hours_left is not null then ' · ' || p_hours_left::text || 'h left' else '' end
+    || case when v_area is not null then ' · prefers ' || v_area else '' end;
+
+  perform app.notify(
+    v_org,
+    '{dispatch.view}',
+    'driver_message',
+    v_name || ' · ' || case when p_ready then 'Ready' else 'Availability' end,
+    v_summary,
+    '/people/' || v_person,
+    'info',
+    'drvempty:' || v_person || ':' || extract(epoch from now())::bigint
+  );
+end $$;
+
+-- Daily truck update: odometer + optional truck problem (with optional uploaded photo document_id).
+create or replace function app.driver_daily_report(
+  p_odometer numeric default null,
+  p_problem_title text default null,
+  p_problem_notes text default null,
+  p_document_id bigint default null
+) returns bigint
+language plpgsql security definer set search_path = public as $$
+declare
+  v_person bigint := app.person_id();
+  v_org bigint := app.org_id();
+  v_truck_id bigint;
+  v_unit text;
+  v_title text := nullif(left(trim(coalesce(p_problem_title, '')), 180), '');
+  v_notes text := nullif(left(trim(coalesce(p_problem_notes, '')), 1000), '');
+  v_doc bigint := null;
+  v_sr_id bigint := 0;
+  v_today date := (now() at time zone app.org_tz(v_org))::date;
+begin
+  if not app.can('portal.view') or v_person is null then
+    raise exception 'Only drivers can do this';
+  end if;
+
+  select t.id, t.unit_no into v_truck_id, v_unit
+    from truck_assignments a join trucks t on t.id = a.truck_id
+   where a.org_id = v_org and a.person_id = v_person
+     and current_date between a.start_date and coalesce(a.end_date, 'infinity')
+   order by a.start_date desc limit 1;
+
+  if v_truck_id is null then
+    select t.id, t.unit_no into v_truck_id, v_unit
+      from loads l join trucks t on t.id = l.truck_id
+     where l.id in (select app.my_load_ids()) and l.truck_id is not null
+     order by l.pu_date desc, l.id desc limit 1;
+  end if;
+
+  if v_truck_id is null then
+    raise exception 'No truck is assigned to you right now';
+  end if;
+
+  if p_odometer is not null then
+    if p_odometer <= 0 or p_odometer > 5000000 then
+      raise exception 'Enter a valid odometer reading';
+    end if;
+    update trucks
+       set odometer    = greatest(coalesce(odometer, 0), p_odometer),
+           odometer_at = v_today
+     where id = v_truck_id and org_id = v_org;
+  end if;
+
+  if p_document_id is not null then
+    select id into v_doc from documents
+     where id = p_document_id and org_id = v_org and truck_id = v_truck_id and not archived;
+  end if;
+
+  if v_title is not null then
+    insert into service_records (org_id, truck_id, kind, title, opened_on, odometer, document_id, out_of_service, notes)
+    values (v_org, v_truck_id, 'repair', v_title, v_today, p_odometer, v_doc, false, v_notes)
+    returning id into v_sr_id;
+
+    perform app.notify(
+      v_org,
+      '{fleet.view,maintenance.view,dispatch.view}',
+      'maintenance_due',
+      'Truck ' || v_unit || ' problem reported',
+      v_title || coalesce(' — ' || left(v_notes, 140), ''),
+      '/trucks/' || v_truck_id,
+      'warn',
+      'drvsr:' || v_sr_id
+    );
+  elsif p_odometer is null then
+    raise exception 'Enter odometer or describe the truck problem';
+  end if;
+
+  return v_sr_id;
+end $$;
+
+revoke execute on all functions in schema app from public;
+grant execute on function
+  app.driver_pickup_info(bigint, text, text, int, numeric, smallint),
+  app.driver_check_call(bigint, bigint, text, int, text, text, text, text, bigint),
+  app.driver_empty_status(boolean, numeric, text),
+  app.driver_daily_report(numeric, text, text, bigint)
+  to abn_app;

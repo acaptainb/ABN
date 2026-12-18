@@ -18,6 +18,11 @@ type LoadRow = {
   equipment: string | null;
   commodity: string | null;
   weight_lbs: number | null;
+  trailer_no: string | null;
+  seal_number: string | null;
+  pieces: number | null;
+  reefer_temp_f: number | null;
+  lumper_cents: number | null;
   instructions: string | null;
   reference_numbers: string | null;
   origin_city: string | null;
@@ -41,6 +46,8 @@ type StopRow = {
   appt_end: Date | null;
   arrived_at: Date | null;
   departed_at: Date | null;
+  dock_door: string | null;
+  stop_stage: string | null;
   notes: string | null;
   result: string | null;
   late_min: number | null;
@@ -66,21 +73,36 @@ export default async function Portal() {
 
   const d = await db(async (q) => {
     const loads = await q<LoadRow>(
-      `select l.id, coalesce(l.load_number, l.trip_id) ref, l.dispatch_status, l.pu_date::text, t.unit_no, l.equipment, l.commodity, l.weight_lbs::float8 weight_lbs, l.instructions,
-              l.reference_numbers, l.origin_city, l.origin_state, l.dest_city, l.dest_state, l.loaded_miles::float8 loaded_miles
-         from loads l left join trucks t on t.id = l.truck_id
+      `select l.id, coalesce(l.load_number, l.trip_id) ref, l.dispatch_status, l.pu_date::text, t.unit_no, l.equipment, l.commodity, l.weight_lbs::float8 weight_lbs,
+              tr.number trailer_no, l.seal_number, l.pieces, l.reefer_temp_f::float8 reefer_temp_f, l.lumper_cents::bigint lumper_cents,
+              l.instructions, l.reference_numbers, l.origin_city, l.origin_state, l.dest_city, l.dest_state, l.loaded_miles::float8 loaded_miles
+         from loads l
+         left join trucks t on t.id = l.truck_id
+         left join trailers tr on tr.id = l.trailer_id
         where l.dispatch_status = any($1) order by case when l.dispatch_status = 'assigned' then 1 else 0 end, l.pu_date, l.id limit 10`,
       [ACTIVE],
     );
     const ids = loads.map((l) => l.id);
-    const [assignedTruck] = await q<{ unit_no: string }>(
-      `select t.unit_no from truck_assignments a join trucks t on t.id = a.truck_id
+    const [assignedTruck] = await q<{ id: number; unit_no: string; odometer: number | null; odometer_at: string | null }>(
+      `select t.id, t.unit_no, t.odometer::float8 odometer, t.odometer_at::text odometer_at
+         from truck_assignments a join trucks t on t.id = a.truck_id
         where a.person_id = app.person_id() and current_date between a.start_date and coalesce(a.end_date, 'infinity')
         order by a.start_date desc limit 1`,
     );
+    const [driverRow] = await q<{ ready_for_load: boolean | null; hos_hours_left: number | null; preferred_next_area: string | null }>(
+      "select ready_for_load, hos_hours_left::float8 hos_hours_left, preferred_next_area from people where id = app.person_id()",
+    );
+    const trailers = await q<{ number: string }>("select number from trailers where active order by number limit 50");
     return {
       loads,
+      assignedTruckId: assignedTruck?.id ?? null,
       assignedTruckUnit: assignedTruck?.unit_no ?? loads[0]?.unit_no ?? null,
+      assignedTruckOdometer: assignedTruck?.odometer ?? null,
+      assignedTruckOdometerAt: assignedTruck?.odometer_at ?? null,
+      trailerOptions: trailers.map((tr) => tr.number),
+      readyForLoad: driverRow?.ready_for_load ?? null,
+      hosHoursLeft: driverRow?.hos_hours_left ?? null,
+      preferredNextArea: driverRow?.preferred_next_area ?? null,
       daysOff: await q<MyDaysOff>(
         "select id, app.day_range(from_on, to_on) days, status, answer from driver_time_off where person_id = app.person_id() and to_on >= (now() at time zone app.org_tz())::date and status <> 'cancelled' order by from_on limit 10",
       ),
@@ -90,7 +112,7 @@ export default async function Portal() {
         .slice(0, 5),
       stops: ids.length
         ? await q<StopRow>(
-            "select id, load_id, seq, kind, facility, address, city, state, zip, appt_start, appt_end, arrived_at, departed_at, notes, result, late_min from load_stops where load_id = any($1) order by load_id, seq",
+            "select id, load_id, seq, kind, facility, address, city, state, zip, appt_start, appt_end, arrived_at, departed_at, dock_door, stop_stage, notes, result, late_min from load_stops where load_id = any($1) order by load_id, seq",
             [ids],
           )
         : [],
@@ -161,7 +183,14 @@ export default async function Portal() {
     firstName: u.name.split(" ")[0],
     today: d.today,
     officePhone: d.office,
+    assignedTruckId: d.assignedTruckId,
     assignedTruckUnit: d.assignedTruckUnit,
+    assignedTruckOdometer: d.assignedTruckOdometer,
+    assignedTruckOdometerAt: d.assignedTruckOdometerAt,
+    trailerOptions: d.trailerOptions,
+    readyForLoad: d.readyForLoad,
+    hosHoursLeft: d.hosHoursLeft,
+    preferredNextArea: d.preferredNextArea,
     loads: d.loads,
     stops: d.stops.map((s) => ({
       ...s,

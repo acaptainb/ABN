@@ -25,9 +25,17 @@ export type OutboxItem =
   | {
       id?: number;
       kind: "upload";
-      loadId: number;
+      loadId?: number;
+      truckId?: number;
+      category?: "load" | "truck";
       docType: string;
       files: { name: string; type: string; blob: Blob }[];
+      queuedAt: string;
+    }
+  | {
+      id?: number;
+      kind: "checkin";
+      payload: Record<string, unknown>;
       queuedAt: string;
     };
 
@@ -201,9 +209,17 @@ export function flushOutbox(): Promise<FlushResult> {
               lon: item.lon,
             }),
           });
+        } else if (item.kind === "checkin") {
+          res = await fetch("/api/portal/checkin", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(item.payload),
+          });
         } else {
           const fd = new FormData();
-          fd.set("load_id", String(item.loadId));
+          if (item.loadId) fd.set("load_id", String(item.loadId));
+          if (item.truckId) fd.set("truck_id", String(item.truckId));
+          if (item.category) fd.set("category", item.category);
           fd.set("doc_type", item.docType);
           for (const f of item.files) {
             fd.append("file", f.blob, f.name);

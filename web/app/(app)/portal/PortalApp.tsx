@@ -21,6 +21,14 @@ import { TelegramPairCard, type TelegramLinkRow } from "@/components/TelegramPai
 import { OutboxBanner, StopButtons, UploadPaper } from "./DriverTools";
 import { DaysOff, type MyDaysOff } from "./DaysOff";
 import { AccidentReport } from "./AccidentReport";
+import {
+  DailyTruckCard,
+  DeliveryWrapCard,
+  EmptyStatusCard,
+  PickupCheckinCard,
+  RoadStatusCard,
+  StopStageCard,
+} from "./DriverCheckins";
 import { driverNote } from "./actions";
 import { clearPortalSnapshot, loadPortalSnapshot, savePortalSnapshot } from "./outbox";
 
@@ -33,6 +41,11 @@ export type PortalLoad = {
   equipment: string | null;
   commodity: string | null;
   weight_lbs: number | null;
+  trailer_no: string | null;
+  seal_number: string | null;
+  pieces: number | null;
+  reefer_temp_f: number | null;
+  lumper_cents: number | null;
   instructions: string | null;
   reference_numbers: string | null;
   origin_city: string | null;
@@ -56,6 +69,8 @@ export type PortalStop = {
   appt_end: string | null;
   arrived_at: string | null;
   departed_at: string | null;
+  dock_door: string | null;
+  stop_stage: string | null;
   notes: string | null;
   result: string | null;
   late_min: number | null;
@@ -96,7 +111,14 @@ export type PortalData = {
   firstName: string;
   today: string;
   officePhone: string | null;
+  assignedTruckId: number | null;
   assignedTruckUnit: string | null;
+  assignedTruckOdometer: number | null;
+  assignedTruckOdometerAt: string | null;
+  trailerOptions: string[];
+  readyForLoad: boolean | null;
+  hosHoursLeft: number | null;
+  preferredNextArea: string | null;
   loads: PortalLoad[];
   stops: PortalStop[];
   docs: PortalDoc[];
@@ -436,10 +458,17 @@ export function PortalApp({
           )}
 
           {!current ? (
-            <div className="panel empty">
-              <b>No loads right now</b>
-              New loads from dispatch show up here (and you get a notification).
-            </div>
+            <>
+              <div className="panel empty">
+                <b>No loads right now</b>
+                New loads from dispatch show up here (and you get a notification).
+              </div>
+              <EmptyStatusCard
+                readyForLoad={data.readyForLoad}
+                hosHoursLeft={data.hosHoursLeft}
+                preferredNextArea={data.preferredNextArea}
+              />
+            </>
           ) : (
             <div className="panel">
               <div className="row" style={{ justifyContent: "space-between" }}>
@@ -494,6 +523,8 @@ export function PortalApp({
                             Arrived {dateTime(s.arrived_at)}
                             {s.result === "late" ? ` · ${s.late_min} min late` : s.result ? " · on time" : ""}
                             {s.departed_at ? ` · left ${timeOnly(s.departed_at)}` : ""}
+                            {s.stop_stage ? ` · ${s.stop_stage}` : ""}
+                            {s.dock_door ? ` · door ${s.dock_door}` : ""}
                           </div>
                         )}
                       </div>
@@ -507,12 +538,53 @@ export function PortalApp({
                       </a>
                     </div>
                     {s === nextStop && (
-                      <div className="mt">
+                      <div className="mt space-y-2.5">
                         <StopButtons stopId={s.id} arrived={Boolean(s.arrived_at)} departed={Boolean(s.departed_at)} />
+                        {s.arrived_at && !s.departed_at && (
+                          <StopStageCard
+                            loadId={current.id}
+                            stopId={s.id}
+                            stopKind={s.kind}
+                            initialStage={s.stop_stage}
+                            initialDoor={s.dock_door}
+                          />
+                        )}
                       </div>
                     )}
                   </div>
                 ))}
+              </div>
+
+              <div className="stack mt" style={{ gap: 10 }}>
+                {(nextStop?.kind === "pickup" ||
+                  current.dispatch_status === "at_pickup" ||
+                  current.dispatch_status === "dispatched" ||
+                  Boolean(current.trailer_no || current.seal_number || current.pieces != null || current.reefer_temp_f != null)) && (
+                  <PickupCheckinCard
+                    loadId={current.id}
+                    equipment={current.equipment}
+                    trailerNo={current.trailer_no}
+                    sealNumber={current.seal_number}
+                    pieces={current.pieces}
+                    weightLbs={current.weight_lbs}
+                    reeferTempF={current.reefer_temp_f}
+                    trailerOptions={data.trailerOptions}
+                  />
+                )}
+
+                {!(nextStop?.arrived_at && !nextStop?.departed_at) &&
+                  ["dispatched", "in_transit", "picked_up"].includes(current.dispatch_status) && (
+                    <RoadStatusCard loadId={current.id} />
+                  )}
+
+                {nextStop?.kind === "delivery" &&
+                  (Boolean(nextStop.arrived_at) || current.dispatch_status === "at_delivery") && (
+                    <DeliveryWrapCard
+                      loadId={current.id}
+                      lumperCents={current.lumper_cents}
+                      onJumpToPaper={(docType) => jumpToPapers(current.id, docType)}
+                    />
+                  )}
               </div>
 
               <div className="mt flex flex-wrap gap-2">
@@ -570,6 +642,14 @@ export function PortalApp({
               )}
             </div>
           )}
+
+          <DailyTruckCard
+            truckId={data.assignedTruckId}
+            truckUnit={data.assignedTruckUnit}
+            lastOdometer={data.assignedTruckOdometer}
+            odometerAt={data.assignedTruckOdometerAt}
+            today={data.today}
+          />
 
           {upcoming.length > 0 && (
             <div className="panel">
