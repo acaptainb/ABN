@@ -33,9 +33,11 @@ create policy trailers_portal on trailers for select
 drop policy if exists documents_portal on documents;
 create policy documents_portal on documents for select
   using ((select app.can('portal.view')) and not archived
-         and (load_id in (select app.my_load_ids())
+         -- money papers stay hidden (0050); of a truck's papers, only the photos drivers sent
+         and ((load_id in (select app.my_load_ids()) and category <> 'financial'
+               and coalesce(doc_type, 'other') not in ('rate_con','load_confirmation','invoice','payment','settlement','financial_report','accounting_report'))
               or (person_id = (select app.person_id()) and category = 'driver')
-              or (category = 'truck' and truck_id in (select app.my_truck_ids()))));
+              or (category = 'truck' and source = 'driver' and truck_id in (select app.my_truck_ids()))));
 
 drop policy if exists documents_portal_insert on documents;
 create policy documents_portal_insert on documents for insert

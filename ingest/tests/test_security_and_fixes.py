@@ -76,6 +76,8 @@ def test_driver_portal_cannot_read_rate_con_or_invoice_docs_or_chunks(db):  # no
         "values ('load', 'pod', 'Signed POD', 'pod.jpg', 'image/jpeg', 100, 'sha_pod_50', '/tmp/pod50.jpg', %s, %s, 'driver') returning id",
         load, db.anna,
     )
+    db.v("insert into documents (category, doc_type, title, file_name, mime, size_bytes, sha256, stored_path, truck_id) "
+         "values ('truck', 'other', 'Truck loan', 'loan.pdf', 'application/pdf', 100, 'sha_loan_50', '/tmp/loan50.pdf', %s) returning id", db.t1)
     db.c.execute("select set_config('app.worker', '1', true)")
     for did, txt in ((rate_doc, "Broker rate $9999"), (inv_doc, "Invoice $9999"), (pod_doc, "Signed at dock")):
         db.c.execute(
