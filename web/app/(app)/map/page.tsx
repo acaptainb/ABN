@@ -69,7 +69,7 @@ export default async function MapPage(props: PageProps<"/map">) {
 
     const driverRows = await q<MapDriverMeta & { truck_id: number }>(
       `select distinct on (a.truck_id) a.truck_id, p.id person_id, p.full_name, p.phone,
-              p.license_expires::text, p.medical_card_expires::text
+              p.license_expires::text, p.medical_card_expires::text, p.address home
          from truck_assignments a join people p on p.id = a.person_id
         where current_date between a.start_date and coalesce(a.end_date, 'infinity')
         order by a.truck_id, a.seat`,
@@ -153,6 +153,7 @@ export default async function MapPage(props: PageProps<"/map">) {
       phone: r.phone,
       license_expires: r.license_expires,
       medical_card_expires: r.medical_card_expires,
+      home: r.home,
     };
   }
 

@@ -5,7 +5,7 @@ import Link from "next/link";
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { LiveTruck } from "@/lib/fleet-live";
-import { dwellLabel, positionFreshnessText } from "@/lib/map-labels";
+import { dwellLabel, positionFreshnessText, truckColor } from "@/lib/map-labels";
 import { isEstimateRoute, planLeg, type Leg } from "@/lib/truck-route";
 import { parseRoutePolyline } from "./polyline";
 
@@ -70,6 +70,7 @@ export type MapDriverMeta = {
   phone: string | null;
   license_expires: string | null;
   medical_card_expires: string | null;
+  home: string | null;
 };
 
 export type MapKpis = {
@@ -371,7 +372,7 @@ export function MapView({
             if (!raw || isEstimateRoute(raw) || decoded.length < 8) return [];
             const plan = plans[t.id];
             const risk = plan?.risk ?? t.stop_risk ?? "ok";
-            const color = risk === "late" ? "#F43F5E" : plan?.empty || t.stop_kind === "pickup" ? "#F59E0B" : "#22C55E";
+            const color = truckColor(t.unit_no);
             return [{
               type: "Feature" as const,
               geometry: { type: "LineString" as const, coordinates: decoded },
@@ -570,17 +571,8 @@ export function MapView({
     for (const t of withPos) {
       const [label, color] = st(t.state);
       const isSelected = t.id === selected;
-      const isRadarIdle = deadheadRadar && !t.load_id;
-      const ringColor =
-        t.stop_risk === "late"
-          ? "#F43F5E"
-          : t.stop_risk === "at_risk"
-            ? "#F59E0B"
-            : isRadarIdle
-              ? "#38BDF8"
-              : isSelected
-                ? "#F4F4F5"
-                : "#27272A";
+      const hue = truckColor(t.unit_no);
+      const ringColor = isSelected ? "#F4F4F5" : hue;
 
       const wrap = document.createElement("div");
       wrap.style.cssText = "display:flex;align-items:center;gap:4px;cursor:pointer;user-select:none;";
@@ -596,15 +588,15 @@ export function MapView({
       const fresh = positionFreshnessText(t.age_min);
       const arrow =
         moving
-          ? `<svg width="11" height="11" viewBox="0 0 24 24" fill="${color}" style="transform:rotate(${heading}deg);flex:none"><path d="M12 2L19 21L12 17L5 21L12 2Z"/></svg>`
-          : `<span style="width:7px;height:7px;border-radius:50%;background:${color};display:inline-block;flex:none"></span>`;
+          ? `<svg width="11" height="11" viewBox="0 0 24 24" fill="${hue}" style="transform:rotate(${heading}deg);flex:none"><path d="M12 2L19 21L12 17L5 21L12 2Z"/></svg>`
+          : `<span style="width:7px;height:7px;border-radius:50%;background:${hue};display:inline-block;flex:none"></span>`;
 
       pill.innerHTML = `${arrow}<span>TRK #${esc(t.unit_no)}</span><span style="color:#A1A1AA;font-weight:500">${esc(fresh)}</span>`;
 
       const av = document.createElement("div");
       av.style.cssText =
-        `width:24px;height:24px;border-radius:9999px;background:#18181B;border:1.5px solid ${ringColor};` +
-        `color:#E4E4E7;display:grid;place-items:center;font-family:ui-monospace,monospace;font-size:9.5px;` +
+        `width:24px;height:24px;border-radius:9999px;background:${hue};border:1.5px solid #09090B;` +
+        `color:#09090B;display:grid;place-items:center;font-family:ui-monospace,monospace;font-size:9.5px;` +
         `font-weight:600;box-shadow:0 4px 12px rgba(0,0,0,0.55);flex:none;`;
       av.textContent = initials(t.drivers);
 
@@ -627,7 +619,12 @@ export function MapView({
         `<span style="font-size:10.5px;padding:1px 6px;border-radius:4px;background:#18181B;border:1px solid #27272A;color:${color}">${esc(label)}${moving && t.speed_mph ? ` · ${Math.round(t.speed_mph)} mph` : ""}</span>` +
         `</div>` +
         `<div style="margin-top:4px;color:#E4E4E7">${esc(t.drivers ?? "No driver assigned")} · <span style="color:#A1A1AA">${esc(t.short_name)}</span></div>` +
-        (expLine ? `<div style="margin-top:2px;font-family:monospace;font-size:10.5px;color:#A1A1AA">${esc(expLine)}</div>` : "") +
+        `<div style="margin-top:6px;padding-top:6px;border-top:1px solid #27272A">` +
+        `<div style="font-size:11px;color:#A1A1AA">Driver profile</div>` +
+        `<div style="margin-top:2px">${esc(drv?.full_name ?? t.drivers ?? "No driver assigned")}</div>` +
+        (drv?.home ? `<div style="color:#A1A1AA">${esc(drv.home)}</div>` : "") +
+        (expLine ? `<div style="font-family:monospace;font-size:10.5px;color:#A1A1AA">${esc(expLine)}</div>` : "") +
+        `</div>` +
         (t.load_number
           ? `<div style="margin-top:6px;padding-top:6px;border-top:1px solid #27272A">` +
             `<b style="font-family:monospace">#${esc(t.load_number)}</b>` +
@@ -1121,8 +1118,7 @@ export function MapView({
               >
                 Routes
               </button>
-              <span className="inline-flex items-center gap-1 px-1 text-[11px] text-emerald-300"><span className="inline-block w-3 h-0.5 bg-emerald-400" /> Loaded {counts.loaded}</span>
-              <span className="inline-flex items-center gap-1 px-1 text-[11px] text-amber-300"><span className="inline-block w-3 h-0.5 bg-amber-400" /> Deadhead {counts.empty}</span>
+              <span className="inline-flex items-center gap-1 px-1 text-[11px] text-zinc-300">A different color for each truck</span>
               <button
                 type="button"
                 onClick={() => setShowDetention((v) => !v)}

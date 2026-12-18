@@ -1,4 +1,14 @@
-/** Words for a wait and for how old a truck's last point is. Negative waits stay visible. */
+const TRUCK_COLORS = [
+  "#22C55E", "#38BDF8", "#F59E0B", "#A78BFA", "#FB7185", "#2DD4BF", "#F472B6", "#FACC15",
+  "#60A5FA", "#C084FC", "#34D399", "#FB923C", "#E879F9", "#4ADE80", "#67E8F9", "#F87171",
+  "#A3E635", "#818CF8",
+];
+
+export function truckColor(unit: string): string {
+  let n = 0;
+  for (const ch of unit) n = (n * 33 + ch.charCodeAt(0)) >>> 0;
+  return TRUCK_COLORS[n % TRUCK_COLORS.length];
+}
 
 export function dwellLabel(mins: number): string {
   if (!Number.isFinite(mins)) return "—";

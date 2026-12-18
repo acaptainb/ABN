@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dwellLabel, positionFreshness, positionFreshnessText } from "../lib/map-labels.ts";
+import { dwellLabel, positionFreshness, positionFreshnessText, truckColor } from "../lib/map-labels.ts";
 
 test("a negative wait is shown, not turned into zero", () => {
   assert.equal(dwellLabel(-24), "−24m");
   assert.equal(dwellLabel(0), "0m");
   assert.equal(dwellLabel(9), "9m");
   assert.equal(dwellLabel(122), "2h 2m");
+});
+
+test("each truck keeps its own color", () => {
+  assert.equal(truckColor("101"), truckColor("101"));
+  assert.notEqual(truckColor("101"), truckColor("102"));
 });
 
 test("an old position is last seen, and a fresh one is live", () => {
