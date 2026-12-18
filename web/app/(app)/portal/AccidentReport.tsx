@@ -1,7 +1,6 @@
 "use client";
 import { useState, useTransition } from "react";
 import { reportAccident } from "./accident-actions";
-import { pt, type PortalLang } from "./i18n";
 
 const whereAmI = () =>
   new Promise<GeolocationPosition | null>((done) => {
@@ -10,37 +9,37 @@ const whereAmI = () =>
   });
 
 /** Closed by default. The steps come first: safety, then the office, then the details. */
-export function AccidentReport({ officePhone, lang = "en" }: { officePhone: string | null; lang?: PortalLang }) {
+export function AccidentReport({ officePhone }: { officePhone: string | null }) {
   const [msg, setMsg] = useState<{ error?: string; ok?: boolean }>({});
   const [busy, start] = useTransition();
   return (
     <details className="panel">
       <summary style={{ cursor: "pointer" }}>
-        <b className="neg">{pt("accidentTitle", lang)}</b>
+        <b className="neg">I had an accident</b>
       </summary>
       <ol className="small mt" style={{ paddingLeft: 18, lineHeight: 1.7, listStyle: "decimal" }}>
         <li>
-          <a href="tel:911">{pt("accStep1", lang)}</a>
+          <a href="tel:911">Stop safely and secure the scene. If anyone is hurt, call 911 first.</a>
         </li>
         <li>
           {officePhone ? (
             <>
-              {pt("accStep2Prefix", lang)}{" "}
+              Call the office:{" "}
               <a href={`tel:${officePhone.replace(/[^\d+]/g, "")}`}>
                 <b>{officePhone}</b>
               </a>
             </>
           ) : (
-            pt("accStep2NoPhone", lang)
+            "Call the office as soon as it is safe."
           )}
         </li>
-        <li>{pt("accStep3", lang)}</li>
-        <li>{pt("accStep4", lang)}</li>
-        <li>{pt("accStep5", lang)}</li>
+        <li>Take photos of all vehicles, license plates, and any damage.</li>
+        <li>Get the other driver&apos;s license, insurance, and police report number.</li>
+        <li>Keep your phone reachable: you may need a drug/alcohol test within 2 hours.</li>
       </ol>
       {msg.ok ? (
         <div className="success mt" role="status">
-          {pt("accSent", lang)}
+          Sent to safety and dispatch. Call the office if you haven&apos;t yet.
         </div>
       ) : (
         <form
@@ -62,24 +61,24 @@ export function AccidentReport({ officePhone, lang = "en" }: { officePhone: stri
                   ),
                 );
               } catch {
-                setMsg({ error: pt("accOfflineErr", lang) }); // never queue this one silently
+                setMsg({ error: "No signal — call the office so this reaches safety right away." });
               }
             });
           }}
         >
           <div className="field">
-            <label htmlFor="acc-what">{pt("accWhat", lang)}</label>
+            <label htmlFor="acc-what">What happened</label>
             <textarea id="acc-what" name="what" rows={3} minLength={3} maxLength={2000} required />
           </div>
           <div className="field">
-            <label htmlFor="acc-place">{pt("accWhere", lang)}</label>
+            <label htmlFor="acc-place">Where (highway / mile marker / city)</label>
             <input id="acc-place" name="place" maxLength={300} />
           </div>
           <label className="check">
-            <input type="checkbox" name="hurt" /> {pt("accHurt", lang)}
+            <input type="checkbox" name="hurt" /> Someone was hurt
           </label>
           <label className="check">
-            <input type="checkbox" name="tow" /> {pt("accTow", lang)}
+            <input type="checkbox" name="tow" /> A vehicle has to be towed
           </label>
           {msg.error && (
             <div className="error" role="alert">
@@ -87,7 +86,7 @@ export function AccidentReport({ officePhone, lang = "en" }: { officePhone: stri
             </div>
           )}
           <button className="primary big" disabled={busy}>
-            {busy ? pt("sending", lang) : pt("accSubmit", lang)}
+            {busy ? "Sending…" : "Send report to office"}
           </button>
         </form>
       )}

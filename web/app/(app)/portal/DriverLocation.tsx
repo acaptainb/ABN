@@ -4,7 +4,6 @@ import * as React from "react";
 import { IconMapPin, IconPower } from "@tabler/icons-react";
 import { dateTime } from "@/lib/format";
 import { enqueueOutbox, listOutbox } from "./outbox";
-import { pt, type PortalLang } from "./i18n";
 
 export const GPS_SHARING_STORAGE_KEY = "abn_driver_gps_sharing";
 
@@ -26,11 +25,9 @@ function milesBetween(lat1: number, lon1: number, lat2: number, lon2: number): n
 export function useDriverLocationSharing({
   enabled,
   initialPhoneSeenAt,
-  lang,
 }: {
   enabled: boolean;
   initialPhoneSeenAt: string | null;
-  lang: PortalLang;
 }) {
   const [lastSeenAt, setLastSeenAt] = React.useState<string | null>(initialPhoneSeenAt);
   const [wakeLocked, setWakeLocked] = React.useState(false);
@@ -109,7 +106,7 @@ export function useDriverLocationSharing({
       return;
     }
     if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
-      setError(pt("gpsNoBrowser", lang));
+      setError("This browser does not support live location.");
       return;
     }
 
@@ -156,7 +153,7 @@ export function useDriverLocationSharing({
           // Server rate-limited too-frequent fix cleanly; do not overwrite lastSeenAt or queue.
         } else if (res.status >= 400 && res.status < 500) {
           const j = await res.json().catch(() => ({}));
-          setError(j.reason === "no_truck" ? pt("gpsNoTruckWarn", lang) : j.error ?? null);
+          setError(j.reason === "no_truck" ? "Assign a truck/load first so location points attach to your truck." : j.error ?? null);
         } else {
           await enqueueOutbox({
             kind: "gps",
@@ -192,7 +189,7 @@ export function useDriverLocationSharing({
       (geoErr) => {
         if (cancelled) return;
         if (geoErr.code === 1) {
-          setError(pt("gpsPermDenied", lang));
+          setError("Location permission was denied. Allow location in browser/phone settings and try again.");
         } else {
           setError(geoErr.message || null);
         }
@@ -204,7 +201,7 @@ export function useDriverLocationSharing({
       cancelled = true;
       navigator.geolocation.clearWatch(watchId);
     };
-  }, [enabled, lang]);
+  }, [enabled]);
 
   return { lastSeenAt, wakeLocked, error, queuedGpsCount };
 }
@@ -212,13 +209,11 @@ export function useDriverLocationSharing({
 export function SharingLocationBanner({
   lastSeenAt,
   queuedCount,
-  lang,
   onOpenTracking,
   onStop,
 }: {
   lastSeenAt: string | null;
   queuedCount: number;
-  lang: PortalLang;
   onOpenTracking: () => void;
   onStop: () => void;
 }) {
@@ -235,14 +230,11 @@ export function SharingLocationBanner({
       >
         <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-400 animate-pulse" />
         <div className="min-w-0 truncate">
-          <b className="font-semibold text-emerald-200">{pt("sharingLocationSign", lang)}</b>
+          <b className="font-semibold text-emerald-200">Sharing location</b>
           {lastSeenAt ? (
             <span className="text-emerald-200/80"> · {dateTime(lastSeenAt)}</span>
           ) : queuedCount > 0 ? (
-            <span className="text-emerald-200/80">
-              {" "}
-              · {queuedCount} {pt("gpsQueuedSuffix", lang)}
-            </span>
+            <span className="text-emerald-200/80"> · {queuedCount} point(s) queued offline</span>
           ) : null}
         </div>
       </button>
@@ -251,7 +243,7 @@ export function SharingLocationBanner({
         onClick={onStop}
         className="shrink-0 rounded-md border border-emerald-400/40 bg-emerald-900/70 px-2.5 py-1 text-xs font-medium text-emerald-100 min-h-[34px]"
       >
-        {pt("stopSharingBtn", lang)}
+        Stop
       </button>
     </div>
   );
@@ -265,7 +257,6 @@ export function LocationTrackingCard({
   wakeLocked,
   error,
   queuedCount,
-  lang,
   onToggle,
 }: {
   sharing: boolean;
@@ -275,7 +266,6 @@ export function LocationTrackingCard({
   wakeLocked: boolean;
   error: string | null;
   queuedCount: number;
-  lang: PortalLang;
   onToggle: (next: boolean) => void;
 }) {
   return (
@@ -289,14 +279,14 @@ export function LocationTrackingCard({
           <div className="min-w-0">
             <div className="flex items-center gap-2 font-semibold text-sm text-zinc-100">
               <IconMapPin size={16} className={sharing ? "text-emerald-400" : "text-zinc-400"} />
-              <span>{pt("shareLocationTitle", lang)}</span>
+              <span>Share location while app is open</span>
             </div>
             <div className={`small mt-0.5 ${sharing ? "text-emerald-300" : "muted"}`}>
-              {sharing ? pt("shareLocationOn", lang) : pt("shareLocationOff", lang)}
+              {sharing ? "Sharing live points" : "Off until you agree"}
             </div>
           </div>
           <span className={`badge shrink-0 ${sharing ? "ok" : ""}`}>
-            {sharing ? pt("sharingLocationSign", lang) : "OFF"}
+            {sharing ? "Sharing location" : "OFF"}
           </span>
         </div>
 
@@ -308,35 +298,33 @@ export function LocationTrackingCard({
           }`}
         >
           <IconPower size={16} />
-          {sharing ? pt("turnOffSharing", lang) : pt("turnOnSharing", lang)}
+          {sharing ? "Stop sharing location" : "I agree — Start sharing location"}
         </button>
 
         {!hasTruck && (
-          <div className="small text-amber-300">{pt("gpsNoTruckWarn", lang)}</div>
+          <div className="small text-amber-300">Assign a truck/load first so location points attach to your truck.</div>
         )}
         {error && <div className="small text-red-300">{error}</div>}
         {queuedCount > 0 && (
-          <div className="small text-amber-200">
-            {queuedCount} {pt("gpsQueuedSuffix", lang)}
-          </div>
+          <div className="small text-amber-200">{queuedCount} point(s) queued offline</div>
         )}
 
         <div className="grid grid-cols-1 gap-1.5 border-t border-[#27272A] pt-2.5 text-xs">
           <div className="flex items-center justify-between gap-2">
-            <span className="muted">{pt("lastSeenPhone", lang)}</span>
+            <span className="muted">Phone last seen:</span>
             <span className="font-mono text-zinc-200">
-              {lastPhoneAt ? dateTime(lastPhoneAt) : pt("notSharedYet", lang)}
+              {lastPhoneAt ? dateTime(lastPhoneAt) : "Not shared yet"}
             </span>
           </div>
           {lastEldAt && (
             <div className="flex items-center justify-between gap-2">
-              <span className="muted">{pt("lastSeenEld", lang)}</span>
+              <span className="muted">Truck ELD/GPS:</span>
               <span className="font-mono text-zinc-200">{dateTime(lastEldAt)}</span>
             </div>
           )}
           {sharing && (
             <div className="muted pt-0.5">
-              {wakeLocked ? pt("wakeLockActive", lang) : pt("wakeLockUnavailable", lang)}
+              {wakeLocked ? "Screen kept awake while sharing" : "Keep your screen on manually while sharing"}
             </div>
           )}
         </div>
@@ -344,12 +332,12 @@ export function LocationTrackingCard({
 
       <div className="rounded-md border border-[#27272A] bg-[#09090B] p-3 text-xs text-zinc-300 space-y-1.5">
         <div>
-          <b className="text-zinc-100">{pt("shareWhoSeesTitle", lang)}</b> {pt("shareWhoSeesBody", lang)}
+          <b className="text-zinc-100">Who sees it and when:</b> Your dispatch team and live fleet map see your truck&apos;s location only while this switch is ON and ABN Driver is open. Hardware ELD/GPS stays primary whenever fresh. Sharing stops automatically when you sign out.
         </div>
       </div>
 
       <div className="notice small">
-        <b>{pt("trackingHonestPrefix", lang)}</b> {pt("trackingHonestBody", lang)}
+        <b>Important web-app limit:</b> A web app cannot track when your phone screen is locked or while another app such as Google Maps is in front. When switching to navigation, updates pause until you return here.
       </div>
     </div>
   );

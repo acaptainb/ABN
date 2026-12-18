@@ -1,28 +1,25 @@
 "use client";
 import { KeepForm } from "@/components/KeepForm";
 import { askTimeOff, cancelMyTimeOff } from "../time-off/actions";
-import { pt, type PortalLang } from "./i18n";
 
 export type MyDaysOff = { id: number; days: string; status: string; answer: string | null };
 
 export function DaysOff({
   items,
   today,
-  lang = "en",
 }: {
   items: MyDaysOff[];
   today: string;
-  lang?: PortalLang;
 }) {
   const statusLabel = (s: string): [string, string] => {
-    if (s === "requested") return [pt("waitingOffice", lang), "med"];
-    if (s === "approved") return [pt("approvedBadge", lang), "ok"];
-    if (s === "declined") return [pt("notApproved", lang), "high"];
+    if (s === "requested") return ["waiting on office", "med"];
+    if (s === "approved") return ["approved", "ok"];
+    if (s === "declined") return ["not approved", "high"];
     return [s, ""];
   };
   return (
     <div className="panel">
-      <h2>{pt("daysOffTitle", lang)}</h2>
+      <h2>Days off</h2>
       {items.map((x) => {
         const [lbl, cls] = statusLabel(x.status);
         return (
@@ -33,7 +30,7 @@ export function DaysOff({
             </span>
             {x.status !== "declined" && (
               <form action={cancelMyTimeOff.bind(null, x.id)}>
-                <button className="small min-h-[36px]">{pt("cancelBtn", lang)}</button>
+                <button className="small min-h-[36px]">Cancel</button>
               </form>
             )}
           </div>
@@ -41,19 +38,19 @@ export function DaysOff({
       })}
       <details className="mt">
         <summary className="small py-1" style={{ cursor: "pointer", color: "var(--accent)" }}>
-          {pt("askDaysOff", lang)}
+          Ask for days off
         </summary>
-        <KeepForm action={askTimeOff} submit={pt("sendToOffice", lang)} className="stack mt" clear>
+        <KeepForm action={askTimeOff} submit="Send to office" className="stack mt" clear>
           <div className="field">
-            <label htmlFor="off-from">{pt("firstDay", lang)}</label>
+            <label htmlFor="off-from">First day off</label>
             <input id="off-from" type="date" name="from_on" min={today} required />
           </div>
           <div className="field">
-            <label htmlFor="off-to">{pt("lastDay", lang)}</label>
+            <label htmlFor="off-to">Last day off (optional)</label>
             <input id="off-to" type="date" name="to_on" min={today} />
           </div>
           <div className="field">
-            <label htmlFor="off-note">{pt("noteOptional", lang)}</label>
+            <label htmlFor="off-note">Note (optional)</label>
             <input id="off-note" name="note" maxLength={500} />
           </div>
         </KeepForm>

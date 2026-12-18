@@ -37,7 +37,6 @@ import {
 } from "./DriverLocation";
 import { driverNote } from "./actions";
 import { clearPortalSnapshot, loadPortalSnapshot, savePortalSnapshot } from "./outbox";
-import { pt, STATUS_TG, type PortalLang } from "./i18n";
 
 export type PortalLoad = {
   id: number;
@@ -162,57 +161,50 @@ function subscribeOnline(cb: () => void) {
   };
 }
 
-function statusLabel(status: string, lang: PortalLang): string {
-  if (lang === "tg" && STATUS_TG[status]) return STATUS_TG[status];
-  return STATUS_LABEL[status as LoadStatus] ?? status;
-}
-
 function InstallGuide({
   canPrompt,
   isStandalone,
   isIos,
   onInstall,
-  lang,
 }: {
   canPrompt: boolean;
   isStandalone: boolean;
   isIos: boolean;
   onInstall: () => void;
-  lang: PortalLang;
 }) {
   return (
     <div className="panel space-y-2.5">
       <div className="panel-head mb-0">
         <h2 className="flex items-center gap-2">
-          <IconDeviceMobile size={17} /> {pt("addHomeTitle", lang)}
+          <IconDeviceMobile size={17} /> Add ABN Driver to Home Screen
         </h2>
-        {isStandalone && <span className="badge ok">{pt("installedBadge", lang)}</span>}
+        {isStandalone && <span className="badge ok">Installed</span>}
       </div>
       {isStandalone ? (
-        <p className="small muted">{pt("installedNote", lang)}</p>
+        <p className="small muted">Running as an installed app. Your last loaded trip stays available if signal drops.</p>
       ) : (
         <>
-          <p className="small muted">{pt("installIntro", lang)}</p>
+          <p className="small muted">Install on your phone so it opens full screen straight to your load, even with weak signal.</p>
           {canPrompt && (
             <button type="button" className="primary big w-full justify-center" onClick={onInstall}>
-              {pt("installBigBtn", lang)}
+              Install ABN Driver app
             </button>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
             <div className={`rounded-md border p-3 space-y-1.5 ${isIos ? "border-blue-500/50 bg-[#09090B]" : "border-[#27272A] bg-[#09090B]"}`}>
-              <div className="font-semibold text-zinc-100">{pt("iosTitle", lang)}</div>
+              <div className="font-semibold text-zinc-100">iPhone (Safari)</div>
               <ol className="space-y-1 text-zinc-400 pl-4 list-decimal">
-                <li>{pt("iosStep1", lang)}</li>
-                <li>{pt("iosStep2", lang)}</li>
-                <li>{pt("iosStep3", lang)}</li>
+                <li>Open this page in Safari.</li>
+                <li>Tap Share (square with up arrow) at the bottom.</li>
+                <li>Tap Add to Home Screen, then Add.</li>
               </ol>
             </div>
             <div className={`rounded-md border p-3 space-y-1.5 ${!isIos ? "border-blue-500/50 bg-[#09090B]" : "border-[#27272A] bg-[#09090B]"}`}>
-              <div className="font-semibold text-zinc-100">{pt("androidTitle", lang)}</div>
+              <div className="font-semibold text-zinc-100">Android (Chrome)</div>
               <ol className="space-y-1 text-zinc-400 pl-4 list-decimal">
-                <li>{pt("androidStep1", lang)}</li>
-                <li>{pt("androidStep2", lang)}</li>
-                <li>{pt("androidStep3", lang)}</li>
+                <li>Tap ⋮ in the top right corner.</li>
+                <li>Tap Add to Home screen (or Install app).</li>
+                <li>Tap Install to confirm.</li>
               </ol>
             </div>
           </div>
@@ -237,9 +229,6 @@ export function PortalApp({
   );
 
   const [tab, setTab] = React.useState<Tab>("load");
-  const [lang, setLang] = React.useState<PortalLang>(() =>
-    initialData.telegramLinks.some((l) => l.language === "tg") ? "tg" : "en",
-  );
   const [data, setData] = React.useState<PortalData>(initialData);
   const [snapshotAt, setSnapshotAt] = React.useState<string | null>(null);
   const [installPrompt, setInstallPrompt] = React.useState<BeforeInstallPromptEvent | null>(null);
@@ -255,11 +244,9 @@ export function PortalApp({
   const [confirmingId, setConfirmingId] = React.useState<number | null>(null);
   const [gpsSharing, setGpsSharing] = React.useState(false);
 
-  // Restore saved portal language preference & location sharing agreement
+  // Restore saved location sharing agreement
   React.useEffect(() => {
     try {
-      const saved = localStorage.getItem("abn_driver_lang");
-      if (saved === "en" || saved === "tg") setLang(saved);
       if (localStorage.getItem(GPS_SHARING_STORAGE_KEY) === "1") setGpsSharing(true);
     } catch {}
   }, []);
@@ -275,15 +262,7 @@ export function PortalApp({
   const gpsState = useDriverLocationSharing({
     enabled: gpsSharing,
     initialPhoneSeenAt: data.lastPhoneGpsAt,
-    lang,
   });
-
-  const chooseLang = (next: PortalLang) => {
-    setLang(next);
-    try {
-      localStorage.setItem("abn_driver_lang", next);
-    } catch {}
-  };
 
   // Sync live server props when online and cache last-load snapshot in IndexedDB.
   React.useEffect(() => {
@@ -370,15 +349,15 @@ export function PortalApp({
     for (const l of data.loads) {
       if (seen.has(l.id)) continue;
       seen.add(l.id);
-      out.push({ id: l.id, label: `${l.ref} (${pt("activeWord", lang)} · ${l.dest_city ?? pt("loadWord", lang)})` });
+      out.push({ id: l.id, label: `${l.ref} (active · ${l.dest_city ?? "Load"})` });
     }
     for (const r of data.recent) {
       if (seen.has(r.id)) continue;
       seen.add(r.id);
-      out.push({ id: r.id, label: `${r.ref} (${r.pod ? pt("podSent", lang) : pt("needsPodWord", lang)})` });
+      out.push({ id: r.id, label: `${r.ref} (${r.pod ? "POD sent" : "needs POD"})` });
     }
     return out;
-  }, [data.loads, data.recent, lang]);
+  }, [data.loads, data.recent]);
 
   const activePaperLoadId =
     paperOptions.find((o) => o.id === paperLoadId)?.id ?? paperOptions[0]?.id ?? null;
@@ -409,72 +388,47 @@ export function PortalApp({
   };
 
   const stopKindUpper = (k: string) =>
-    k === "pickup" ? pt("pickupUpper", lang) : k === "delivery" ? pt("deliveryUpper", lang) : pt("stopUpper", lang);
+    k === "pickup" ? "PICKUP" : k === "delivery" ? "DELIVERY" : "STOP";
 
   return (
     <div className="portal">
       {/* Compact top app bar inside /portal */}
       <div className="topbar" style={{ marginBottom: 10 }}>
         <div>
-          <h1>
-            {pt("hi", lang)}, {data.firstName}
-          </h1>
+          <h1>Hi, {data.firstName}</h1>
           <div className="small muted">
             {current
-              ? `${pt("loadWord", lang)} ${current.ref}${current.unit_no ? ` · ${pt("truckLabel", lang)} ${current.unit_no}` : ""}`
+              ? `Load ${current.ref}${current.unit_no ? ` · Truck ${current.unit_no}` : ""}`
               : data.assignedTruckUnit
-                ? `${pt("truckLabel", lang)} ${data.assignedTruckUnit} · ${pt("noActiveLoadShort", lang)}`
-                : pt("appName", lang)}
+                ? `Truck ${data.assignedTruckUnit} · No active load`
+                : "ABN Driver"}
           </div>
         </div>
-        <div className="flex items-center gap-1.5">
-          <div className="seg small" role="group" aria-label={pt("languageLabel", lang)}>
-            <button
-              type="button"
-              onClick={() => chooseLang("en")}
-              className={`border-0 rounded-none px-2.5 py-1.5 text-xs ${
-                lang === "en" ? "bg-[#18181B] text-zinc-100 font-semibold" : "bg-transparent text-zinc-400"
-              }`}
-            >
-              EN
-            </button>
-            <button
-              type="button"
-              onClick={() => chooseLang("tg")}
-              className={`border-0 rounded-none px-2.5 py-1.5 text-xs ${
-                lang === "tg" ? "bg-[#18181B] text-zinc-100 font-semibold" : "bg-transparent text-zinc-400"
-              }`}
-            >
-              Тоҷикӣ
-            </button>
-          </div>
-          {!isStandalone && bannerDismissed && (
-            <button
-              type="button"
-              className="btn small min-h-[38px]"
-              onClick={() => (installPrompt ? void triggerInstall() : setTab("more"))}
-            >
-              <IconDeviceMobile size={15} /> {pt("installApp", lang)}
-            </button>
-          )}
-        </div>
+        {!isStandalone && bannerDismissed && (
+          <button
+            type="button"
+            className="btn small min-h-[38px]"
+            onClick={() => (installPrompt ? void triggerInstall() : setTab("more"))}
+          >
+            <IconDeviceMobile size={15} /> Install app
+          </button>
+        )}
       </div>
 
       {gpsSharing && (
         <SharingLocationBanner
           lastSeenAt={gpsState.lastSeenAt}
           queuedCount={gpsState.queuedGpsCount}
-          lang={lang}
           onOpenTracking={() => setTab("tracking")}
           onStop={() => chooseGpsSharing(false)}
         />
       )}
 
-      <OutboxBanner lang={lang} />
+      <OutboxBanner />
 
       {!online && snapshotAt && (
         <div className="notice small" style={{ marginBottom: 12 }}>
-          {pt("showingSavedFrom", lang)} {dateTime(snapshotAt)}. {pt("changesSyncLater", lang)}
+          Offline snapshot from {dateTime(snapshotAt)}. Changes will queue and sync when back online.
         </div>
       )}
 
@@ -483,8 +437,8 @@ export function PortalApp({
           {!isStandalone && !bannerDismissed && (
             <div className="panel flex items-center justify-between gap-2.5" style={{ padding: "10px 12px" }}>
               <div className="small">
-                <b>{pt("addHomeTitle", lang)}</b>
-                <div className="muted">{pt("addHomeShort", lang)}</div>
+                <b>Add ABN Driver to Home Screen</b>
+                <div className="muted">Opens straight to your load, even without signal.</div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
@@ -492,7 +446,7 @@ export function PortalApp({
                   className="primary small min-h-[38px]"
                   onClick={() => (installPrompt ? void triggerInstall() : setTab("more"))}
                 >
-                  {installPrompt ? pt("installBtn", lang) : pt("howBtn", lang)}
+                  {installPrompt ? "Install" : "How"}
                 </button>
                 <button type="button" className="small min-h-[38px]" onClick={dismissBanner} aria-label="Dismiss install tip">
                   ✕
@@ -503,13 +457,13 @@ export function PortalApp({
 
           {unconfirmedAnnouncements.length > 0 && (
             <div className="panel border-blue-500/40">
-              <h2>{pt("fromOffice", lang)}</h2>
+              <h2>From the office</h2>
               <div className="stack mt" style={{ gap: 10 }}>
                 {unconfirmedAnnouncements.map((a) => (
                   <article key={a.id} className="portal-stop next">
                     <b>{a.title}</b>
                     <div className="small faint">
-                      {a.sent_by ?? pt("officeSender", lang)} · {dateTime(a.sent_at)}
+                      {a.sent_by ?? "Office"} · {dateTime(a.sent_at)}
                     </div>
                     <p style={{ whiteSpace: "pre-wrap", margin: "6px 0 0", overflowWrap: "anywhere" }}>{a.body}</p>
                     <button
@@ -518,7 +472,7 @@ export function PortalApp({
                       disabled={!online || confirmingId === a.id}
                       onClick={() => void handleConfirmAnnouncement(a.id)}
                     >
-                      {confirmingId === a.id ? pt("saving", lang) : pt("iReadIt", lang)}
+                      {confirmingId === a.id ? "Saving…" : "I read this"}
                     </button>
                   </article>
                 ))}
@@ -529,16 +483,16 @@ export function PortalApp({
           {missingPod.length > 0 && (
             <div className="panel border-amber-500/40 flex flex-wrap items-center justify-between gap-2">
               <div className="small">
-                <b className="text-amber-400">{pt("podMissingPrefix", lang)}</b>{" "}
+                <b className="text-amber-400">POD missing:</b>{" "}
                 {missingPod.slice(0, 3).map((r) => r.ref).join(", ")}
-                {missingPod.length > 3 ? ` (+${missingPod.length - 3} ${pt("moreCount", lang)})` : ""}
+                {missingPod.length > 3 ? ` (+${missingPod.length - 3} more)` : ""}
               </div>
               <button
                 type="button"
                 className="primary small min-h-[42px] px-3"
                 onClick={() => jumpToPapers(missingPod[0].id, "pod")}
               >
-                {pt("uploadPodArrow", lang)}
+                Upload POD →
               </button>
             </div>
           )}
@@ -546,26 +500,23 @@ export function PortalApp({
           {!current ? (
             <>
               <div className="panel empty">
-                <b>{pt("noLoadsTitle", lang)}</b>
-                {pt("noLoadsSub", lang)}
+                <b>No active load right now</b>
+                When dispatch assigns a load to you, it shows up here.
               </div>
               <EmptyStatusCard
                 readyForLoad={data.readyForLoad}
                 hosHoursLeft={data.hosHoursLeft}
                 preferredNextArea={data.preferredNextArea}
-                lang={lang}
               />
             </>
           ) : (
             <div className="panel">
               <div className="row" style={{ justifyContent: "space-between" }}>
-                <h2 style={{ margin: 0 }}>
-                  {pt("loadWord", lang)} {current.ref}
-                </h2>
-                <span className="badge info">{statusLabel(current.dispatch_status, lang)}</span>
+                <h2 style={{ margin: 0 }}>Load {current.ref}</h2>
+                <span className="badge info">{STATUS_LABEL[current.dispatch_status as LoadStatus] ?? current.dispatch_status}</span>
               </div>
               <div className="small muted mt-1">
-                {current.unit_no ? `${pt("truckLabel", lang)} ${current.unit_no} · ` : ""}
+                {current.unit_no ? `Truck ${current.unit_no} · ` : ""}
                 {[
                   current.equipment,
                   current.commodity,
@@ -577,12 +528,12 @@ export function PortalApp({
               </div>
               {current.reference_numbers && (
                 <div className="small mt">
-                  {pt("refsLabel", lang)} <span className="mono">{current.reference_numbers}</span>
+                  Refs: <span className="mono">{current.reference_numbers}</span>
                 </div>
               )}
               {current.instructions && (
                 <div className="notice small mt">
-                  <b>{pt("instructionsLabel", lang)}</b> {current.instructions}
+                  <b>Instructions:</b> {current.instructions}
                 </div>
               )}
 
@@ -599,7 +550,7 @@ export function PortalApp({
                           {[s.address, `${s.city}, ${s.state} ${s.zip ?? ""}`.trim()].filter(Boolean).join(" · ")}
                         </div>
                         <div className="small muted">
-                          {pt("appointmentLabel", lang)}{" "}
+                          Appt:{" "}
                           {s.appt_start
                             ? `${dateTime(s.appt_start)}${s.appt_end ? ` – ${timeOnly(s.appt_end)}` : ""} CT`
                             : "—"}
@@ -607,15 +558,15 @@ export function PortalApp({
                         {s.notes && <div className="small muted">{s.notes}</div>}
                         {s.arrived_at && (
                           <div className="small">
-                            {pt("arrivedLabel", lang)} {dateTime(s.arrived_at)}
+                            Arrived {dateTime(s.arrived_at)}
                             {s.result === "late"
-                              ? ` · ${s.late_min} ${pt("minLateWord", lang)}`
+                              ? ` · ${s.late_min} min late`
                               : s.result
-                                ? ` · ${pt("onTimeWord", lang)}`
+                                ? " · on time"
                                 : ""}
-                            {s.departed_at ? ` · ${pt("leftWord", lang)} ${timeOnly(s.departed_at)}` : ""}
+                            {s.departed_at ? ` · left ${timeOnly(s.departed_at)}` : ""}
                             {s.stop_stage ? ` · ${s.stop_stage}` : ""}
-                            {s.dock_door ? ` · ${pt("doorWord", lang)} ${s.dock_door}` : ""}
+                            {s.dock_door ? ` · Door ${s.dock_door}` : ""}
                           </div>
                         )}
                       </div>
@@ -625,7 +576,7 @@ export function PortalApp({
                         target="_blank"
                         rel="noreferrer"
                       >
-                        <IconMapPin size={16} /> {pt("mapBtn", lang)}
+                        <IconMapPin size={16} /> Map
                       </a>
                     </div>
                     {s === nextStop && (
@@ -634,7 +585,6 @@ export function PortalApp({
                           stopId={s.id}
                           arrived={Boolean(s.arrived_at)}
                           departed={Boolean(s.departed_at)}
-                          lang={lang}
                         />
                         {s.arrived_at && !s.departed_at && (
                           <StopStageCard
@@ -643,7 +593,6 @@ export function PortalApp({
                             stopKind={s.kind}
                             initialStage={s.stop_stage}
                             initialDoor={s.dock_door}
-                            lang={lang}
                           />
                         )}
                       </div>
@@ -666,13 +615,12 @@ export function PortalApp({
                     weightLbs={current.weight_lbs}
                     reeferTempF={current.reefer_temp_f}
                     trailerOptions={data.trailerOptions}
-                    lang={lang}
                   />
                 )}
 
                 {!(nextStop?.arrived_at && !nextStop?.departed_at) &&
                   ["dispatched", "in_transit", "picked_up"].includes(current.dispatch_status) && (
-                    <RoadStatusCard loadId={current.id} lang={lang} />
+                    <RoadStatusCard loadId={current.id} />
                   )}
 
                 {nextStop?.kind === "delivery" &&
@@ -681,7 +629,6 @@ export function PortalApp({
                       loadId={current.id}
                       lumperCents={current.lumper_cents}
                       onJumpToPaper={(docType) => jumpToPapers(current.id, docType)}
-                      lang={lang}
                     />
                   )}
               </div>
@@ -692,16 +639,16 @@ export function PortalApp({
                   className="btn big justify-center"
                   onClick={() => jumpToPapers(current.id, nextStop?.kind === "delivery" ? "pod" : "bol")}
                 >
-                  <IconCamera size={18} /> {pt("sendPaperworkBtn", lang)}
+                  <IconCamera size={18} /> Upload paperwork
                 </button>
               </div>
 
-              <h3 className="mt">{pt("messageOffice", lang)}</h3>
+              <h3 className="mt">Message office</h3>
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!online) {
-                    setNoteMsg(pt("needsSignalNote", lang));
+                    setNoteMsg("Messaging needs a cellular/Wi-Fi signal.");
                     return;
                   }
                   const form = e.currentTarget;
@@ -710,7 +657,7 @@ export function PortalApp({
                   startNote(async () => {
                     await driverNote(current.id, fd);
                     form.reset();
-                    setNoteMsg(pt("sentDispatch", lang));
+                    setNoteMsg("Sent to dispatch ✓");
                     router.refresh();
                   });
                 }}
@@ -718,13 +665,13 @@ export function PortalApp({
               >
                 <input
                   name="body"
-                  placeholder={pt("messagePlaceholder", lang)}
-                  aria-label={pt("messageOffice", lang)}
+                  placeholder="Running 20 min late, wrong dock, lumper…"
+                  aria-label="Message office"
                   className="min-h-[46px]"
                   style={{ flex: 1 }}
                 />
                 <button className="primary min-h-[46px] px-4" disabled={notePending}>
-                  {notePending ? pt("sending", lang) : pt("sendBtn", lang)}
+                  {notePending ? "Sending…" : "Send"}
                 </button>
               </form>
               {noteMsg && <div className="small muted mt-1">{noteMsg}</div>}
@@ -733,8 +680,8 @@ export function PortalApp({
                   {data.events.map((e, i) => (
                     <li key={i}>
                       {dateTime(e.ts)} ·{" "}
-                      {e.body ?? (e.to_status ? statusLabel(e.to_status, lang) : "")}
-                      {e.source === "driver" ? ` ${pt("youTag", lang)}` : ""}
+                      {e.body ?? (e.to_status ? (STATUS_LABEL[e.to_status as LoadStatus] ?? e.to_status) : "")}
+                      {e.source === "driver" ? " (you)" : ""}
                     </li>
                   ))}
                 </ul>
@@ -748,15 +695,14 @@ export function PortalApp({
             lastOdometer={data.assignedTruckOdometer}
             odometerAt={data.assignedTruckOdometerAt}
             today={data.today}
-            lang={lang}
           />
 
           {upcoming.length > 0 && (
             <div className="panel">
-              <h2>{pt("nextLoads", lang)}</h2>
+              <h2>Next loads</h2>
               {upcoming.map((l) => (
                 <div key={l.id} className="small" style={{ padding: "8px 0", borderBottom: "1px solid var(--line)" }}>
-                  <b>{l.ref}</b> · {pt("pickupWord", lang)} {date(l.pu_date)} · {l.origin_city}, {l.origin_state} → {l.dest_city},{" "}
+                  <b>{l.ref}</b> · Pickup {date(l.pu_date)} · {l.origin_city}, {l.origin_state} → {l.dest_city},{" "}
                   {l.dest_state}
                 </div>
               ))}
@@ -768,13 +714,13 @@ export function PortalApp({
       {tab === "papers" && (
         <>
           <div className="panel space-y-3">
-            <h2>{pt("sendPaperworkBtn", lang)}</h2>
+            <h2>Upload paperwork</h2>
             {paperOptions.length === 0 ? (
-              <p className="small muted">{pt("noLoadsForPapers", lang)}</p>
+              <p className="small muted">No active or recent loads available for paperwork upload.</p>
             ) : (
               <>
                 <div className="field">
-                  <label htmlFor="portal-paper-load">{pt("loadWord", lang)}</label>
+                  <label htmlFor="portal-paper-load">Load</label>
                   <select
                     id="portal-paper-load"
                     className="min-h-[44px]"
@@ -789,11 +735,11 @@ export function PortalApp({
                   </select>
                 </div>
                 {activePaperLoadId != null && (
-                  <UploadPaper loadId={activePaperLoadId} defaultType={paperDocType} lang={lang} />
+                  <UploadPaper loadId={activePaperLoadId} defaultType={paperDocType} />
                 )}
                 {activePaperLoadId != null && data.docs.filter((x) => x.load_id === activePaperLoadId).length > 0 && (
                   <div className="small muted">
-                    {pt("sentLabel", lang)}{" "}
+                    Sent:{" "}
                     {data.docs
                       .filter((x) => x.load_id === activePaperLoadId)
                       .map((x) => (
@@ -815,7 +761,7 @@ export function PortalApp({
 
           {data.recent.length > 0 && (
             <div className="panel">
-              <h2>{pt("recentLoadsPods", lang)}</h2>
+              <h2>Recent loads &amp; PODs</h2>
               <div className="stack mt" style={{ gap: 8 }}>
                 {data.recent.map((r) => (
                   <div
@@ -826,14 +772,14 @@ export function PortalApp({
                       <b>{r.ref}</b> · {date(r.pu_date)} → {r.dest_city}, {r.dest_state}
                     </div>
                     {r.pod ? (
-                      <span className="badge ok shrink-0">{pt("podSent", lang)}</span>
+                      <span className="badge ok shrink-0">POD sent</span>
                     ) : (
                       <button
                         type="button"
                         className="small primary shrink-0 min-h-[38px]"
                         onClick={() => jumpToPapers(r.id, "pod")}
                       >
-                        {pt("uploadPodBtn", lang)}
+                        Upload POD
                       </button>
                     )}
                   </div>
@@ -847,19 +793,19 @@ export function PortalApp({
       {tab === "tracking" && (
         <div className="panel space-y-3">
           <div className="panel-head mb-0">
-            <h2>{pt("tabTracking", lang)}</h2>
+            <h2>Tracking</h2>
             <span className={`badge ${online ? "info" : "warn"}`}>
-              {online ? pt("onlineBadge", lang) : pt("offlineBadge", lang)}
+              {online ? "Online" : "Offline"}
             </span>
           </div>
           <div className="rounded-md border border-[#27272A] bg-[#09090B] p-3 space-y-1 text-sm">
-            <div className="small muted">{pt("assignedTruck", lang)}</div>
+            <div className="small muted">Assigned truck</div>
             <div className="font-mono font-semibold text-zinc-100">
-              {data.assignedTruckUnit ? `${pt("truckLabel", lang)} ${data.assignedTruckUnit}` : pt("noTruckAssigned", lang)}
+              {data.assignedTruckUnit ? `Truck ${data.assignedTruckUnit}` : "No truck assigned"}
             </div>
             {current && (
               <div className="small muted">
-                {pt("activeLoadLabel", lang)} <span className="font-mono text-zinc-200">{current.ref}</span>
+                Active load: <span className="font-mono text-zinc-200">{current.ref}</span>
               </div>
             )}
           </div>
@@ -871,12 +817,11 @@ export function PortalApp({
             wakeLocked={gpsState.wakeLocked}
             error={gpsState.error}
             queuedCount={gpsState.queuedGpsCount}
-            lang={lang}
             onToggle={chooseGpsSharing}
           />
           {current && stopsOf(current.id).some((s) => s.arrived_at) && (
             <div className="space-y-1.5">
-              <h3>{pt("stopStamps", lang)}</h3>
+              <h3>This load&apos;s stop stamps</h3>
               {stopsOf(current.id)
                 .filter((s) => s.arrived_at)
                 .map((s) => (
@@ -885,8 +830,8 @@ export function PortalApp({
                       {s.seq}. {s.city}, {s.state}
                     </b>
                     <div className="muted">
-                      {pt("arrivedLabel", lang)} {dateTime(s.arrived_at)}
-                      {s.departed_at ? ` · ${pt("leftWord", lang)} ${dateTime(s.departed_at)}` : ""}
+                      Arrived {dateTime(s.arrived_at)}
+                      {s.departed_at ? ` · left ${dateTime(s.departed_at)}` : ""}
                     </div>
                   </div>
                 ))}
@@ -897,9 +842,9 @@ export function PortalApp({
 
       {tab === "pay" && (
         <div className="panel">
-          <h2>{pt("myPay", lang)}</h2>
+          <h2>My pay</h2>
           {data.settlements.length === 0 ? (
-            <p className="small muted mt">{pt("noSettlements", lang)}</p>
+            <p className="small muted mt">Settlements appear here after the office approves them.</p>
           ) : (
             <div className="table-wrap mt">
               <table>
@@ -914,14 +859,14 @@ export function PortalApp({
                       </td>
                       <td className="small">
                         {s.status === "paid" ? (
-                          <span className="badge ok">{pt("paidBadge", lang)}</span>
+                          <span className="badge ok">paid</span>
                         ) : (
-                          <span className="badge">{pt("approvedBadge", lang)}</span>
+                          <span className="badge">approved</span>
                         )}
                       </td>
                       <td className="num">
                         <a className="btn small min-h-[38px]" href={`/statement/${s.id}`} target="_blank" rel="noreferrer">
-                          {pt("statementBtn", lang)}
+                          Statement
                         </a>
                       </td>
                     </tr>
@@ -932,9 +877,9 @@ export function PortalApp({
           )}
           {(data.ledger.length > 0 || data.balance !== 0) && (
             <>
-              <h3 className="mt">{pt("advancesDeposits", lang)}</h3>
+              <h3 className="mt">Advances and deposits</h3>
               <div className="small">
-                {pt("balanceLabel", lang)} <b>{moneyExact(data.balance)}</b>
+                Balance: <b>{moneyExact(data.balance)}</b>
               </div>
               <div className="table-wrap mt">
                 <table>
@@ -959,41 +904,16 @@ export function PortalApp({
 
       {tab === "more" && (
         <>
-          <div className="panel flex items-center justify-between gap-2">
-            <h2 style={{ margin: 0 }}>{pt("languageLabel", lang)}</h2>
-            <div className="seg" role="group" aria-label={pt("languageLabel", lang)}>
-              <button
-                type="button"
-                onClick={() => chooseLang("en")}
-                className={`border-0 rounded-none px-3 py-2 text-xs min-h-[40px] ${
-                  lang === "en" ? "bg-[#18181B] text-zinc-100 font-semibold" : "bg-transparent text-zinc-400"
-                }`}
-              >
-                English
-              </button>
-              <button
-                type="button"
-                onClick={() => chooseLang("tg")}
-                className={`border-0 rounded-none px-3 py-2 text-xs min-h-[40px] ${
-                  lang === "tg" ? "bg-[#18181B] text-zinc-100 font-semibold" : "bg-transparent text-zinc-400"
-                }`}
-              >
-                Тоҷикӣ
-              </button>
-            </div>
-          </div>
-
           <InstallGuide
             canPrompt={Boolean(installPrompt)}
             isStandalone={isStandalone}
             isIos={isIos}
             onInstall={() => void triggerInstall()}
-            lang={lang}
           />
 
           {data.announcements.length > 0 && (
             <div className="panel">
-              <h2>{pt("fromOffice", lang)}</h2>
+              <h2>From the office</h2>
               <div className="stack mt" style={{ gap: 10 }}>
                 {data.announcements.map((a) => {
                   const waiting = a.needs_confirm && !a.confirmed_at;
@@ -1001,7 +921,7 @@ export function PortalApp({
                     <article key={a.id} className={`portal-stop ${waiting ? "next" : ""}`}>
                       <b>{a.title}</b>
                       <div className="small faint">
-                        {a.sent_by ?? pt("officeSender", lang)} · {dateTime(a.sent_at)}
+                        {a.sent_by ?? "Office"} · {dateTime(a.sent_at)}
                       </div>
                       <p style={{ whiteSpace: "pre-wrap", margin: "6px 0 0", overflowWrap: "anywhere" }}>{a.body}</p>
                       {waiting ? (
@@ -1011,12 +931,12 @@ export function PortalApp({
                           disabled={!online || confirmingId === a.id}
                           onClick={() => void handleConfirmAnnouncement(a.id)}
                         >
-                          {confirmingId === a.id ? pt("saving", lang) : pt("iReadIt", lang)}
+                          {confirmingId === a.id ? "Saving…" : "I read this"}
                         </button>
                       ) : (
                         a.confirmed_at && (
                           <div className="small pos" style={{ marginTop: 6 }}>
-                            {pt("youConfirmed", lang)} {dateTime(a.confirmed_at)}
+                            Confirmed {dateTime(a.confirmed_at)}
                           </div>
                         )
                       )}
@@ -1027,18 +947,18 @@ export function PortalApp({
             </div>
           )}
 
-          <DaysOff items={data.daysOff} today={data.today} lang={lang} />
+          <DaysOff items={data.daysOff} today={data.today} />
 
           <TelegramPairCard links={data.telegramLinks} />
 
-          <AccidentReport officePhone={data.officePhone} lang={lang} />
+          <AccidentReport officePhone={data.officePhone} />
 
           <div className="panel flex flex-wrap gap-2">
             <Link href="/account" className="btn big justify-center">
-              <IconUser size={18} /> {pt("accountBtn", lang)}
+              <IconUser size={18} /> Account &amp; password
             </Link>
             <button type="button" className="btn big danger justify-center" onClick={() => void handleSignOut()}>
-              <IconLogout size={18} /> {pt("signOutBtn", lang)}
+              <IconLogout size={18} /> Sign out
             </button>
           </div>
         </>
@@ -1054,7 +974,7 @@ export function PortalApp({
             onClick={() => setTab("load")}
           >
             <IconTruck size={20} stroke={1.75} />
-            <span>{pt("tabLoad", lang)}</span>
+            <span>Load</span>
             {unconfirmedAnnouncements.length > 0 && <span className="tab-dot" aria-label="Unread notice" />}
           </button>
           <button
@@ -1064,7 +984,7 @@ export function PortalApp({
             onClick={() => setTab("papers")}
           >
             <IconCamera size={20} stroke={1.75} />
-            <span>{pt("tabPapers", lang)}</span>
+            <span>Papers</span>
             {missingPod.length > 0 && <span className="tab-dot" aria-label="Missing POD" />}
           </button>
           <button
@@ -1074,7 +994,7 @@ export function PortalApp({
             onClick={() => setTab("tracking")}
           >
             <IconMapPin size={20} stroke={1.75} />
-            <span>{pt("tabTracking", lang)}</span>
+            <span>Tracking</span>
           </button>
           <button
             type="button"
@@ -1083,7 +1003,7 @@ export function PortalApp({
             onClick={() => setTab("pay")}
           >
             <IconCash size={20} stroke={1.75} />
-            <span>{pt("tabPay", lang)}</span>
+            <span>Pay</span>
           </button>
           <button
             type="button"
@@ -1092,7 +1012,7 @@ export function PortalApp({
             onClick={() => setTab("more")}
           >
             <IconDots size={20} stroke={1.75} />
-            <span>{pt("tabMore", lang)}</span>
+            <span>More</span>
           </button>
         </div>
       </nav>

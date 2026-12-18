@@ -2,7 +2,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { countOutbox, enqueueOutbox, flushOutbox, listOutbox } from "./outbox";
-import { pt, type PortalLang } from "./i18n";
 
 function subscribeOnline(cb: () => void) {
   window.addEventListener("online", cb);
@@ -14,7 +13,7 @@ function subscribeOnline(cb: () => void) {
 }
 
 /** Banner showing offline connectivity and any IndexedDB-queued driver actions. */
-export function OutboxBanner({ lang = "en" }: { lang?: PortalLang }) {
+export function OutboxBanner() {
   const online = useSyncExternalStore(
     subscribeOnline,
     () => navigator.onLine,
@@ -33,10 +32,10 @@ export function OutboxBanner({ lang = "en" }: { lang?: PortalLang }) {
     setSyncing(false);
     if (res.error) setMsg(res.error);
       if (res.synced > 0) {
-        setMsg(`${pt("syncedPrefix", lang)} ${res.synced}`);
+        setMsg(`Synced ${res.synced} queued item(s)`);
         router.refresh();
       }
-    }, [router, lang]);
+    }, [router]);
 
   useEffect(() => {
     let active = true;
@@ -46,7 +45,7 @@ export function OutboxBanner({ lang = "en" }: { lang?: PortalLang }) {
         setQueued(res.remaining);
         if (res.error) setMsg(res.error);
         if (res.synced > 0) {
-          setMsg(`${pt("syncedPrefix", lang)} ${res.synced}`);
+          setMsg(`Synced ${res.synced} queued item(s)`);
           router.refresh();
         }
       });
@@ -72,24 +71,24 @@ export function OutboxBanner({ lang = "en" }: { lang?: PortalLang }) {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("abn:outbox", onOutbox);
     };
-  }, [router, lang]);
+  }, [router]);
 
   if (online && queued === 0 && !msg) return null;
 
   return (
     <div className={`panel flex flex-wrap items-center justify-between gap-2 text-xs ${!online ? "border-amber-500/40" : ""}`} style={{ marginBottom: 12 }}>
       <div className="space-y-0.5">
-        {!online && <div className="font-medium text-amber-400">{pt("offlineMode", lang)}</div>}
+        {!online && <div className="font-medium text-amber-400">Offline mode — saved locally</div>}
         {queued > 0 && (
           <div className="font-mono text-zinc-200">
-            {queued === 1 ? pt("queuedSingular", lang) : `${queued} ${pt("queuedPlural", lang)}`}
+            {queued === 1 ? "1 item queued for sync" : `${queued} items queued for sync`}
           </div>
         )}
         {msg && <div className="text-zinc-400">{msg}</div>}
       </div>
       {queued > 0 && online && (
         <button type="button" className="primary small min-h-[38px] px-3" disabled={syncing} onClick={() => void syncNow()}>
-          {syncing ? pt("syncing", lang) : pt("syncNow", lang)}
+          {syncing ? "Syncing…" : "Sync now"}
         </button>
       )}
     </div>
@@ -101,12 +100,10 @@ export function StopButtons({
   stopId,
   arrived,
   departed,
-  lang = "en",
 }: {
   stopId: number;
   arrived: boolean;
   departed: boolean;
-  lang?: PortalLang;
 }) {
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<string | null>(null);
@@ -142,7 +139,7 @@ export function StopButtons({
       start(async () => {
         const queueOffline = async () => {
           await enqueueOutbox({ kind: "stop", stopId, which, lat, lon, queuedAt: new Date().toISOString() });
-          setMsg(pt("savedOfflineSync", lang));
+          setMsg("Saved offline — will sync when signal returns.");
         };
 
         if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -181,14 +178,14 @@ export function StopButtons({
   if (effectiveDeparted) {
     return (
       <span className={`badge ${departed ? "ok" : "med"}`}>
-        {departed ? pt("doneBadge", lang) : pt("leftSavedOffline", lang)}
+        {departed ? "Done" : "Left saved (offline)"}
       </span>
     );
   }
   return (
     <div className="stack" style={{ gap: 6 }}>
       {queuedStop.arrived && !arrived && (
-        <span className="small text-amber-400">{pt("arrivedSavedOffline", lang)}</span>
+        <span className="small text-amber-400">Arrived saved offline — waiting for signal</span>
       )}
       <div className="row">
         {!effectiveArrived && (
@@ -198,7 +195,7 @@ export function StopButtons({
             disabled={pending}
             onClick={() => tap("arrived")}
           >
-            {pending ? pt("saving", lang) : pt("iArrived", lang)}
+            {pending ? "Saving…" : "I arrived"}
           </button>
         )}
         {effectiveArrived && (
@@ -208,7 +205,7 @@ export function StopButtons({
             disabled={pending}
             onClick={() => tap("departed")}
           >
-            {pending ? pt("saving", lang) : pt("iLeft", lang)}
+            {pending ? "Saving…" : "I left"}
           </button>
         )}
       </div>
@@ -231,21 +228,19 @@ export async function shrinkImage(f: File): Promise<Blob> {
 }
 
 const DOC_TYPES = [
-  ["bol", "docBol"],
-  ["pod", "docPod"],
-  ["lumper", "docLumper"],
-  ["scale", "docScale"],
-  ["receipt", "docReceipt"],
+  ["bol", "BOL"],
+  ["pod", "Signed POD"],
+  ["lumper", "Lumper"],
+  ["scale", "Scale ticket"],
+  ["receipt", "Receipt"],
 ] as const;
 
 export function UploadPaper({
   loadId,
   defaultType = "bol",
-  lang = "en",
 }: {
   loadId: number;
   defaultType?: string;
-  lang?: PortalLang;
 }) {
   const [type, setType] = useState(defaultType);
   const [state, setState] = useState<"idle" | "sending" | "done" | "queued" | string>("idle");
@@ -301,7 +296,7 @@ export function UploadPaper({
         return;
       }
       const j = await r.json().catch(() => ({}));
-      setState(j.error ?? pt("uploadFailed", lang));
+      setState(j.error ?? "Upload failed — try again");
     } catch {
       await queueOffline();
     }
@@ -310,7 +305,7 @@ export function UploadPaper({
   return (
     <div className="stack" style={{ gap: 10 }}>
       <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5" role="radiogroup" aria-label="Paper type">
-        {DOC_TYPES.map(([k, key]) => (
+        {DOC_TYPES.map(([k, label]) => (
           <button
             key={k}
             type="button"
@@ -321,16 +316,16 @@ export function UploadPaper({
               type === k ? "border-zinc-300 bg-[#F4F4F5] text-[#09090B] font-semibold" : "border-[#27272A] bg-[#09090B] text-zinc-300"
             }`}
           >
-            {pt(key, lang)}
+            {label}
           </button>
         ))}
       </div>
       <label className="btn primary big justify-center" style={{ textAlign: "center" }}>
-        {state === "sending" ? pt("compressingSending", lang) : pt("takePhotoBtn", lang)}
+        {state === "sending" ? "Compressing & sending…" : "Take photo / choose file"}
         <input type="file" accept="image/*,application/pdf" capture="environment" multiple hidden onChange={(e) => send(e.target.files)} />
       </label>
-      {state === "done" && <span className="small pos">{pt("sentOfficeOk", lang)}</span>}
-      {state === "queued" && <span className="small text-amber-400">{pt("savedOutboxUpload", lang)}</span>}
+      {state === "done" && <span className="small pos">Sent to office ✓</span>}
+      {state === "queued" && <span className="small text-amber-400">Saved to outbox — uploads automatically when back online</span>}
       {state !== "idle" && state !== "sending" && state !== "done" && state !== "queued" && <span className="small neg">{state}</span>}
     </div>
   );
