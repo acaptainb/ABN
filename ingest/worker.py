@@ -16,6 +16,7 @@ Jobs (each isolated: a failure is logged and retried next round, never stops the
   daily        clear old notifications
   always       Telegram bot (only when TELEGRAM_BOT_TOKEN is set)
   every 60 s   heartbeat (worker_heartbeats), so the app can show when this process has stopped
+  every 15 s   Samsara (trucks, GPS, faults, inspections, maintenance) when an account is on
   DEMO only    simulated truck movement (database must be abn_demo and marked demo)
 """
 from __future__ import annotations
@@ -241,6 +242,11 @@ def job_state_miles(conn) -> dict:
     return run(conn)
 
 
+def job_samsara(conn) -> dict:
+    from .samsara import run
+    return run(conn)
+
+
 def mailboxes() -> list[dict]:
     """Every company's active mailboxes with their passwords, for the IDLE watcher. Kept in memory only."""
     out = []
@@ -265,6 +271,7 @@ def main() -> int:
                                              ("proposals", 300, per_org(job_proposals)), ("state-miles", 3600, per_org(job_state_miles)),
                                              ("telegram-chat", 60, per_org(job_telegram_chat))]
     jobs.append(("email", 120, per_org(job_email)))      # every company's mailboxes (Admin → Email); nothing to do until one is added
+    jobs.append(("samsara", 15, per_org(job_samsara)))   # nothing to do until a token is saved
     if os.environ.get("ABN_GEOCODER") == "census":
         jobs.append(("geocode", 60, per_org(job_geocode)))
     if is_demo():
@@ -281,7 +288,7 @@ def main() -> int:
         from .telegram_bot import run_forever
         threading.Thread(target=run_forever, args=(heartbeat,), name="telegram", daemon=True).start()
     log("started: ai queue (one job at a time, chat first), " + ", ".join(f"{n} every {int(s)}s" for n, s, _ in jobs))
-    next_run = {n: time.monotonic() + (5 if n in ("ontime", "demo-gps", "notifications") else 20) for n, _, _ in jobs}
+    next_run = {n: time.monotonic() + (5 if n in ("ontime", "demo-gps", "notifications", "samsara") else 20) for n, _, _ in jobs}
     failed: dict[str, str] = {}      # jobs whose last run failed
     beat = 0.0
     while True:
