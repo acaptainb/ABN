@@ -74,7 +74,8 @@ export default async function Portal() {
   const d = await db(async (q) => {
     const loads = await q<LoadRow>(
       `select l.id, coalesce(l.load_number, l.trip_id) ref, l.dispatch_status, l.pu_date::text, t.unit_no, l.equipment, l.commodity, l.weight_lbs::float8 weight_lbs,
-              tr.number trailer_no, l.seal_number, l.pieces, l.reefer_temp_f::float8 reefer_temp_f, l.lumper_cents::bigint lumper_cents,
+              tr.number trailer_no, l.seal_number, l.pieces, l.reefer_temp_f::float8 reefer_temp_f,
+              (select sum(e.amount_cents)::bigint from load_expenses e where e.load_id = l.id and e.kind = 'lumper') lumper_cents,
               l.instructions, l.reference_numbers, l.origin_city, l.origin_state, l.dest_city, l.dest_state, l.loaded_miles::float8 loaded_miles
          from loads l
          left join trucks t on t.id = l.truck_id

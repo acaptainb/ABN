@@ -1,12 +1,11 @@
--- Driver portal structured check-ins (G10):
+-- Driver portal structured check-ins & phone location (G10 + G9):
 -- Reuses loads (trailer_id, seal_number, weight_lbs, reefer_temp_f), trailers, load_stops,
--- load_events (check_call), documents, trucks.odometer, and service_records.
--- Adds only the missing pieces/lumper/dock/availability columns and driver-scoped RLS/RPCs.
+-- load_expenses (lumper), load_events (check_call), documents, trucks.odometer, and service_records.
+-- Adds only the missing pieces/dock/availability columns, phone GPS source, and driver-scoped RLS/RPCs.
 set client_min_messages = warning;
 
 alter table loads
-  add column if not exists pieces int check (pieces is null or pieces >= 0),
-  add column if not exists lumper_cents bigint check (lumper_cents is null or lumper_cents >= 0);
+  add column if not exists pieces int check (pieces is null or pieces >= 0);
 
 alter table load_stops
   add column if not exists dock_door text,
@@ -22,6 +21,10 @@ alter table people
 drop policy if exists load_events_portal on load_events;
 create policy load_events_portal on load_events for select
   using ((select app.can('portal.view')) and load_id in (select app.my_load_ids()) and kind in ('status','stop','document','note','check_call'));
+
+drop policy if exists load_expenses_portal on load_expenses;
+create policy load_expenses_portal on load_expenses for select
+  using ((select app.can('portal.view')) and load_id in (select app.my_load_ids()) and kind = 'lumper');
 
 drop policy if exists trailers_portal on trailers;
 create policy trailers_portal on trailers for select
@@ -138,6 +141,8 @@ declare
   v_road text := nullif(trim(coalesce(p_road_state, '')), '');
   v_parts text[] := '{}';
   v_sev text := 'info';
+  v_lumper_doc bigint := null;
+  v_lumper_exp bigint := null;
 begin
   if not app.can('portal.view') or v_person is null then
     raise exception 'Only drivers can do this';
@@ -170,7 +175,30 @@ begin
   end if;
 
   if p_lumper_cents is not null then
-    update loads set lumper_cents = p_lumper_cents where id = p_load and org_id = v_org;
+    select id into v_lumper_doc
+      from documents
+     where org_id = v_org and load_id = p_load and doc_type = 'lumper' and not archived
+     order by created_at desc, id desc limit 1;
+
+    select id into v_lumper_exp
+      from load_expenses
+     where org_id = v_org and load_id = p_load and kind = 'lumper' and note = 'Driver reported'
+     order by id asc limit 1;
+
+    if v_lumper_exp is not null then
+      update load_expenses
+         set amount_cents = p_lumper_cents,
+             document_id  = coalesce(document_id, v_lumper_doc),
+             updated_at   = now(),
+             updated_by   = app.uid()
+       where id = v_lumper_exp;
+    elsif p_lumper_cents > 0 and not exists (
+      select 1 from load_expenses
+       where org_id = v_org and load_id = p_load and kind = 'lumper' and amount_cents = p_lumper_cents
+    ) then
+      insert into load_expenses (org_id, load_id, kind, amount_cents, paid_by, billable, reimburse, document_id, note, created_at, created_by)
+      values (v_org, p_load, 'lumper', p_lumper_cents, 'company', true, false, v_lumper_doc, 'Driver reported', now(), app.uid());
+    end if;
   end if;
 
   if v_road = 'on_time' then
@@ -343,6 +371,8 @@ alter table gps_positions drop constraint if exists gps_positions_source_check;
 alter table gps_positions
   add constraint gps_positions_source_check check (source in ('panda','traccar','other','phone'));
 
+create index if not exists gps_positions_device_ts on gps_positions (org_id, device_id, ts desc);
+
 drop policy if exists gps_positions_portal on gps_positions;
 create policy gps_positions_portal on gps_positions for select
   using ((select app.can('portal.view')) and truck_id in (select app.my_truck_ids()));
@@ -411,9 +441,12 @@ begin
   v_device := 'phone:' || v_person;
 
   -- Refuse too-frequent points (< 15s apart) and impossible teleport jumps (> 130 mph over > 1 mile).
+  -- Bounded to +/- 1 hour around p_ts so the query stays fast via gps_positions_device_ts.
   select ts, lat, lon into v_prev
     from gps_positions
-   where org_id = v_org and device_id = v_device
+   where org_id = v_org
+     and device_id = v_device
+     and ts between p_ts - interval '1 hour' and p_ts + interval '1 hour'
    order by abs(extract(epoch from (ts - p_ts))) asc
    limit 1;
 
