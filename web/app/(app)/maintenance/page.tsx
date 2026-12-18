@@ -148,8 +148,8 @@ export default async function Maintenance(props: PageProps<"/maintenance">) {
       {sp.saved && <div className="success" style={{ marginBottom: 12 }}>{String(sp.saved)}</div>}
       {sp.error && <div className="error" style={{ marginBottom: 12 }}>{String(sp.error)}</div>}
       <div className="row" style={{ marginBottom: 12, gap: 8 }}>
-        <span className="badge high font-mono">{counts.overdue} overdue</span>
-        <span className="badge med font-mono">{counts.soon} due soon</span>
+        <span className="badge high font-mono">{counts.overdue} overdue{d.samsaraConnected ? " in ABN" : ""}</span>
+        <span className="badge med font-mono">{counts.soon} due soon{d.samsaraConnected ? " in ABN" : ""}</span>
         <span className="badge font-mono">{d.open.length} in shop now</span>
         <span className="spacer" />
         <span className="small muted">Miles come from GPS/ELD odometer when connected, otherwise from service records.</span>
@@ -376,7 +376,7 @@ export default async function Maintenance(props: PageProps<"/maintenance">) {
                                   <td>
                                     <div>
                                       {wo.title}{" "}
-                                      <span className={`badge ${open ? "med" : "ok"}`}>{wo.status || (open ? "Open" : "Closed")}</span>
+                                      <span className={`badge ${open ? "med" : "ok"}`}>{wo.status ? (wo.status[0].toUpperCase() + wo.status.slice(1)).replace(/_/g, " ") : open ? "Open" : "Closed"}</span>
                                     </div>
                                     <div className="small muted">
                                       {[wo.shop, wo.opened_on ? `opened ${date(wo.opened_on)}` : null, wo.odometer ? `${num(wo.odometer)} mi` : null].filter(Boolean).join(" · ")}

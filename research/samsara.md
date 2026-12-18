@@ -42,6 +42,8 @@ ABN only reads. It never writes to Samsara.
 Rules
 - Only a **confirmed** vehicle writes positions, faults or maintenance for a truck. Same VIN: the worker confirms it by itself. Same unit number or plate: suggestion only. A decision a person made is never changed by the worker.
 - Samsara's work orders and schedules never change profit, dispatch or ABN's own maintenance. A person presses "Add to ABN", which makes a `service_records` row and fills `copied_to`, once.
+- `match = 'none'` with `match_reason = 'unmatched by hand'` is a person's decision too: the worker does not match or suggest that row again.
+- A service schedule comes back: when its next due date or miles move forward, the worker clears `copied_to`, so the next service can be added too. A work order is added once.
 - A refused feed (`no_access`) never stops the others and is shown calmly: "Not in your Samsara plan, or the token doesn't allow it".
 - New token or account switched on: status goes to `new`; the worker picks it up within 15 s.
 - Never print, log or store the token anywhere else. Not in errors, not in tests.

@@ -201,7 +201,7 @@ export async function unmatchVehicle(vehicleId: number) {
   try {
     await db(async (q) => {
       await q(
-        "update samsara_vehicles set match = 'none', truck_id = null, match_reason = null where id = $1",
+        "update samsara_vehicles set match = 'none', truck_id = null, match_reason = case when match <> 'ignored' then 'unmatched by hand' end where id = $1",
         [vehicleId],
       );
     }, "settings.edit", "settings.manage");
@@ -344,7 +344,7 @@ export async function unmatchDriver(driverId: number) {
   try {
     await db(async (q) => {
       await q(
-        "update samsara_drivers set match = 'none', person_id = null, match_reason = null where id = $1",
+        "update samsara_drivers set match = 'none', person_id = null, match_reason = case when match <> 'ignored' then 'unmatched by hand' end where id = $1",
         [driverId],
       );
     }, "settings.edit", "settings.manage");

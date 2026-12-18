@@ -206,7 +206,7 @@ export default async function SamsaraAdminPage(props: PageProps<"/admin/samsara"
         <div className="grid g2">
           <div className="panel">
             <h2>How to create a read-only Samsara token</h2>
-            <ol className="small muted stack" style={{ paddingLeft: 18, marginTop: 10, gap: 6 }}>
+            <ol className="small muted stack" style={{ paddingLeft: 18, marginTop: 10, gap: 6, listStyle: "decimal" }}>
               <li>Sign in to Samsara and go to <b>Settings → API Tokens → Add an API Token</b>.</li>
               <li>Name the token <b>ABN</b>.</li>
               <li>
