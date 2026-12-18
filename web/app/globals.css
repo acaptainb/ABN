@@ -1193,6 +1193,12 @@
       font-size: 18px;
     }
   }
+  @media (max-height: 700px) {
+    .map-page {
+      height: min(360px, calc(100vh - 120px));
+      min-height: 200px;
+    }
+  }
 }
 
 /* ── Driver calendar ── */

@@ -20,6 +20,13 @@ import psycopg
 from psycopg.rows import dict_row
 
 CT = ZoneInfo("America/Chicago")
+
+
+def arrival_if_past(when: datetime | None, now: datetime) -> datetime | None:
+    """Drop an arrival that has not happened yet. A future stamp shows up as a negative wait."""
+    if when is None or when > now:
+        return None
+    return when
 CITIES = [  # city, state, lat, lon
     ("Joliet", "IL", 41.525, -88.082), ("Chicago", "IL", 41.878, -87.630), ("Indianapolis", "IN", 39.768, -86.158),
     ("Columbus", "OH", 39.961, -82.999), ("Dallas", "TX", 32.777, -96.797), ("Houston", "TX", 29.760, -95.370),
@@ -121,6 +128,7 @@ def main() -> None:
 
         # ── loads with stops, fuel, ELD miles ──
         n_load = 0
+        now = datetime.now(CT)
         for tr in trucks[:-1]:
             day = start + timedelta(days=rnd.randint(0, 3))
             while day < today + timedelta(days=3):
@@ -148,8 +156,8 @@ def main() -> None:
                           f"DM{n_load:05d}", f"DM{n_load:05d}", customer, tr["ent"], tr["id"], tr["driver"], pu.date(), de.date(),
                           o[0], o[1], d[0], d[1], round(miles), rev, st, "Reefer 53'" if tr["ent"] == e2 else "Dry van 53'",
                           de if st == "completed" else None, de + timedelta(hours=6) if st == "completed" else None, uid)["id"]
-                arr_p = pu + timedelta(minutes=rnd.randint(-40, 90)) if st not in ("assigned", "dispatched") else None
-                arr_d = de + timedelta(minutes=rnd.randint(-60, 150)) if st == "completed" or st == "at_delivery" else None
+                arr_p = arrival_if_past(pu + timedelta(minutes=rnd.randint(-40, 90)), now) if st not in ("assigned", "dispatched") else None
+                arr_d = arrival_if_past(de + timedelta(minutes=rnd.randint(-60, 150)), now) if st == "completed" or st == "at_delivery" else None
                 x("""insert into load_stops (load_id, seq, kind, facility, city, state, lat, lon, appt_start, appt_end, arrived_at, departed_at, arrival_source)
                      values (%s,1,'pickup',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", lid, f"DEMO DC {o[0]}", o[0], o[1], o[2], o[3], pu, pu + timedelta(hours=2),
                   arr_p, arr_p + timedelta(hours=1, minutes=30) if arr_p else None, "gps" if arr_p else None)

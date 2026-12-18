@@ -26,7 +26,7 @@ def msg(i, text, who=1, at=0, **kw):
 
 def export(folder, messages, **chat):
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "result.json").write_text(json.dumps({"name": "ABN drivers", "type": "private_supergroup", "id": 777, "messages": messages, **chat}, ensure_ascii=False))
+    (folder / "result.json").write_text(json.dumps({"name": "ABN drivers", "type": "private_supergroup", "id": 777, "messages": messages, **chat}, ensure_ascii=False), encoding="utf-8")
     return folder
 
 
@@ -59,7 +59,7 @@ def test_zip_and_full_export(tmp_path):
         z.writestr("../../outside.txt", "no")
     folder = th.open_export(tmp_path / "e.zip", tmp_path / "work" / "open")
     assert th.chats_in(folder)[0]["id"] == 777 and not (tmp_path / "outside.txt").exists()
-    (src / "result.json").write_text(json.dumps({"chats": {"list": [{"type": "personal_chat", "id": 1, "messages": []}, {"type": "private_group", "id": 5, "name": "G", "messages": [msg(1, "x")]}]}}))
+    (src / "result.json").write_text(json.dumps({"chats": {"list": [{"type": "personal_chat", "id": 1, "messages": []}, {"type": "private_group", "id": 5, "name": "G", "messages": [msg(1, "x")]}]}}), encoding="utf-8")
     chats = th.chats_in(src)
     assert [th.bot_id(c) for c in chats] == [-5] and th.bot_id({"type": "private_supergroup", "id": 777}) == -100777
 

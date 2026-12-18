@@ -25,4 +25,34 @@ Open http://localhost:3000 and create the first admin account.
 
 Tests: `ingest/.venv/bin/python -m pytest ingest/tests`
 
+## Windows
+
+Install PostgreSQL 18, Python 3.13, and Node 22. Add `C:\Program Files\PostgreSQL\18\bin` to PATH so `psql` is available. The PostgreSQL service has to be running.
+
+`db/setup.sh` is bash and expects `psql` on PATH. Git Bash can run it. The Python setup script looks for `python3`, so on Windows create the environment with the launcher instead:
+
+```powershell
+py -3.13 -m venv ingest\.venv
+ingest\.venv\Scripts\python.exe -m pip install -r ingest\requirements.txt
+copy .env.example web\.env.local
+```
+
+In `web\.env.local`, point `DATABASE_URL` at database `abn` with the local `abn_app` role. That role and its local password are created in `db/migrations/0002_rls.sql`. Fill in `SESSION_SECRET`. Set `ABN_PYTHON` to `../ingest/.venv/Scripts/python.exe`.
+
+```powershell
+cd web
+npm ci
+npx next dev -H 127.0.0.1 -p 3000
+```
+
+Tests, from the repo root. `ABN_TEST_DB` is a superuser URL of a scratch database whose name contains `test`, such as a copy of `abn_test`. Leave the real `abn` database out of it.
+
+```powershell
+$env:PYTHONUTF8 = "1"
+$env:ABN_TEST_DB = "postgresql://postgres@127.0.0.1:5432/abn_test"
+ingest\.venv\Scripts\python.exe -m pytest ingest/tests
+cd web
+npm test
+```
+
 Real data never goes in git: `data/`, `private/`, `.env*` and `db/seed/local.sql` are ignored.

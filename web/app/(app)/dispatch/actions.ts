@@ -3,9 +3,10 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db, rethrowNext } from "@/lib/auth";
 import type { Q } from "@/lib/db";
+import { withUser } from "@/lib/db";
+import { osrmUrl, parseOsrm, parseValhalla, valhallaRequest } from "@/lib/truck-route";
 import { STATUSES, STATUS_LABEL, type LoadStatus } from "@/lib/dispatch";
 import { TZ } from "@/lib/format";
-import { decodePolyline6, encodePolyline6 } from "../map/polyline";
 
 const s = (v: FormDataEntryValue | null) => (v == null ? "" : String(v).trim());
 const n = (v: FormDataEntryValue | null) => (s(v) === "" ? null : Number(s(v)));
@@ -66,44 +67,51 @@ async function saveStops(q: Q, loadId: number, stops: Stop[]) {
       where l.id = $1`, [loadId, TZ]);
 }
 
-/** Cache truck-legal route polyline & miles once per load create/stop-update via Valhalla Lite. */
-async function cacheValhallaRoute(q: Q, loadId: number) {
+/** Ask for a truck road, then a public driving road. Never store a straight line. */
+async function cacheValhallaRoute(q: Q, loadId: number, userId: number) {
   const pts = await q<{ lat: number; lon: number }>(
     "select lat::float8 lat, lon::float8 lon from load_stops where load_id = $1 and lat is not null and lon is not null order by seq",
     [loadId],
   );
   if (pts.length < 2) return;
-  const endpoint = process.env.VALHALLA_URL || "http://127.0.0.1:8002/route";
-  try {
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        locations: pts.map((p) => ({ lat: p.lat, lon: p.lon })),
-        costing: "truck",
-        directions_options: { units: "miles" },
-      }),
-      signal: AbortSignal.timeout(2500),
-    });
-    if (!res.ok) return;
-    const data = (await res.json()) as {
-      trip?: { legs?: { shape?: string }[]; summary?: { length?: number } };
+  const [row] = await q<{ route_polyline: string | null; weight_lbs: number | null }>(
+    "select route_polyline, weight_lbs::float8 weight_lbs from loads where id = $1",
+    [loadId],
+  );
+  const weight = row?.weight_lbs ?? null;
+  const stops = pts;
+  void withUser(userId, async (q2) => {
+    const save = async (polyline: string, miles: number) => {
+      await q2("update loads set route_polyline = $2, route_miles = $3 where id = $1", [loadId, polyline, miles]);
     };
-    const legs = data.trip?.legs ?? [];
-    const merged: [number, number][] = [];
-    for (const leg of legs) {
-      if (!leg.shape) continue;
-      const decoded = decodePolyline6(leg.shape);
-      if (merged.length && decoded.length) merged.push(...decoded.slice(1));
-      else merged.push(...decoded);
+    try {
+      const endpoint = process.env.VALHALLA_URL || "http://127.0.0.1:8002/route";
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(valhallaRequest(stops, weight)),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) {
+        const parsed = parseValhalla(await res.json());
+        if (parsed) {
+          await save(parsed.polyline, parsed.miles);
+          return;
+        }
+      }
+    } catch {
+      // local truck router is down; fall through to a public road route
     }
-    if (merged.length < 2) return;
-    const polyline = encodePolyline6(merged);
-    const miles = data.trip?.summary?.length != null ? Math.round(data.trip.summary.length * 10) / 10 : null;
-    await q("update loads set route_polyline = $2, route_miles = coalesce($3, route_miles) where id = $1", [loadId, polyline, miles]);
-  } catch {
-    // Valhalla Lite is optional / local; never block load dispatch if offline
-  }
+    try {
+      const res = await fetch(osrmUrl(stops), { signal: AbortSignal.timeout(20000) });
+      if (!res.ok) return;
+      const parsed = parseOsrm(await res.json());
+      if (!parsed) return;
+      await save(parsed.polyline, parsed.miles);
+    } catch {
+      // no road yet; the map leaves the line off rather than drawing a straight guess
+    }
+  });
 }
 
 function back(path: string, msg: string, err = false): never {
@@ -132,7 +140,7 @@ export async function saveLoad(id: number | null, fd: FormData) {
     const podHoldPay = fd.get("pod_hold_pay") === "on";
     const podVerified = fd.get("pod_verified") === "on";
 
-    loadId = await db(async (q) => {
+    loadId = await db(async (q, u) => {
       const vals = [
         loadNumber, n(fd.get("customer_id")), entity, truck, person, rate ?? 0, s(fd.get("equipment")) || null,
         n(fd.get("weight_lbs")), s(fd.get("commodity")) || null, s(fd.get("instructions")) || null,
@@ -184,7 +192,7 @@ export async function saveLoad(id: number | null, fd: FormData) {
         if ((truck || person)) await q("update loads set dispatch_status = 'assigned' where id = $1 and dispatch_status in ('new','available')", [lid]);
       }
       await saveStops(q, lid!, stops);
-      await cacheValhallaRoute(q, lid!);
+      await cacheValhallaRoute(q, lid!, u.id);
 
       const inboxId = n(fd.get("inbox_id")), docId = n(fd.get("document_id"));
       if (inboxId && !id) {
