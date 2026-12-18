@@ -75,6 +75,7 @@ const ITEMS: CmdItem[] = [
   { label: "Notifications", href: "/notifications", group: "Company", keywords: "bell unread", icon: AlertTriangle },
   { label: "Company Admin", href: "/admin", group: "Company", keywords: "settings users roles email", perms: ["settings.view", "settings.edit", "fleet.edit", "drivers.edit", "finance.edit", "settlements.manage", "employees.view", "employees.manage"], icon: Settings },
   { label: "Preferences & Thresholds", href: "/admin/preferences", group: "Company", keywords: "timezone detention geofence reports schedule", perms: ["settings.view", "settings.edit"], icon: Settings },
+  { label: "Samsara ELD & GPS", href: "/admin/samsara", group: "Company", keywords: "samsara token eld gps faults dvirs match", perms: ["settings.view", "settings.edit", "settings.manage"], icon: Truck },
   { label: "Account & Security", href: "/account", group: "Company", keywords: "password 2fa sessions", icon: Building2 },
 ];
 

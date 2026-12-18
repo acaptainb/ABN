@@ -6,6 +6,7 @@ import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { LiveTruck } from "@/lib/fleet-live";
 import { dwellLabel, positionFreshnessText, truckColor } from "@/lib/map-labels";
+import { positionSourceLabel } from "@/lib/samsara";
 import { isEstimateRoute, planLeg, type Leg } from "@/lib/truck-route";
 import { parseRoutePolyline } from "./polyline";
 
@@ -590,8 +591,12 @@ export function MapView({
         moving
           ? `<svg width="11" height="11" viewBox="0 0 24 24" fill="${hue}" style="transform:rotate(${heading}deg);flex:none"><path d="M12 2L19 21L12 17L5 21L12 2Z"/></svg>`
           : `<span style="width:7px;height:7px;border-radius:50%;background:${hue};display:inline-block;flex:none"></span>`;
+      const warnDot =
+        t.has_stop_fault || t.has_unsafe_inspection
+          ? `<span title="${esc(t.has_stop_fault && t.has_unsafe_inspection ? "Stop fault and unsafe inspection" : t.has_stop_fault ? "Stop-lamp fault" : "Unsafe inspection")}" style="width:7px;height:7px;border-radius:50%;background:#F43F5E;border:1px solid #09090B;display:inline-block;flex:none"></span>`
+          : "";
 
-      pill.innerHTML = `${arrow}<span>TRK #${esc(t.unit_no)}</span><span style="color:#A1A1AA;font-weight:500">${esc(fresh)}</span>`;
+      pill.innerHTML = `${arrow}<span>TRK #${esc(t.unit_no)}</span>${warnDot}<span style="color:#A1A1AA;font-weight:500">${esc(fresh)}</span>`;
 
       const av = document.createElement("div");
       av.style.cssText =
@@ -632,7 +637,10 @@ export function MapView({
             (t.stop_eta ? `<div style="font-family:monospace;font-size:11px;color:#A1A1AA">ETA ${ct(t.stop_eta)} CT</div>` : "") +
             `</div>`
           : `<div style="margin-top:6px;color:#71717A;font-size:11px">Idle / Ready for dispatch</div>`) +
-        `<div style="margin-top:4px;font-family:monospace;font-size:10.5px;color:#71717A">${esc(fresh)}${t.ts ? ` · ${ct(t.ts)}` : ""}</div>` +
+        `<div style="margin-top:4px;font-family:monospace;font-size:10.5px;color:#71717A">${esc(fresh)}${t.ts ? ` · ${ct(t.ts)}` : ""}${t.pos_source ? ` · ${esc(positionSourceLabel(t.pos_source))}` : ""}</div>` +
+        (t.has_stop_fault || t.has_unsafe_inspection
+          ? `<div style="margin-top:4px;font-size:11px;font-weight:600;color:#FDA4AF">${t.has_stop_fault && t.has_unsafe_inspection ? "Stop-lamp fault & unsafe inspection" : t.has_stop_fault ? "Stop-lamp fault" : "Unsafe inspection"}</div>`
+          : "") +
         `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">` +
         `${phoneHtml}` +
         `<a href="${tgHref}" style="padding:4px 8px;border-radius:5px;border:1px solid #27272A;background:#18181B;color:#93C5FD;font-size:11px;text-decoration:none">Telegram / Driver</a>` +
@@ -1228,7 +1236,21 @@ export function MapView({
                     Close
                   </button>
                 </div>
-                <div className="text-xs text-zinc-400">{sel.drivers ?? "No driver assigned"}</div>
+                <div className="text-xs text-zinc-400">
+                  {sel.drivers ?? "No driver assigned"}
+                  {sel.pos_source ? ` · Position: ${positionSourceLabel(sel.pos_source)}` : ""}
+                </div>
+                {(sel.has_stop_fault || sel.has_unsafe_inspection) && (
+                  <div>
+                    <Link href={`/maintenance?truck=${sel.id}`} className="badge high">
+                      {sel.has_stop_fault && sel.has_unsafe_inspection
+                        ? "Stop fault & unsafe inspection"
+                        : sel.has_stop_fault
+                          ? "Stop-lamp fault"
+                          : "Unsafe inspection"}
+                    </Link>
+                  </div>
+                )}
                 {plans[sel.id] && (
                   <div className={`text-xs font-mono ${plans[sel.id].empty ? "text-amber-300" : "text-emerald-300"}`}>
                     {legWords(sel)}

@@ -9,6 +9,16 @@ import { DocsPanel } from "@/components/DocsPanel";
 import { DotFileCard } from "@/components/DotFileCard";
 import { Timeline } from "@/components/Timeline";
 import { TruckStatus } from "@/components/TruckStatus";
+import {
+  ageText,
+  isStopFault,
+  positionSourceLabel,
+  sortFaultsByUrgency,
+  sortSchedulesByUrgency,
+  type ExternalMaintRow,
+  type TruckFaultRow,
+  type TruckInspectionRow,
+} from "@/lib/samsara";
 
 export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
   const { id } = await props.params;
@@ -60,11 +70,68 @@ export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
         "select id, rule_code, severity, title, status, amount_cents, created_at from alerts where truck_id = $1 order by created_at desc limit 50", [id]) : [],
       eld: await q<{ state: string; miles: number }>(
         "select state, sum(miles)::float8 miles from eld_miles where truck_id = $1 and period_start between $2 and $3 group by state order by 2 desc", [id, f.month, f.monthEnd]),
+      faults: await q<TruckFaultRow>(
+        `select id, truck_id, code, description, lamps, severity, occurrences, first_seen_at, last_seen_at, cleared_at
+           from truck_faults
+          where truck_id = $1 and cleared_at is null
+          order by case when severity = 'stop' or 'stop' = any(lamps) then 0 when severity = 'warning' then 1 else 2 end, last_seen_at desc
+          limit 20`,
+        [id],
+      ),
+      lastInspection: (
+        await q<TruckInspectionRow>(
+          `select id, truck_id, trailer_name, person_id, driver_name, kind, done_at, result, odometer::float8
+             from truck_inspections
+            where truck_id = $1
+            order by done_at desc
+            limit 1`,
+          [id],
+        )
+      )[0] ?? null,
+      openDefects: (
+        await q<{ n: number }>(
+          "select count(*)::int n from inspection_defects where truck_id = $1 and resolved_at is null",
+          [id],
+        )
+      )[0]?.n ?? 0,
+      abnNextService: (
+        await q<{ plan_id: number; title: string; miles_left: number | null; days_left: number | null; status: string; next_due_on: string | null }>(
+          `select plan_id, title, miles_left::float8, days_left, status, next_due_on::text
+             from maintenance_due
+            where truck_id = $1
+            order by case status when 'overdue' then 0 when 'due_soon' then 1 when 'unknown' then 2 else 3 end,
+                     least(coalesce(days_left, 99999), coalesce(miles_left / 100, 99999))
+            limit 1`,
+          [id],
+        )
+      )[0] ?? null,
+      samsaraSchedules: await q<ExternalMaintRow>(
+        `select id, what, external_id, truck_id, title, status, due_on::text, due_miles::float8, due_hours::float8,
+                opened_on::text, closed_on::text, odometer::float8, cost_cents, shop, notes, copied_to, updated_at
+           from external_maintenance
+          where truck_id = $1 and what = 'schedule'`,
+        [id],
+      ),
+      lastPos: (
+        await q<{ source: string; ts: Date }>(
+          `select source, ts
+             from gps_positions
+            where truck_id = $1
+            order by (source <> 'phone' and ts >= now() - make_interval(mins => app.setting_num(org_id, 'gps_silent_minutes', 30)::int)) desc, ts desc
+            limit 1`,
+          [id],
+        )
+      )[0] ?? null,
     };
   }, "fleet.view", "dispatch.view");
   if (!d) notFound();
   const { t } = d;
   const cur = d.months[0];
+  const faultsSorted = sortFaultsByUrgency(d.faults);
+  const samsaraNextService =
+    sortSchedulesByUrgency(
+      d.samsaraSchedules.map((s) => ({ ...s, truck_odometer: t.odometer })),
+    )[0] ?? null;
   const tabs = [["profile", "Profile"], ["timeline", "Timeline"], ["pnl", "Monthly P&L"], ["loads", `Loads (${d.loads.length})`], ["fuel", `Fuel (${d.fuel.length})`], ["miles", "Miles"], ["setup", "Setup"], ["dot", "DOT file"], ["docs", "Documents"], ["alerts", `Alerts (${d.alerts.filter((a) => a.status === "open").length})`]];
   const loadedMiles = d.loads.reduce((s, l) => s + Number(l.loaded_miles ?? 0), 0);
   const eldMiles = d.eld.reduce((s, e) => s + Number(e.miles), 0);
@@ -92,6 +159,7 @@ export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
               <dt>VIN</dt><dd className="mono">{t.vin ?? "—"}</dd><dt>Plate</dt><dd>{t.plate ? `${t.plate} ${t.plate_state ?? ""}` : "—"}</dd>
               <dt>Driver(s) now</dt><dd>{t.drivers ?? <span className="neg">nobody assigned</span>}</dd>
               <dt>Odometer</dt><dd>{t.odometer ? `${num(t.odometer)} mi` : "—"}{t.odometer_at ? <span className="faint"> on {date(t.odometer_at)}</span> : null}</dd>
+              <dt>Last position</dt><dd>{d.lastPos ? <>{positionSourceLabel(d.lastPos.source)} <span className="faint">· {ageText(d.lastPos.ts)}</span></> : "—"}</dd>
               <dt>Tank</dt><dd>{t.tank_capacity_gal} gal</dd>
               <dt>Toll transponder</dt><dd className="mono">{t.toll_transponder ?? "—"}</dd>
             </dl>
@@ -105,6 +173,91 @@ export default async function TruckPage(props: PageProps<"/trucks/[id]">) {
               <tr><td className="muted">Insurance policy</td><td className="num">{t.insurance_policy ?? "—"}</td></tr>
             </tbody></table>
             {has(d.u, "fleet.edit") && <p className="small mt"><Link href={`/admin/trucks/${t.id}`}>Update dates →</Link></p>}
+          </div>
+          <div className="panel" style={{ gridColumn: "1 / -1" }}>
+            <div className="panel-head">
+              <h2>Faults, inspection &amp; next service</h2>
+              {has(d.u, "maintenance.view", "fleet.view") && (
+                <Link className="small" href={`/maintenance?truck=${t.id}`}>Open in Maintenance →</Link>
+              )}
+            </div>
+            <div className="grid g3">
+              <div>
+                <h3 style={{ marginBottom: 6 }}>Current faults</h3>
+                {faultsSorted.length === 0 ? (
+                  <p className="small muted">No open faults.</p>
+                ) : (
+                  <ul className="stack" style={{ listStyle: "none", padding: 0, margin: 0, gap: 6 }}>
+                    {faultsSorted.slice(0, 5).map((fl) => {
+                      const stop = isStopFault(fl);
+                      return (
+                        <li key={fl.id} className="small">
+                          <span className={`badge ${stop ? "high" : fl.severity === "warning" ? "med" : "info"}`}>
+                            {stop ? "Stop lamp" : fl.severity === "warning" ? "Warning" : "Info"}
+                          </span>{" "}
+                          <span className="mono">{fl.code}</span>
+                          {fl.description ? <span className="muted"> — {fl.description}</span> : null}
+                          <span className="faint"> · {ageText(fl.last_seen_at)}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+              <div>
+                <h3 style={{ marginBottom: 6 }}>Last inspection</h3>
+                {d.lastInspection ? (
+                  <div className="small">
+                    <span className={`badge ${d.lastInspection.result === "unsafe" ? "high" : d.lastInspection.result === "resolved" ? "med" : "ok"}`}>
+                      {d.lastInspection.result === "unsafe" ? "Unsafe" : d.lastInspection.result === "resolved" ? "Resolved" : "Safe"}
+                    </span>{" "}
+                    <span>{d.lastInspection.kind.replace("_", "-")}</span>
+                    <div className="muted" style={{ marginTop: 4 }}>
+                      {d.lastInspection.driver_name ? `${d.lastInspection.driver_name} · ` : ""}
+                      {ageText(d.lastInspection.done_at)} ({dateTime(d.lastInspection.done_at)})
+                    </div>
+                    {d.openDefects > 0 && (
+                      <div className="neg" style={{ marginTop: 4 }}>
+                        {d.openDefects} open defect{d.openDefects === 1 ? "" : "s"}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="small muted">No inspections recorded.</p>
+                )}
+              </div>
+              <div>
+                <h3 style={{ marginBottom: 6 }}>Next service</h3>
+                {d.abnNextService || samsaraNextService ? (
+                  <div className="stack" style={{ gap: 6 }}>
+                    {d.abnNextService && (
+                      <div className="small">
+                        <span className={`badge ${d.abnNextService.status === "overdue" ? "high" : d.abnNextService.status === "due_soon" ? "med" : "ok"}`}>
+                          {d.abnNextService.status === "overdue" ? "Overdue" : d.abnNextService.status === "due_soon" ? "Due soon" : "ABN"}
+                        </span>{" "}
+                        <b>{d.abnNextService.title}</b>
+                        <div className="muted mono" style={{ marginTop: 2 }}>
+                          {[d.abnNextService.miles_left != null && `${num(Math.round(d.abnNextService.miles_left))} mi`, d.abnNextService.days_left != null && `${d.abnNextService.days_left}d`].filter(Boolean).join(" · ") || "—"}
+                        </div>
+                      </div>
+                    )}
+                    {samsaraNextService && (
+                      <div className="small">
+                        <span className={`badge ${samsaraNextService.due.status === "overdue" ? "high" : samsaraNextService.due.status === "due_soon" ? "med" : "ok"}`}>
+                          {samsaraNextService.due.status === "overdue" ? "Overdue" : samsaraNextService.due.status === "due_soon" ? "Due soon" : "Samsara"}
+                        </span>{" "}
+                        <b>{samsaraNextService.title}</b>
+                        <div className="muted mono" style={{ marginTop: 2 }}>
+                          {samsaraNextService.due.summary}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="small muted">No scheduled service.</p>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}

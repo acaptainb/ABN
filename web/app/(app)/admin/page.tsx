@@ -63,6 +63,12 @@ export default async function AdminHome() {
               <h2>Email (Gmail)</h2>
               <p className="muted small mt-1">Company mailboxes ABN reads for rate cons, paperwork and payments.</p>
             </Link>
+            {has(u, "settings.view", "settings.edit", "settings.manage") && (
+              <Link href="/admin/samsara" className="panel hover:bg-[#18181B] transition-colors">
+                <h2>Samsara (ELD &amp; GPS)</h2>
+                <p className="muted small mt-1">Connect your Samsara read-only token and match trucks and drivers.</p>
+              </Link>
+            )}
             <Link href="/admin/preferences" className="panel hover:bg-[#18181B] transition-colors">
               <h2>Preferences &amp; thresholds</h2>
               <p className="muted small mt-1">Company time zone, pay week, overhead split, geofence radius and detention free time.</p>
