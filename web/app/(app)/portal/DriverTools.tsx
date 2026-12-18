@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { countOutbox, enqueueOutbox, flushOutbox, listOutbox } from "./outbox";
+import { pt, type PortalLang } from "./i18n";
 
 function subscribeOnline(cb: () => void) {
   window.addEventListener("online", cb);
@@ -13,7 +14,7 @@ function subscribeOnline(cb: () => void) {
 }
 
 /** Banner showing offline connectivity and any IndexedDB-queued driver actions. */
-export function OutboxBanner() {
+export function OutboxBanner({ lang = "en" }: { lang?: PortalLang }) {
   const online = useSyncExternalStore(
     subscribeOnline,
     () => navigator.onLine,
@@ -31,11 +32,11 @@ export function OutboxBanner() {
     setQueued(res.remaining);
     setSyncing(false);
     if (res.error) setMsg(res.error);
-    if (res.synced > 0) {
-      setMsg(`Synced ${res.synced} queued item${res.synced === 1 ? "" : "s"}.`);
-      router.refresh();
-    }
-  }, [router]);
+      if (res.synced > 0) {
+        setMsg(`${pt("syncedPrefix", lang)} ${res.synced}`);
+        router.refresh();
+      }
+    }, [router, lang]);
 
   useEffect(() => {
     let active = true;
@@ -45,7 +46,7 @@ export function OutboxBanner() {
         setQueued(res.remaining);
         if (res.error) setMsg(res.error);
         if (res.synced > 0) {
-          setMsg(`Synced ${res.synced} queued item${res.synced === 1 ? "" : "s"}.`);
+          setMsg(`${pt("syncedPrefix", lang)} ${res.synced}`);
           router.refresh();
         }
       });
@@ -71,24 +72,24 @@ export function OutboxBanner() {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("abn:outbox", onOutbox);
     };
-  }, [router]);
+  }, [router, lang]);
 
   if (online && queued === 0 && !msg) return null;
 
   return (
     <div className={`panel flex flex-wrap items-center justify-between gap-2 text-xs ${!online ? "border-amber-500/40" : ""}`} style={{ marginBottom: 12 }}>
       <div className="space-y-0.5">
-        {!online && <div className="font-medium text-amber-400">Offline mode — taps &amp; photos are saved locally on this phone.</div>}
+        {!online && <div className="font-medium text-amber-400">{pt("offlineMode", lang)}</div>}
         {queued > 0 && (
           <div className="font-mono text-zinc-200">
-            {queued} item{queued === 1 ? "" : "s"} queued in offline outbox
+            {queued === 1 ? pt("queuedSingular", lang) : `${queued} ${pt("queuedPlural", lang)}`}
           </div>
         )}
         {msg && <div className="text-zinc-400">{msg}</div>}
       </div>
       {queued > 0 && online && (
         <button type="button" className="primary small min-h-[38px] px-3" disabled={syncing} onClick={() => void syncNow()}>
-          {syncing ? "Syncing…" : "Sync now"}
+          {syncing ? pt("syncing", lang) : pt("syncNow", lang)}
         </button>
       )}
     </div>
@@ -96,7 +97,17 @@ export function OutboxBanner() {
 }
 
 /** Big Arrived / Left buttons. Falls back to IndexedDB offline outbox if signal drops. */
-export function StopButtons({ stopId, arrived, departed }: { stopId: number; arrived: boolean; departed: boolean }) {
+export function StopButtons({
+  stopId,
+  arrived,
+  departed,
+  lang = "en",
+}: {
+  stopId: number;
+  arrived: boolean;
+  departed: boolean;
+  lang?: PortalLang;
+}) {
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<string | null>(null);
   const [queuedStop, setQueuedStop] = useState<{ arrived: boolean; departed: boolean }>({ arrived: false, departed: false });
@@ -131,7 +142,7 @@ export function StopButtons({ stopId, arrived, departed }: { stopId: number; arr
       start(async () => {
         const queueOffline = async () => {
           await enqueueOutbox({ kind: "stop", stopId, which, lat, lon, queuedAt: new Date().toISOString() });
-          setMsg("Saved offline — will sync automatically when signal returns.");
+          setMsg(pt("savedOfflineSync", lang));
         };
 
         if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -170,14 +181,14 @@ export function StopButtons({ stopId, arrived, departed }: { stopId: number; arr
   if (effectiveDeparted) {
     return (
       <span className={`badge ${departed ? "ok" : "med"}`}>
-        {departed ? "Done" : "Left (saved offline)"}
+        {departed ? pt("doneBadge", lang) : pt("leftSavedOffline", lang)}
       </span>
     );
   }
   return (
     <div className="stack" style={{ gap: 6 }}>
       {queuedStop.arrived && !arrived && (
-        <span className="small text-amber-400">Arrival saved offline — tap I left when ready.</span>
+        <span className="small text-amber-400">{pt("arrivedSavedOffline", lang)}</span>
       )}
       <div className="row">
         {!effectiveArrived && (
@@ -187,7 +198,7 @@ export function StopButtons({ stopId, arrived, departed }: { stopId: number; arr
             disabled={pending}
             onClick={() => tap("arrived")}
           >
-            {pending ? "Saving…" : "I arrived"}
+            {pending ? pt("saving", lang) : pt("iArrived", lang)}
           </button>
         )}
         {effectiveArrived && (
@@ -197,7 +208,7 @@ export function StopButtons({ stopId, arrived, departed }: { stopId: number; arr
             disabled={pending}
             onClick={() => tap("departed")}
           >
-            {pending ? "Saving…" : "I left"}
+            {pending ? pt("saving", lang) : pt("iLeft", lang)}
           </button>
         )}
       </div>
@@ -220,19 +231,21 @@ export async function shrinkImage(f: File): Promise<Blob> {
 }
 
 const DOC_TYPES = [
-  ["bol", "BOL"],
-  ["pod", "POD"],
-  ["lumper", "Lumper"],
-  ["scale", "Scale"],
-  ["receipt", "Receipt"],
+  ["bol", "docBol"],
+  ["pod", "docPod"],
+  ["lumper", "docLumper"],
+  ["scale", "docScale"],
+  ["receipt", "docReceipt"],
 ] as const;
 
 export function UploadPaper({
   loadId,
   defaultType = "bol",
+  lang = "en",
 }: {
   loadId: number;
   defaultType?: string;
+  lang?: PortalLang;
 }) {
   const [type, setType] = useState(defaultType);
   const [state, setState] = useState<"idle" | "sending" | "done" | "queued" | string>("idle");
@@ -288,7 +301,7 @@ export function UploadPaper({
         return;
       }
       const j = await r.json().catch(() => ({}));
-      setState(j.error ?? "Upload failed — try again");
+      setState(j.error ?? pt("uploadFailed", lang));
     } catch {
       await queueOffline();
     }
@@ -297,7 +310,7 @@ export function UploadPaper({
   return (
     <div className="stack" style={{ gap: 10 }}>
       <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5" role="radiogroup" aria-label="Paper type">
-        {DOC_TYPES.map(([k, l]) => (
+        {DOC_TYPES.map(([k, key]) => (
           <button
             key={k}
             type="button"
@@ -308,16 +321,16 @@ export function UploadPaper({
               type === k ? "border-zinc-300 bg-[#F4F4F5] text-[#09090B] font-semibold" : "border-[#27272A] bg-[#09090B] text-zinc-300"
             }`}
           >
-            {l}
+            {pt(key, lang)}
           </button>
         ))}
       </div>
       <label className="btn primary big justify-center" style={{ textAlign: "center" }}>
-        {state === "sending" ? "Compressing & sending…" : "Take photo / choose file"}
+        {state === "sending" ? pt("compressingSending", lang) : pt("takePhotoBtn", lang)}
         <input type="file" accept="image/*,application/pdf" capture="environment" multiple hidden onChange={(e) => send(e.target.files)} />
       </label>
-      {state === "done" && <span className="small pos">Sent to the office ✓</span>}
-      {state === "queued" && <span className="small text-amber-400">Saved in offline outbox — will upload automatically when online.</span>}
+      {state === "done" && <span className="small pos">{pt("sentOfficeOk", lang)}</span>}
+      {state === "queued" && <span className="small text-amber-400">{pt("savedOutboxUpload", lang)}</span>}
       {state !== "idle" && state !== "sending" && state !== "done" && state !== "queued" && <span className="small neg">{state}</span>}
     </div>
   );

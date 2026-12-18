@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { IconCamera, IconCheck, IconClock, IconAlertTriangle, IconTruck } from "@tabler/icons-react";
 import { enqueueOutbox } from "./outbox";
 import { shrinkImage } from "./DriverTools";
+import { DEST_OPTIONS, PROBLEM_OPTIONS, pt, REASON_OPTIONS, type PortalLang } from "./i18n";
 
 async function postCheckin(payload: Record<string, unknown>): Promise<{ ok: boolean; queued?: boolean; error?: string }> {
   const queueOffline = async () => {
@@ -44,6 +45,7 @@ export function PickupCheckinCard({
   weightLbs,
   reeferTempF,
   trailerOptions,
+  lang = "en",
 }: {
   loadId: number;
   equipment: string | null;
@@ -53,6 +55,7 @@ export function PickupCheckinCard({
   weightLbs: number | null;
   reeferTempF: number | null;
   trailerOptions: string[];
+  lang?: PortalLang;
 }) {
   const router = useRouter();
   const isReefer = /reefer|refrig|temp/i.test(equipment ?? "");
@@ -71,7 +74,7 @@ export function PickupCheckinCard({
     return (
       <div className="rounded-md border border-[#27272A] bg-[#09090B] px-3 py-2 flex items-center justify-between gap-2 text-xs">
         <span className="text-zinc-300">
-          <b className="text-emerald-400">Pickup info ✓</b>{" "}
+          <b className="text-emerald-400">{pt("pickupInfoSaved", lang)}</b>{" "}
           {[
             trailerNo ? `Trl ${trailerNo}` : null,
             sealNumber ? `Seal ${sealNumber}` : null,
@@ -83,7 +86,7 @@ export function PickupCheckinCard({
             .join(" · ")}
         </span>
         <button type="button" className="small min-h-[34px]" onClick={() => setOpen(true)}>
-          Edit
+          {pt("editBtn", lang)}
         </button>
       </div>
     );
@@ -108,7 +111,7 @@ export function PickupCheckinCard({
       return;
     }
     setRes({
-      msg: r.queued ? "Saved offline — will sync when online." : "Pickup info sent to dispatch ✓",
+      msg: r.queued ? pt("savedOfflineSync", lang) : pt("pickupSavedOk", lang),
       queued: r.queued,
     });
     if (!r.queued) {
@@ -120,16 +123,16 @@ export function PickupCheckinCard({
   return (
     <form onSubmit={save} className="rounded-md border border-[#27272A] bg-[#09090B] p-3 space-y-2.5">
       <div className="flex items-center justify-between gap-2">
-        <b className="text-sm text-zinc-100">At pickup · load details</b>
+        <b className="text-sm text-zinc-100">{pt("atPickupTitle", lang)}</b>
         {hasSaved && (
           <button type="button" className="small" onClick={() => setOpen(false)}>
-            Close
+            {pt("closeBtn", lang)}
           </button>
         )}
       </div>
       <div className="grid grid-cols-2 gap-2">
         <div className="field">
-          <label htmlFor="pu-trailer">Trailer #</label>
+          <label htmlFor="pu-trailer">{pt("trailerNum", lang)}</label>
           <input
             id="pu-trailer"
             list="abn-trailer-list"
@@ -147,7 +150,7 @@ export function PickupCheckinCard({
           )}
         </div>
         <div className="field">
-          <label htmlFor="pu-seal">Seal #</label>
+          <label htmlFor="pu-seal">{pt("sealNum", lang)}</label>
           <input
             id="pu-seal"
             value={seal}
@@ -157,7 +160,7 @@ export function PickupCheckinCard({
           />
         </div>
         <div className="field">
-          <label htmlFor="pu-pieces">Pieces / pallets</label>
+          <label htmlFor="pu-pieces">{pt("piecesLabel", lang)}</label>
           <input
             id="pu-pieces"
             type="number"
@@ -170,7 +173,7 @@ export function PickupCheckinCard({
           />
         </div>
         <div className="field">
-          <label htmlFor="pu-weight">Weight (lbs)</label>
+          <label htmlFor="pu-weight">{pt("weightLabel", lang)}</label>
           <input
             id="pu-weight"
             type="number"
@@ -185,7 +188,7 @@ export function PickupCheckinCard({
       </div>
       {showReefer ? (
         <div className="field">
-          <label htmlFor="pu-temp">Reefer set temp (°F)</label>
+          <label htmlFor="pu-temp">{pt("reeferTempLabel", lang)}</label>
           <input
             id="pu-temp"
             type="number"
@@ -193,17 +196,17 @@ export function PickupCheckinCard({
             step="1"
             value={temp}
             onChange={(e) => setTemp(e.target.value)}
-            placeholder="-10 or 34"
+            placeholder="-10 / 34"
             className="min-h-[42px]"
           />
         </div>
       ) : (
         <button type="button" className="small" onClick={() => setShowReefer(true)}>
-          + Add reefer set temp
+          {pt("addReeferTemp", lang)}
         </button>
       )}
       <button type="submit" className="primary big w-full justify-center" disabled={busy}>
-        {busy ? "Saving…" : "Save pickup info"}
+        {busy ? pt("saving", lang) : pt("savePickupBtn", lang)}
       </button>
       <StatusNote msg={res.msg} queued={res.queued} err={res.err} />
     </form>
@@ -216,12 +219,14 @@ export function StopStageCard({
   stopKind,
   initialStage,
   initialDoor,
+  lang = "en",
 }: {
   loadId: number;
   stopId: number;
   stopKind: string;
   initialStage: string | null;
   initialDoor: string | null;
+  lang?: PortalLang;
 }) {
   const router = useRouter();
   const [stage, setStage] = React.useState<"waiting" | "loading">(
@@ -247,7 +252,7 @@ export function StopStageCard({
       return;
     }
     setRes({
-      msg: r.queued ? "Saved offline — will sync when online." : "Stop status sent to dispatch ✓",
+      msg: r.queued ? pt("savedOfflineSync", lang) : pt("stopStatusSaved", lang),
       queued: r.queued,
     });
     if (!r.queued) router.refresh();
@@ -255,7 +260,7 @@ export function StopStageCard({
 
   return (
     <div className="rounded-md border border-[#27272A] bg-[#09090B] p-3 space-y-2.5">
-      <div className="text-sm font-semibold text-zinc-100">At this stop</div>
+      <div className="text-sm font-semibold text-zinc-100">{pt("atThisStop", lang)}</div>
       <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
@@ -264,7 +269,7 @@ export function StopStageCard({
             stage === "waiting" ? "border-amber-400 bg-amber-500/15 text-amber-200" : "border-[#27272A] bg-[#111114] text-zinc-300"
           }`}
         >
-          Waiting
+          {pt("waitingBtn", lang)}
         </button>
         <button
           type="button"
@@ -273,19 +278,19 @@ export function StopStageCard({
             stage === "loading" ? "border-blue-400 bg-blue-500/15 text-blue-200" : "border-[#27272A] bg-[#111114] text-zinc-300"
           }`}
         >
-          {stopKind === "delivery" ? "Unloading" : "Loading"}
+          {stopKind === "delivery" ? pt("unloadingBtn", lang) : pt("loadingBtn", lang)}
         </button>
       </div>
       <div className="flex gap-2">
         <input
           value={door}
           onChange={(e) => setDoor(e.target.value)}
-          placeholder="Dock door (e.g. 14)"
-          aria-label="Dock door"
+          placeholder={pt("dockDoorPlaceholder", lang)}
+          aria-label={pt("dockDoorPlaceholder", lang)}
           className="min-h-[44px] flex-1"
         />
         <button type="button" className="primary min-h-[44px] px-4" disabled={busy} onClick={() => void save()}>
-          {busy ? "Saving…" : "Update"}
+          {busy ? pt("saving", lang) : pt("updateBtn", lang)}
         </button>
       </div>
       <StatusNote msg={res.msg} queued={res.queued} err={res.err} />
@@ -294,9 +299,8 @@ export function StopStageCard({
 }
 
 const LATE_MINS = [15, 30, 60, 120] as const;
-const LATE_REASONS = ["Traffic", "Weather", "Shipper delay", "ELD / break", "Truck issue"] as const;
 
-export function RoadStatusCard({ loadId }: { loadId: number }) {
+export function RoadStatusCard({ loadId, lang = "en" }: { loadId: number; lang?: PortalLang }) {
   const router = useRouter();
   const [lateOpen, setLateOpen] = React.useState(false);
   const [lateMin, setLateMin] = React.useState<number>(30);
@@ -316,7 +320,7 @@ export function RoadStatusCard({ loadId }: { loadId: number }) {
       return;
     }
     setRes({
-      msg: r.queued ? "Saved offline — will sync when online." : "Marked On time ✓",
+      msg: r.queued ? pt("savedOfflineSync", lang) : pt("markedOnTime", lang),
       queued: r.queued,
     });
     if (!r.queued) router.refresh();
@@ -340,7 +344,7 @@ export function RoadStatusCard({ loadId }: { loadId: number }) {
     }
     setLateOpen(false);
     setRes({
-      msg: r.queued ? "Saved offline — will sync when online." : `Reported +${lateMin} min late ✓`,
+      msg: r.queued ? pt("savedOfflineSync", lang) : `+${lateMin}m ✓`,
       queued: r.queued,
     });
     if (!r.queued) router.refresh();
@@ -349,7 +353,7 @@ export function RoadStatusCard({ loadId }: { loadId: number }) {
   return (
     <div className="rounded-md border border-[#27272A] bg-[#09090B] p-3 space-y-2.5">
       <div className="text-sm font-semibold text-zinc-100 flex items-center gap-1.5">
-        <IconClock size={16} /> On the road
+        <IconClock size={16} /> {pt("onTheRoad", lang)}
       </div>
       <div className="grid grid-cols-2 gap-2">
         <button
@@ -358,7 +362,7 @@ export function RoadStatusCard({ loadId }: { loadId: number }) {
           disabled={busy}
           onClick={() => void sendOnTime()}
         >
-          <IconCheck size={17} /> On time
+          <IconCheck size={17} /> {pt("onTimeBtn", lang)}
         </button>
         <button
           type="button"
@@ -368,12 +372,12 @@ export function RoadStatusCard({ loadId }: { loadId: number }) {
           disabled={busy}
           onClick={() => setLateOpen((v) => !v)}
         >
-          Running late
+          {pt("runningLateBtn", lang)}
         </button>
       </div>
       {lateOpen && (
         <div className="space-y-2.5 pt-1 border-t border-[#27272A]">
-          <div className="small muted">How late?</div>
+          <div className="small muted">{pt("howLate", lang)}</div>
           <div className="grid grid-cols-4 gap-1.5">
             {LATE_MINS.map((m) => (
               <button
@@ -388,30 +392,30 @@ export function RoadStatusCard({ loadId }: { loadId: number }) {
               </button>
             ))}
           </div>
-          <div className="small muted">Why?</div>
+          <div className="small muted">{pt("whyLate", lang)}</div>
           <div className="flex flex-wrap gap-1.5">
-            {LATE_REASONS.map((r) => (
+            {REASON_OPTIONS.map((r) => (
               <button
-                key={r}
+                key={r.en}
                 type="button"
-                onClick={() => setReason(r)}
+                onClick={() => setReason(r.en)}
                 className={`min-h-[38px] text-xs ${
-                  reason === r ? "border-zinc-200 bg-[#F4F4F5] text-[#09090B] font-semibold" : "border-[#27272A] bg-[#111114]"
+                  reason === r.en ? "border-zinc-200 bg-[#F4F4F5] text-[#09090B] font-semibold" : "border-[#27272A] bg-[#111114]"
                 }`}
               >
-                {r}
+                {r[lang]}
               </button>
             ))}
           </div>
           <input
             value={customReason}
             onChange={(e) => setCustomReason(e.target.value)}
-            placeholder="Optional note…"
-            aria-label="Late reason note"
+            placeholder={pt("optionalNote", lang)}
+            aria-label={pt("optionalNote", lang)}
             className="w-full min-h-[42px]"
           />
           <button type="button" className="primary big w-full justify-center" disabled={busy} onClick={() => void sendLate()}>
-            {busy ? "Sending…" : "Send late update"}
+            {busy ? pt("sending", lang) : pt("sendLateUpdate", lang)}
           </button>
         </div>
       )}
@@ -424,10 +428,12 @@ export function DeliveryWrapCard({
   loadId,
   lumperCents,
   onJumpToPaper,
+  lang = "en",
 }: {
   loadId: number;
   lumperCents: number | null;
   onJumpToPaper: (docType: "pod" | "lumper") => void;
+  lang?: PortalLang;
 }) {
   const router = useRouter();
   const [hasDamage, setHasDamage] = React.useState(false);
@@ -468,7 +474,7 @@ export function DeliveryWrapCard({
       return;
     }
     setRes({
-      msg: r.queued ? "Saved offline — will sync when online." : "Delivery details sent to dispatch ✓",
+      msg: r.queued ? pt("savedOfflineSync", lang) : pt("deliverySavedOk", lang),
       queued: r.queued,
     });
     if (!r.queued) router.refresh();
@@ -476,9 +482,9 @@ export function DeliveryWrapCard({
 
   return (
     <form onSubmit={save} className="rounded-md border border-[#27272A] bg-[#09090B] p-3 space-y-2.5">
-      <div className="text-sm font-semibold text-zinc-100">At delivery</div>
+      <div className="text-sm font-semibold text-zinc-100">{pt("atDelivery", lang)}</div>
       <button type="button" className="primary big w-full justify-center" onClick={() => onJumpToPaper("pod")}>
-        <IconCamera size={18} /> Take POD photo
+        <IconCamera size={18} /> {pt("takePodPhoto", lang)}
       </button>
       <div className="grid grid-cols-2 gap-2">
         <button
@@ -488,7 +494,7 @@ export function DeliveryWrapCard({
             hasDamage ? "border-rose-400 bg-rose-500/15 text-rose-200" : "border-[#27272A] bg-[#111114] text-zinc-300"
           }`}
         >
-          {hasDamage ? "Damage / shortage ✓" : "Damage / shortage?"}
+          {hasDamage ? pt("damageShortageOk", lang) : pt("damageShortageQ", lang)}
         </button>
         <button
           type="button"
@@ -497,15 +503,15 @@ export function DeliveryWrapCard({
             hasLumper ? "border-amber-400 bg-amber-500/15 text-amber-200" : "border-[#27272A] bg-[#111114] text-zinc-300"
           }`}
         >
-          {hasLumper ? "Lumper paid ✓" : "Lumper paid?"}
+          {hasLumper ? pt("lumperPaidOk", lang) : pt("lumperPaidQ", lang)}
         </button>
       </div>
       {hasDamage && (
         <input
           value={damageNote}
           onChange={(e) => setDamageNote(e.target.value)}
-          placeholder="What was damaged or short?"
-          aria-label="Damage or shortage details"
+          placeholder={pt("whatDamaged", lang)}
+          aria-label={pt("whatDamaged", lang)}
           className="w-full min-h-[42px]"
         />
       )}
@@ -518,18 +524,18 @@ export function DeliveryWrapCard({
             min={0}
             value={lumperDollars}
             onChange={(e) => setLumperDollars(e.target.value)}
-            placeholder="Lumper $ amount"
-            aria-label="Lumper amount in dollars"
+            placeholder={pt("lumperAmountPlaceholder", lang)}
+            aria-label={pt("lumperAmountPlaceholder", lang)}
             className="min-h-[42px] flex-1 min-w-[130px]"
           />
           <button type="button" className="btn min-h-[42px]" onClick={() => onJumpToPaper("lumper")}>
-            <IconCamera size={15} /> Receipt photo
+            <IconCamera size={15} /> {pt("receiptPhotoBtn", lang)}
           </button>
         </div>
       )}
       {(hasDamage || hasLumper) && (
         <button type="submit" className="primary big w-full justify-center" disabled={busy}>
-          {busy ? "Saving…" : "Send delivery details"}
+          {busy ? pt("saving", lang) : pt("sendDeliveryDetails", lang)}
         </button>
       )}
       <StatusNote msg={res.msg} queued={res.queued} err={res.err} />
@@ -538,16 +544,17 @@ export function DeliveryWrapCard({
 }
 
 const HOURS_CHIPS = [11, 8, 5, 2, 0] as const;
-const DEST_CHIPS = ["Home", "Midwest", "South", "East", "West", "Anywhere"] as const;
 
 export function EmptyStatusCard({
   readyForLoad,
   hosHoursLeft,
   preferredNextArea,
+  lang = "en",
 }: {
   readyForLoad: boolean | null;
   hosHoursLeft: number | null;
   preferredNextArea: string | null;
+  lang?: PortalLang;
 }) {
   const router = useRouter();
   const [ready, setReady] = React.useState<boolean>(readyForLoad ?? true);
@@ -572,7 +579,7 @@ export function EmptyStatusCard({
       return;
     }
     setRes({
-      msg: r.queued ? "Saved offline — will sync when online." : "Availability sent to dispatch ✓",
+      msg: r.queued ? pt("savedOfflineSync", lang) : pt("availabilitySavedOk", lang),
       queued: r.queued,
     });
     if (!r.queued) router.refresh();
@@ -580,7 +587,7 @@ export function EmptyStatusCard({
 
   return (
     <form onSubmit={save} className="panel space-y-3">
-      <h2>When empty · ready for next load?</h2>
+      <h2>{pt("whenEmptyTitle", lang)}</h2>
       <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
@@ -589,7 +596,7 @@ export function EmptyStatusCard({
             ready ? "border-emerald-400 bg-emerald-500/15 text-emerald-200" : "border-[#27272A] bg-[#09090B] text-zinc-300"
           }`}
         >
-          Ready now
+          {pt("readyNow", lang)}
         </button>
         <button
           type="button"
@@ -598,11 +605,11 @@ export function EmptyStatusCard({
             !ready ? "border-amber-400 bg-amber-500/15 text-amber-200" : "border-[#27272A] bg-[#09090B] text-zinc-300"
           }`}
         >
-          Need rest first
+          {pt("needRest", lang)}
         </button>
       </div>
       <div className="space-y-1.5">
-        <div className="small muted">Hours left (HOS)</div>
+        <div className="small muted">{pt("hoursLeftLabel", lang)}</div>
         <div className="grid grid-cols-5 gap-1.5">
           {HOURS_CHIPS.map((h) => (
             <button
@@ -625,44 +632,42 @@ export function EmptyStatusCard({
           max={70}
           value={hours}
           onChange={(e) => setHours(e.target.value)}
-          placeholder="Or type hours left"
-          aria-label="Hours left"
+          placeholder={pt("orHoursPlaceholder", lang)}
+          aria-label={pt("hoursLeftLabel", lang)}
           className="w-full min-h-[42px]"
         />
       </div>
       <div className="space-y-1.5">
-        <div className="small muted">Where do you want to go?</div>
+        <div className="small muted">{pt("whereToGoLabel", lang)}</div>
         <div className="flex flex-wrap gap-1.5">
-          {DEST_CHIPS.map((d) => (
+          {DEST_OPTIONS.map((d) => (
             <button
-              key={d}
+              key={d.en}
               type="button"
-              onClick={() => setArea(d)}
+              onClick={() => setArea(d.en)}
               className={`min-h-[38px] text-xs ${
-                area === d ? "border-zinc-200 bg-[#F4F4F5] text-[#09090B] font-semibold" : "border-[#27272A] bg-[#09090B]"
+                area === d.en ? "border-zinc-200 bg-[#F4F4F5] text-[#09090B] font-semibold" : "border-[#27272A] bg-[#09090B]"
               }`}
             >
-              {d}
+              {d[lang]}
             </button>
           ))}
         </div>
         <input
           value={area}
           onChange={(e) => setArea(e.target.value)}
-          placeholder="City, state, or region (e.g. Dallas, TX)"
-          aria-label="Preferred destination"
+          placeholder={pt("destPlaceholder", lang)}
+          aria-label={pt("whereToGoLabel", lang)}
           className="w-full min-h-[42px]"
         />
       </div>
       <button type="submit" className="primary big w-full justify-center" disabled={busy}>
-        {busy ? "Sending…" : "Send availability"}
+        {busy ? pt("sending", lang) : pt("sendAvailability", lang)}
       </button>
       <StatusNote msg={res.msg} queued={res.queued} err={res.err} />
     </form>
   );
 }
-
-const PROBLEM_TYPES = ["Tires", "Lights", "Brakes", "Reefer", "Engine", "Leak"] as const;
 
 export function DailyTruckCard({
   truckId,
@@ -670,12 +675,14 @@ export function DailyTruckCard({
   lastOdometer,
   odometerAt,
   today,
+  lang = "en",
 }: {
   truckId: number | null;
   truckUnit: string | null;
   lastOdometer: number | null;
   odometerAt: string | null;
   today: string;
+  lang?: PortalLang;
 }) {
   const router = useRouter();
   const doneToday = odometerAt === today;
@@ -694,11 +701,11 @@ export function DailyTruckCard({
     return (
       <div className="panel flex items-center justify-between gap-2" style={{ padding: "10px 12px" }}>
         <span className="small text-zinc-300">
-          <b className="text-emerald-400">Daily check ✓</b> · Truck {truckUnit}
+          <b className="text-emerald-400">{pt("dailyCheckDone", lang)}</b> · {pt("truckLabel", lang)} {truckUnit}
           {lastOdometer != null ? ` · ${Math.round(lastOdometer).toLocaleString()} mi` : ""}
         </span>
         <button type="button" className="small min-h-[36px]" onClick={() => setOpen(true)}>
-          Report issue / Edit
+          {pt("reportEditBtn", lang)}
         </button>
       </div>
     );
@@ -749,7 +756,7 @@ export function DailyTruckCard({
     setProblemNotes("");
     setPhotoFile(null);
     setRes({
-      msg: r.queued ? "Saved offline — will sync when online." : "Saved for Truck " + truckUnit + " ✓",
+      msg: r.queued ? pt("savedOfflineSync", lang) : `${pt("truckLabel", lang)} ${truckUnit} ✓`,
       queued: r.queued,
     });
     if (!r.queued) {
@@ -762,11 +769,11 @@ export function DailyTruckCard({
     <form onSubmit={save} className="panel space-y-2.5">
       <div className="flex items-center justify-between gap-2">
         <h2 className="flex items-center gap-1.5">
-          <IconTruck size={17} /> Daily · Truck {truckUnit}
+          <IconTruck size={17} /> {pt("dailyTruckTitle", lang)} {truckUnit}
         </h2>
         {doneToday && (
           <button type="button" className="small" onClick={() => setOpen(false)}>
-            Hide
+            {pt("hideBtn", lang)}
           </button>
         )}
       </div>
@@ -777,13 +784,13 @@ export function DailyTruckCard({
           min={1}
           value={odo}
           onChange={(e) => setOdo(e.target.value)}
-          placeholder="Current odometer"
-          aria-label="Current odometer"
+          placeholder={pt("odometerPlaceholder", lang)}
+          aria-label={pt("odometerPlaceholder", lang)}
           className="min-h-[44px] flex-1"
         />
         {!problemOpen && (
           <button type="submit" className="primary min-h-[44px] px-4" disabled={busy}>
-            {busy ? "Saving…" : "Save"}
+            {busy ? pt("saving", lang) : pt("saveBtn", lang)}
           </button>
         )}
       </div>
@@ -794,41 +801,41 @@ export function DailyTruckCard({
           problemOpen ? "border-amber-400 bg-amber-500/15 text-amber-200" : "border-[#27272A] bg-[#09090B] text-zinc-300"
         }`}
       >
-        <IconAlertTriangle size={15} /> {problemOpen ? "Cancel truck problem" : "Report a truck problem"}
+        <IconAlertTriangle size={15} /> {problemOpen ? pt("cancelProblemBtn", lang) : pt("reportProblemBtn", lang)}
       </button>
       {problemOpen && (
         <div className="space-y-2 pt-1 border-t border-[#27272A]">
           <div className="flex flex-wrap gap-1.5">
-            {PROBLEM_TYPES.map((p) => (
+            {PROBLEM_OPTIONS.map((p) => (
               <button
-                key={p}
+                key={p.en}
                 type="button"
-                onClick={() => setProblemTitle(p)}
+                onClick={() => setProblemTitle(p.en)}
                 className={`min-h-[38px] text-xs ${
-                  problemTitle === p ? "border-zinc-200 bg-[#F4F4F5] text-[#09090B] font-semibold" : "border-[#27272A] bg-[#09090B]"
+                  problemTitle === p.en ? "border-zinc-200 bg-[#F4F4F5] text-[#09090B] font-semibold" : "border-[#27272A] bg-[#09090B]"
                 }`}
               >
-                {p}
+                {p[lang]}
               </button>
             ))}
           </div>
           <input
             value={problemTitle}
             onChange={(e) => setProblemTitle(e.target.value)}
-            placeholder="Short summary (e.g. Low tire pressure)"
-            aria-label="Truck problem summary"
+            placeholder={pt("problemSummaryPlaceholder", lang)}
+            aria-label={pt("problemSummaryPlaceholder", lang)}
             className="w-full min-h-[42px]"
             required={problemOpen}
           />
           <textarea
             value={problemNotes}
             onChange={(e) => setProblemNotes(e.target.value)}
-            placeholder="Details for maintenance…"
-            aria-label="Truck problem details"
+            placeholder={pt("problemDetailsPlaceholder", lang)}
+            aria-label={pt("problemDetailsPlaceholder", lang)}
             rows={2}
           />
           <label className="btn big w-full justify-center">
-            <IconCamera size={17} /> {photoFile ? photoFile.name : "Add photo of problem (optional)"}
+            <IconCamera size={17} /> {photoFile ? photoFile.name : pt("addPhotoProblem", lang)}
             <input
               type="file"
               accept="image/*"
@@ -838,7 +845,7 @@ export function DailyTruckCard({
             />
           </label>
           <button type="submit" className="primary big w-full justify-center" disabled={busy}>
-            {busy ? "Sending…" : "Send truck report"}
+            {busy ? pt("sending", lang) : pt("sendTruckReport", lang)}
           </button>
         </div>
       )}
