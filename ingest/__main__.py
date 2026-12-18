@@ -92,12 +92,25 @@ def main(argv=None) -> int:
     tt = sub.add_parser("telegram-training")
     tt.add_argument("--out", required=True)
     sub.add_parser("worker")
+    sub.add_parser("samsara-fake")
+    sh = sub.add_parser("samsara-history")
+    sh.add_argument("--from", dest="start", required=True)
+    sh.add_argument("--to", dest="end", required=True)
+    sh.add_argument("--truck")
     sub.add_parser("telegram")      # the Telegram bot alone (the worker runs it too)
     sub.add_parser("ai-queue")      # run queued AI jobs now
     a = p.parse_args(argv)
     if a.cmd == "worker":           # long-running; no single user, logs to stderr
         from .worker import main as worker_main
         return worker_main()
+    if a.cmd == "samsara-fake":
+        from .samsara_fake import main as fake_main
+        return fake_main()
+    if a.cmd == "samsara-history":
+        from .samsara import history_cmd
+        out = history_cmd(date.fromisoformat(a.start), date.fromisoformat(a.end), a.truck)
+        print(json.dumps(out, default=str))
+        return 0 if "error" not in out else 1
     if a.cmd == "telegram":
         from .telegram_bot import run_forever
         from .worker import heartbeat
