@@ -1,14 +1,16 @@
 "use client";
 
 /**
- * IndexedDB offline outbox for /portal.
+ * IndexedDB offline outbox and last-load snapshot for /portal.
  * Queues Arrived/Left stop stamps and compressed document uploads when signal drops,
- * then flushes them in FIFO order when connectivity returns.
+ * flushes them in FIFO order when connectivity returns, and keeps the last load
+ * readable offline.
  */
 
 const DB_NAME = "abn-portal-outbox";
 const STORE = "items";
-const VERSION = 1;
+const SNAPSHOT_STORE = "snapshot";
+const VERSION = 2;
 
 export type OutboxItem =
   | {
@@ -29,6 +31,13 @@ export type OutboxItem =
       queuedAt: string;
     };
 
+export type StoredSnapshot<T = unknown> = {
+  key: "latest";
+  personId: number;
+  savedAt: string;
+  data: T;
+};
+
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === "undefined") {
@@ -40,6 +49,9 @@ function openDb(): Promise<IDBDatabase> {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE)) {
         db.createObjectStore(STORE, { keyPath: "id", autoIncrement: true });
+      }
+      if (!db.objectStoreNames.contains(SNAPSHOT_STORE)) {
+        db.createObjectStore(SNAPSHOT_STORE, { keyPath: "key" });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -66,15 +78,20 @@ export async function enqueueOutbox(item: OutboxItem): Promise<void> {
 }
 
 export async function listOutbox(): Promise<OutboxItem[]> {
-  const db = await openDb();
-  const rows = await new Promise<OutboxItem[]>((resolve, reject) => {
-    const tx = db.transaction(STORE, "readonly");
-    const req = tx.objectStore(STORE).getAll();
-    req.onsuccess = () => resolve((req.result as OutboxItem[]) ?? []);
-    req.onerror = () => reject(req.error);
-  });
-  db.close();
-  return rows;
+  if (typeof indexedDB === "undefined") return [];
+  try {
+    const db = await openDb();
+    const rows = await new Promise<OutboxItem[]>((resolve, reject) => {
+      const tx = db.transaction(STORE, "readonly");
+      const req = tx.objectStore(STORE).getAll();
+      req.onsuccess = () => resolve((req.result as OutboxItem[]) ?? []);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return rows;
+  } catch {
+    return [];
+  }
 }
 
 export async function countOutbox(): Promise<number> {
@@ -103,6 +120,60 @@ async function removeOutbox(id: number): Promise<void> {
     tx.onerror = () => reject(tx.error);
   });
   db.close();
+}
+
+export async function savePortalSnapshot<T>(personId: number, data: T): Promise<void> {
+  if (typeof indexedDB === "undefined") return;
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(SNAPSHOT_STORE, "readwrite");
+      const rec: StoredSnapshot<T> = {
+        key: "latest",
+        personId,
+        savedAt: new Date().toISOString(),
+        data,
+      };
+      tx.objectStore(SNAPSHOT_STORE).put(rec);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+export async function loadPortalSnapshot<T>(personId: number): Promise<StoredSnapshot<T> | null> {
+  if (typeof indexedDB === "undefined") return null;
+  try {
+    const db = await openDb();
+    const rec = await new Promise<StoredSnapshot<T> | null>((resolve, reject) => {
+      const tx = db.transaction(SNAPSHOT_STORE, "readonly");
+      const req = tx.objectStore(SNAPSHOT_STORE).get("latest");
+      req.onsuccess = () => resolve((req.result as StoredSnapshot<T> | undefined) ?? null);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    if (!rec || rec.personId !== personId) return null;
+    return rec;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearPortalSnapshot(): Promise<void> {
+  if (typeof indexedDB === "undefined") return;
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(SNAPSHOT_STORE, "readwrite");
+      tx.objectStore(SNAPSHOT_STORE).delete("latest");
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {}
 }
 
 export type FlushResult = { synced: number; remaining: number; error: string | null };

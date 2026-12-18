@@ -1,3 +1,4 @@
+"use client";
 import { KeepForm } from "@/components/KeepForm";
 import { askTimeOff, cancelMyTimeOff } from "../time-off/actions";
 
@@ -11,10 +12,10 @@ export function DaysOff({ items, today }: { items: MyDaysOff[]; today: string })
       {items.map((x) => (
         <div key={x.id} className="row small" style={{ justifyContent: "space-between", padding: "6px 0", borderBottom: "1px solid var(--line)" }}>
           <span><b>{x.days}</b> <span className={`badge ${LABEL[x.status]?.[1] ?? ""}`}>{LABEL[x.status]?.[0] ?? x.status}</span>{x.answer && <div className="muted">{x.answer}</div>}</span>
-          {x.status !== "declined" && <form action={cancelMyTimeOff.bind(null, x.id)}><button className="small">Cancel</button></form>}
+          {x.status !== "declined" && <form action={cancelMyTimeOff.bind(null, x.id)}><button className="small min-h-[36px]">Cancel</button></form>}
         </div>))}
       <details className="mt">
-        <summary className="small" style={{ cursor: "pointer", color: "var(--accent)" }}>Ask for days off</summary>
+        <summary className="small py-1" style={{ cursor: "pointer", color: "var(--accent)" }}>Ask for days off</summary>
         <KeepForm action={askTimeOff} submit="Send to the office" className="stack mt" clear>
           <div className="field"><label htmlFor="off-from">First day</label><input id="off-from" type="date" name="from_on" min={today} required /></div>
           <div className="field"><label htmlFor="off-to">Last day (empty = one day)</label><input id="off-to" type="date" name="to_on" min={today} /></div>

@@ -987,6 +987,7 @@
   /* Driver portal */
   .portal {
     max-width: 760px;
+    padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
   }
   .portal .panel {
     margin-bottom: 12px;
@@ -1003,9 +1004,61 @@
   .portal-stop.done {
     opacity: 0.55;
   }
+  .portal-tabs {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    background: rgba(9, 9, 11, 0.96);
+    border-top: 1px solid var(--line);
+    padding: 4px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+    backdrop-filter: blur(8px);
+  }
+  .portal-tabs-inner {
+    max-width: 760px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+  }
+  button.portal-tab {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 52px;
+    padding: 6px 4px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 500;
+  }
+  button.portal-tab:hover {
+    background: var(--panel);
+    color: var(--text);
+  }
+  button.portal-tab.on {
+    background: var(--panel-2);
+    color: var(--text);
+    font-weight: 600;
+  }
+  button.portal-tab .tab-dot {
+    position: absolute;
+    top: 7px;
+    right: calc(50% - 14px);
+    width: 7px;
+    height: 7px;
+    border-radius: 9999px;
+    background: var(--med);
+  }
   button.big,
   .btn.big {
-    min-height: 50px;
+    min-height: 52px;
     font-size: 16px;
     padding: 12px 18px;
     flex: 1;

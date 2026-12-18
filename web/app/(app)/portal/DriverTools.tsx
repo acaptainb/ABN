@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState, useSyncExternalStore, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { countOutbox, enqueueOutbox, flushOutbox } from "./outbox";
+import { countOutbox, enqueueOutbox, flushOutbox, listOutbox } from "./outbox";
 
 function subscribeOnline(cb: () => void) {
   window.addEventListener("online", cb);
@@ -87,7 +87,7 @@ export function OutboxBanner() {
         {msg && <div className="text-zinc-400">{msg}</div>}
       </div>
       {queued > 0 && online && (
-        <button type="button" className="primary small" disabled={syncing} onClick={() => void syncNow()}>
+        <button type="button" className="primary small min-h-[38px] px-3" disabled={syncing} onClick={() => void syncNow()}>
           {syncing ? "Syncing…" : "Sync now"}
         </button>
       )}
@@ -99,8 +99,31 @@ export function OutboxBanner() {
 export function StopButtons({ stopId, arrived, departed }: { stopId: number; arrived: boolean; departed: boolean }) {
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<string | null>(null);
-  const [queued, setQueued] = useState(false);
+  const [queuedStop, setQueuedStop] = useState<{ arrived: boolean; departed: boolean }>({ arrived: false, departed: false });
   const router = useRouter();
+
+  useEffect(() => {
+    let active = true;
+    const checkQueued = () => {
+      void listOutbox().then((items) => {
+        if (!active) return;
+        const forStop = items.filter((it) => it.kind === "stop" && it.stopId === stopId);
+        setQueuedStop({
+          arrived: forStop.some((it) => it.kind === "stop" && it.which === "arrived"),
+          departed: forStop.some((it) => it.kind === "stop" && it.which === "departed"),
+        });
+      });
+    };
+    checkQueued();
+    window.addEventListener("abn:outbox", checkQueued);
+    return () => {
+      active = false;
+      window.removeEventListener("abn:outbox", checkQueued);
+    };
+  }, [stopId]);
+
+  const effectiveArrived = arrived || queuedStop.arrived;
+  const effectiveDeparted = departed || queuedStop.departed;
 
   const tap = (which: "arrived" | "departed") => {
     setMsg(null);
@@ -108,7 +131,6 @@ export function StopButtons({ stopId, arrived, departed }: { stopId: number; arr
       start(async () => {
         const queueOffline = async () => {
           await enqueueOutbox({ kind: "stop", stopId, which, lat, lon, queuedAt: new Date().toISOString() });
-          setQueued(true);
           setMsg("Saved offline — will sync automatically when signal returns.");
         };
 
@@ -145,22 +167,41 @@ export function StopButtons({ stopId, arrived, departed }: { stopId: number; arr
     );
   };
 
-  if (departed) return <span className="badge ok">Done</span>;
+  if (effectiveDeparted) {
+    return (
+      <span className={`badge ${departed ? "ok" : "med"}`}>
+        {departed ? "Done" : "Left (saved offline)"}
+      </span>
+    );
+  }
   return (
     <div className="stack" style={{ gap: 6 }}>
+      {queuedStop.arrived && !arrived && (
+        <span className="small text-amber-400">Arrival saved offline — tap I left when ready.</span>
+      )}
       <div className="row">
-        {!arrived && (
-          <button className="primary big" disabled={pending || queued} onClick={() => tap("arrived")}>
-            {queued ? "Queued offline" : "I arrived"}
+        {!effectiveArrived && (
+          <button
+            type="button"
+            className="primary big w-full justify-center"
+            disabled={pending}
+            onClick={() => tap("arrived")}
+          >
+            {pending ? "Saving…" : "I arrived"}
           </button>
         )}
-        {arrived && (
-          <button className="primary big" disabled={pending || queued} onClick={() => tap("departed")}>
-            {queued ? "Queued offline" : "I left"}
+        {effectiveArrived && (
+          <button
+            type="button"
+            className="primary big w-full justify-center"
+            disabled={pending}
+            onClick={() => tap("departed")}
+          >
+            {pending ? "Saving…" : "I left"}
           </button>
         )}
       </div>
-      {msg && <span className={`small ${queued ? "text-amber-400" : "neg"}`}>{msg}</span>}
+      {msg && <span className={`small ${queuedStop.arrived || queuedStop.departed ? "text-amber-400" : "neg"}`}>{msg}</span>}
     </div>
   );
 }
@@ -178,10 +219,28 @@ async function shrink(f: File): Promise<Blob> {
   return await new Promise((res) => c.toBlob((b) => res(b ?? f), "image/jpeg", 0.82));
 }
 
-export function UploadPaper({ loadId }: { loadId: number }) {
-  const [type, setType] = useState("bol");
+const DOC_TYPES = [
+  ["bol", "BOL"],
+  ["pod", "POD"],
+  ["lumper", "Lumper"],
+  ["scale", "Scale"],
+  ["receipt", "Receipt"],
+] as const;
+
+export function UploadPaper({
+  loadId,
+  defaultType = "bol",
+}: {
+  loadId: number;
+  defaultType?: string;
+}) {
+  const [type, setType] = useState(defaultType);
   const [state, setState] = useState<"idle" | "sending" | "done" | "queued" | string>("idle");
   const router = useRouter();
+
+  useEffect(() => {
+    setType(defaultType);
+  }, [defaultType]);
 
   const send = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -236,29 +295,24 @@ export function UploadPaper({ loadId }: { loadId: number }) {
   };
 
   return (
-    <div className="stack" style={{ gap: 8 }}>
-      <div className="seg small">
-        {[
-          ["bol", "BOL"],
-          ["pod", "POD"],
-          ["lumper", "Lumper"],
-          ["scale", "Scale"],
-          ["receipt", "Receipt"],
-        ].map(([k, l]) => (
-          <a
+    <div className="stack" style={{ gap: 10 }}>
+      <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5" role="radiogroup" aria-label="Paper type">
+        {DOC_TYPES.map(([k, l]) => (
+          <button
             key={k}
-            href="#"
-            className={type === k ? "on" : ""}
-            onClick={(e) => {
-              e.preventDefault();
-              setType(k);
-            }}
+            type="button"
+            role="radio"
+            aria-checked={type === k}
+            onClick={() => setType(k)}
+            className={`justify-center min-h-[42px] text-xs font-medium ${
+              type === k ? "border-zinc-300 bg-[#F4F4F5] text-[#09090B] font-semibold" : "border-[#27272A] bg-[#09090B] text-zinc-300"
+            }`}
           >
             {l}
-          </a>
+          </button>
         ))}
       </div>
-      <label className="btn primary big" style={{ textAlign: "center" }}>
+      <label className="btn primary big justify-center" style={{ textAlign: "center" }}>
         {state === "sending" ? "Compressing & sending…" : "Take photo / choose file"}
         <input type="file" accept="image/*,application/pdf" capture="environment" multiple hidden onChange={(e) => send(e.target.files)} />
       </label>
