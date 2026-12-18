@@ -39,11 +39,16 @@ def test_thin_keeps_a_stop_and_the_newest():
     kept = samsara.thin(points)
     assert kept[-1] is points[-1]
     assert any(p["speed"] >= 5 for p in kept) and any(p["speed"] == 0 for p in kept)
-    assert len(kept) < len(points)
-    for a, b in zip(kept, kept[1:]):
-        gap = (b["ts"] - a["ts"]).total_seconds()
-        change = (a["speed"] >= 5) != (b["speed"] >= 5)
-        assert gap >= 30 or change
+    assert [points.index(p) for p in kept] == [0, 3, 4, 6]      # start, last moving, first stopped, newest
+
+
+@pytest.mark.parametrize("step", [1, 5, 7, 15, 30])
+def test_thin_keeps_the_whole_trail(step):
+    t0 = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    points = [{"ts": t0 + timedelta(seconds=i), "speed": 60} for i in range(0, 3601, step)]
+    kept = samsara.thin(points)
+    gaps = [(b["ts"] - a["ts"]).total_seconds() for a, b in zip(kept, kept[1:])]
+    assert 115 <= len(kept) <= 135 and max(gaps) <= 30 and kept[0] is points[0] and kept[-1] is points[-1]
 
 
 def test_impossible_points_are_refused():

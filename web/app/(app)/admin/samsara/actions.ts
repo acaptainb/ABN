@@ -213,6 +213,60 @@ export async function unmatchVehicle(vehicleId: number) {
   back("Match cleared.");
 }
 
+/** Samsara vehicles that ABN doesn't know yet become ABN trucks, matched from the start. */
+export async function addVehiclesAsTrucks(fd: FormData) {
+  let msg = "";
+  try {
+    const ids = fd.getAll("vehicle").map(Number).filter(Boolean);
+    const entity = Number(s(fd.get("entity_id"))) || null;
+    const ownership = s(fd.get("ownership"));
+    const tank = Number(s(fd.get("tank_capacity_gal")));
+    const since = s(fd.get("in_service_date"));
+    if (ids.length === 0) throw new Error("Tick at least one vehicle to add.");
+    if (!entity) throw new Error("Choose the company these trucks belong to.");
+    if (ownership !== "company" && ownership !== "owner_op") throw new Error("Choose who owns these trucks.");
+    if (!(tank > 0 && tank < 1000)) throw new Error("Enter the tank size in gallons, both tanks together.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(since)) throw new Error("Enter the date these trucks started.");
+    msg = await db(async (q) => {
+      const rows = await q<{ id: number; name: string | null }>(
+        "select id, btrim(name) as name from samsara_vehicles where id = any($1::bigint[]) and match = 'none' order by name for update",
+        [ids],
+      );
+      const left: string[] = [];
+      let added = 0;
+      for (const v of rows) {
+        const [truck] = await q<{ id: number }>(
+          `insert into trucks (unit_no, entity_id, ownership, tank_capacity_gal, in_service_date, vin, plate, make, model, year)
+           select btrim(v.name), $2, $3, $4, $5, nullif(upper(btrim(v.vin)), ''), nullif(btrim(v.plate), ''), v.make, v.model,
+                  case when v.year ~ '^\\d{4}$' then v.year::int end
+             from samsara_vehicles v
+            where v.id = $1 and btrim(coalesce(v.name, '')) <> ''
+              and not exists (select 1 from trucks t where upper(btrim(t.vin)) = upper(btrim(v.vin)) and btrim(v.vin) <> '')
+           on conflict (org_id, unit_no) do nothing
+           returning id`,
+          [v.id, entity, ownership, tank, since],
+        );
+        if (!truck) {
+          left.push(v.name || `vehicle ${v.id}`);
+          continue;
+        }
+        await q(
+          "update samsara_vehicles set truck_id = $2, match = 'confirmed', match_reason = 'chosen by hand' where id = $1",
+          [v.id, truck.id],
+        );
+        added += 1;
+      }
+      const skipped = left.length ? ` Not added, because ABN already has that unit number or VIN: ${left.join(", ")}.` : "";
+      return `Added ${added} truck${added === 1 ? "" : "s"} to ABN.${skipped}`;
+    }, "fleet.edit");
+  } catch (e) {
+    rethrowNext(e);
+    back((e as Error).message, true);
+  }
+  refreshSamsaraPaths();
+  back(msg);
+}
+
 export async function confirmAllVehicleSuggestions() {
   let msg = "No suggested truck matches to confirm.";
   try {

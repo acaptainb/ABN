@@ -105,7 +105,7 @@ def test_paging_matching_gps_faults_and_maintenance(box, db):
     assert driver["person_id"] == db.bob and driver["match"] == "suggested"
     assert "555-0100" not in str(db.q("select * from samsara_drivers")) and "anna.login" not in str(db.q("select * from samsara_drivers"))
     points = db.q("select ts, speed_mph, odometer from gps_positions where device_id = %s order by ts", "samsara:" + FLEET[0]["id"])
-    assert len(points) == 2 and points[-1]["speed_mph"] == 0 and points[0]["speed_mph"] >= 5
+    assert [p["speed_mph"] >= 5 for p in points] == [True, True, False, False]
     metres = int(800_000 * 1609.344 + 1 * 1000 + 6 * 160.9344)
     assert float(points[-1]["odometer"]) == samsara.metres_to_miles(metres)
     fault = db.q("select code, severity, lamps, cleared_at from truck_faults where truck_id = %s", db.t1)[0]
@@ -162,11 +162,11 @@ def test_crash_after_one_page_restarts_without_duplicates(box, db, monkeypatch):
         n["i"] += 1
         conn.execute(f"release savepoint {SP}")
         conn.execute(f"savepoint {SP}")
-        if n["i"] == 1:
-            raise RuntimeError("crash")
+        if n["i"] == 2:                  # 1 is the fresh start, 2 is the first page
+            raise KeyboardInterrupt      # the process is stopped
 
     monkeypatch.setattr(samsara, "save", save)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(KeyboardInterrupt):
         box.run()
     assert db.v("select count(*) from samsara_vehicles") == 4
     monkeypatch.setattr(samsara, "save", lambda conn: (conn.execute(f"release savepoint {SP}"), conn.execute(f"savepoint {SP}")))
@@ -205,7 +205,7 @@ def test_one_refused_feed_does_not_stop_the_others(box, db):
     account(db)
     box.switch(feed="/fleet/hos/clocks", code="403")
     box.run()
-    assert feed(db, "hos")["status"] == "no_access" and feed(db, "hos")["last_error"] == samsara.NO_ACCESS
+    assert feed(db, "hos")["status"] == "no_access" and feed(db, "hos")["last_error"] == samsara.NO_ACCESS + " (Samsara answered 403)"
     assert feed(db, "gps")["status"] == "ok"
     hos = len(box.hits("/fleet/hos/clocks"))
     due(db, "gps")
@@ -299,3 +299,144 @@ def test_history_keeps_the_live_last_point_and_does_not_alert(box, db):
     assert db.v("select count(*) from load_events") == events
     again = samsara.history(db.c, day, day, None)
     assert again.get("done") is True and again["inserted"] == 0
+
+
+def confirm(db, fleet, truck):
+    db.c.execute("update samsara_vehicles set truck_id = %s, match = 'confirmed', match_reason = 'chosen by hand' where samsara_id = %s", (truck, fleet["id"]))
+
+
+def test_a_drive_read_every_few_seconds_keeps_its_trail(box, db):
+    """The feed brings one or two points a round. The trail must not shrink to the newest point."""
+    t0, org = datetime.now(timezone.utc) - timedelta(hours=2), db.v("select app.org_id()")
+    for i in range(0, 1200, 15):
+        samsara._store_points(db.c, org, db.t1, "samsara:svT", [{"ts": t0 + timedelta(seconds=i), "lat": 41 + i / 4000, "lon": -87.0, "speed": 60, "heading": 0, "odometer": None}])
+    ts = [r["ts"] for r in db.q("select ts from gps_positions where device_id = 'samsara:svT' order by ts")]
+    assert 38 <= len(ts) <= 43 and max((b - a).total_seconds() for a, b in zip(ts, ts[1:])) <= 30
+    assert ts[-1] == t0 + timedelta(seconds=1185)
+
+
+def test_a_truck_matched_later_still_gets_what_was_read_before(box, db):
+    account(db)
+    box.run()
+    assert db.v("select count(*) from external_maintenance") == 0 and db.v("select count(*) from truck_faults") == 0
+    assert db.v("select truck_id from truck_inspections") is None
+    confirm(db, FLEET[0], db.t1)
+    confirm(db, FLEET[1], db.t2)
+    box.run()                            # nothing is due by the clock: the new matches alone start it
+    assert db.v("select count(*) from external_maintenance where truck_id = %s", db.t1) == 2
+    assert db.v("select truck_id from truck_inspections") == db.t1 and db.v("select truck_id from inspection_defects") == db.t1
+    assert db.v("select code from truck_faults where truck_id = %s", db.t2) == "P0100"
+    assert db.v("select count(distinct truck_id) from gps_positions where device_id like 'samsara:%%'") == 2
+    seen = len(box.hits())
+    box.run()
+    assert len(box.hits()) == seen       # and only once
+
+
+def test_a_corrected_match_moves_everything_to_the_right_truck(box, db):
+    account(db)
+    box.run()
+    confirm(db, FLEET[1], db.t1)
+    confirm(db, FLEET[0], db.t2)
+    box.run()
+    db.c.execute("update samsara_vehicles set truck_id = null, match = 'none' where samsara_id = any(%s)", ([FLEET[0]["id"], FLEET[1]["id"]],))
+    confirm(db, FLEET[0], db.t1)
+    confirm(db, FLEET[1], db.t2)
+    box.run()
+    assert db.v("select count(*) from gps_positions where device_id = %s and truck_id <> %s", "samsara:" + FLEET[0]["id"], db.t1) == 0
+    assert db.q("select what, truck_id from external_maintenance order by what, truck_id") == sorted(
+        [{"what": "schedule", "truck_id": db.t1}, {"what": "schedule", "truck_id": db.t2}, {"what": "work_order", "truck_id": db.t1}], key=lambda r: (r["what"], r["truck_id"]))
+    assert db.q("select truck_id from truck_faults where cleared_at is null") == [{"truck_id": db.t2}]
+
+
+def test_unmatch_by_hand_is_left_alone(box, db):
+    vin(db, db.t1, FLEET[0])
+    account(db)
+    box.run()
+    db.c.execute("update samsara_vehicles set truck_id = null, match = 'none', match_reason = 'unmatched by hand' where samsara_id = %s", (FLEET[0]["id"],))
+    due(db, "vehicles")
+    box.run()
+    assert db.q("select match, truck_id from samsara_vehicles where samsara_id = %s", FLEET[0]["id"]) == [{"match": "none", "truck_id": None}]
+    assert db.v("select count(*) from truck_faults where truck_id = %s and cleared_at is null", db.t1) == 0
+
+
+def test_a_choice_made_during_a_round_wins(box, db, monkeypatch):
+    unit = db.truck("SG-UNIT")
+    db.c.execute("update trucks set unit_no = %s where id = %s", (FLEET[2]["name"], unit))
+    account(db)
+    box.run()
+    real = samsara.decide_vehicle
+
+    def slow(existing, *a):
+        out = real(existing, *a)
+        if existing and existing["samsara_id"] == FLEET[2]["id"]:
+            db.c.execute("update samsara_vehicles set match = 'ignored', truck_id = null, match_reason = null where id = %s", (existing["id"],))
+        return out
+
+    monkeypatch.setattr(samsara, "decide_vehicle", slow)
+    due(db, "vehicles")
+    box.run()
+    assert db.v("select match from samsara_vehicles where samsara_id = %s", FLEET[2]["id"]) == "ignored"
+
+
+def test_miles_never_jump_between_two_odometers(box, db):
+    account(db)
+    box.run()
+    known, now = set(), datetime.now(timezone.utc).replace(microsecond=0)
+    at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    gps = [{"time": at, "latitude": 41.0, "longitude": -87.0, "speedMilesPerHour": 0}]
+    both = {"id": FLEET[0]["id"], "gps": gps, "obdOdometerMeters": [{"time": at, "value": 800_000_000}], "gpsOdometerMeters": [{"time": at, "value": 9_000_000}]}
+    only_gps = {"id": FLEET[0]["id"], "gps": gps, "gpsOdometerMeters": [{"time": at, "value": 9_000_000}]}
+    aid = db.v("select id from samsara_accounts")
+    assert samsara._gps_points(only_gps, now, False)[0]["odometer"] == samsara.metres_to_miles(9_000_000)
+    assert samsara._gps_points(both, now, samsara._note_engine_odometer(db.c, aid, both, known))[0]["odometer"] == samsara.metres_to_miles(800_000_000)
+    assert samsara._gps_points(only_gps, now, samsara._note_engine_odometer(db.c, aid, only_gps, known))[0]["odometer"] is None
+    assert FLEET[0]["id"] in samsara._engine_odometer(db.c, aid)
+
+
+def test_one_odd_record_does_not_block_the_other_feeds(box, db, monkeypatch):
+    vin(db, db.t1, FLEET[0])
+    account(db)
+
+    def odd(conn, *a):
+        conn.execute("select 1/0")
+
+    monkeypatch.setitem(samsara.PULL, "faults", odd)
+    box.run()
+    assert feed(db, "faults")["status"] == "error" and "could not read" in feed(db, "faults")["last_error"]
+    assert all(feed(db, f)["status"] == "ok" for f in ("gps", "dvirs", "defects", "schedules", "work_orders"))
+    assert db.v("select status from samsara_accounts") == "ok"
+
+
+def test_check_again_does_not_wait_a_day(box, db):
+    account(db)
+    box.switch(feed="/dvirs/stream", code="403")
+    box.run()
+    assert feed(db, "dvirs")["status"] == "no_access"
+    box.switch(clear="1")
+    box.run()
+    assert feed(db, "dvirs")["status"] == "no_access"
+    db.c.execute("update samsara_accounts set status = 'new'")
+    box.run()
+    assert feed(db, "dvirs")["status"] == "ok" and db.v("select status from samsara_accounts") == "ok"
+
+
+def test_the_next_service_can_be_added_again_and_a_removed_one_goes(box, db):
+    vin(db, db.t1, FLEET[0])
+    account(db)
+    box.run()
+    done = db.v("insert into service_records (truck_id, kind, title) values (%s, 'oil', 'Oil') returning id", db.t1)
+    db.c.execute("update external_maintenance set copied_to = %s", (done,))
+    due(db, "schedules", "work_orders")
+    box.run()
+    assert db.v("select count(*) from external_maintenance where copied_to = %s", done) == 2          # nothing moved: still added
+    db.c.execute("update external_maintenance set due_miles = due_miles - 15000 where what = 'schedule'")
+    db.c.execute("insert into external_maintenance (what, external_id, truck_id, title) values ('schedule', %s, %s, 'Removed in Samsara')", ("old:" + FLEET[0]["id"], db.t1))
+    due(db, "schedules")
+    box.run()
+    assert db.q("select title, copied_to from external_maintenance where what = 'schedule'") == [{"title": "Oil and filters", "copied_to": None}]
+
+
+def test_items_are_counted_once_per_page(box, db):
+    account(db)
+    box.run()
+    assert db.v("select items from samsara_feeds where feed = 'vehicles'") == 12 and db.v("select items from samsara_feeds where feed = 'dvirs'") == 1

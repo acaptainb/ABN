@@ -55,6 +55,7 @@ create table samsara_feeds (
   last_ok_at  timestamptz,
   last_error  text,
   items       bigint not null default 0,
+  matched     text,                -- fingerprint of the confirmed matches this feed was read with; a change starts the feed again
   unique (account_id, feed)
 );
 
@@ -70,7 +71,8 @@ create table samsara_vehicles (
   make         text, model text, year text,
   truck_id     bigint references trucks,
   match        text not null default 'none' check (match in ('none','suggested','confirmed','ignored')),
-  match_reason text,                -- 'VIN', 'unit number', 'plate', 'chosen by hand'
+  match_reason text,                -- 'VIN', 'unit number', 'plate', 'chosen by hand', 'unmatched by hand'
+  engine_odometer boolean not null default false,   -- the engine sends its own odometer, so Samsara's GPS odometer is never used
   last_seen_at timestamptz,
   created_at timestamptz, created_by bigint, updated_at timestamptz, updated_by bigint,
   unique (account_id, samsara_id),

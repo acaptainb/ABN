@@ -20,6 +20,7 @@ import {
   type SamsaraVehicleRow,
 } from "@/lib/samsara";
 import {
+  addVehiclesAsTrucks,
   chooseDriverPerson,
   chooseVehicleTruck,
   confirmAllDriverSuggestions,
@@ -126,16 +127,20 @@ export default async function SamsaraAdminPage(props: PageProps<"/admin/samsara"
         where active
         order by full_name`,
     );
+    const companies = await q<{ id: number; short_name: string }>(
+      "select id, short_name from entities where active order by short_name",
+    );
     const [hb] = await q<{ status: string; fresh: boolean; beat_at: Date }>(
       `select status, beat_at >= now() - interval '3 minutes' as fresh, beat_at
          from worker_heartbeats
         where worker = 'worker'
         limit 1`,
     );
-    return { u, account: account ?? null, feeds, vehicles, drivers, trucks, people, hb: hb ?? null };
+    return { u, account: account ?? null, feeds, vehicles, drivers, trucks, people, companies, hb: hb ?? null };
   }, "settings.view", "settings.edit", "settings.manage");
 
   const canManage = has(d.u, "settings.edit", "settings.manage");
+  const canAddTrucks = has(d.u, "fleet.edit");
   const { account } = d;
   const workerRunning = Boolean(d.hb?.fresh);
   const feedsSorted = [...d.feeds].sort((a, b) => feedOrder(a.feed) - feedOrder(b.feed));
@@ -361,7 +366,13 @@ export default async function SamsaraAdminPage(props: PageProps<"/admin/samsara"
           <div className="panel">
             <div className="panel-head">
               <h2>What ABN is reading from Samsara</h2>
-              <span className="small muted">{feedsSorted.length} data feeds</span>
+              {canManage && account.active && feedsSorted.some((f) => f.status === "no_access" || f.status === "error") ? (
+                <form action={setSamsaraActive.bind(null, account.id, true)}>
+                  <button type="submit" className="small">Check again</button>
+                </form>
+              ) : (
+                <span className="small muted">{feedsSorted.length} data feeds</span>
+              )}
             </div>
             {feedsSorted.length === 0 ? (
               <p className="small muted">
@@ -552,13 +563,26 @@ export default async function SamsaraAdminPage(props: PageProps<"/admin/samsara"
                       <table>
                         <thead>
                           <tr>
+                            {canAddTrucks && d.companies.length > 0 && <th>Add</th>}
                             <th>Samsara vehicle</th>
-                            <th>Pick ABN truck</th>
+                            <th>Or pick an ABN truck</th>
                           </tr>
                         </thead>
                         <tbody>
                           {unmatchedVehicles.map((v) => (
                             <tr key={v.id}>
+                              {canAddTrucks && d.companies.length > 0 && (
+                                <td>
+                                  <input
+                                    type="checkbox"
+                                    form="add-trucks"
+                                    name="vehicle"
+                                    value={v.id}
+                                    defaultChecked
+                                    aria-label={`Add ${v.name || v.samsara_id} to ABN`}
+                                  />
+                                </td>
+                              )}
                               <td>
                                 <div><b>{v.name || v.samsara_id}</b></div>
                                 <div className="small muted mono">
@@ -602,6 +626,50 @@ export default async function SamsaraAdminPage(props: PageProps<"/admin/samsara"
                         </tbody>
                       </table>
                     </div>
+                  </section>
+                )}
+
+                {canAddTrucks && unmatchedVehicles.length > 0 && (
+                  <section>
+                    <h3 style={{ marginBottom: 4 }}>Not in ABN yet? Add them as trucks</h3>
+                    {d.companies.length === 0 ? (
+                      <p className="small muted" style={{ margin: 0 }}>
+                        First <Link href="/admin/companies">add your company</Link>. Then you can add every truck from here in one go.
+                      </p>
+                    ) : (
+                      <>
+                        <p className="small muted" style={{ margin: "0 0 10px" }}>
+                          Adds the ticked vehicles with their unit number, VIN, plate, make and year. Untick trailers and cars. If some belong to
+                          another company or owner, add those separately.
+                        </p>
+                        <form id="add-trucks" action={addVehiclesAsTrucks} className="row" style={{ gap: 12, alignItems: "flex-end", flexWrap: "wrap" }}>
+                          <div className="field">
+                            <label htmlFor="add-company">Company</label>
+                            <select id="add-company" name="entity_id" defaultValue={d.companies.length === 1 ? d.companies[0].id : ""} required>
+                              <option value="" disabled>Choose…</option>
+                              {d.companies.map((c) => <option key={c.id} value={c.id}>{c.short_name}</option>)}
+                            </select>
+                          </div>
+                          <div className="field">
+                            <label htmlFor="add-ownership">Owned by</label>
+                            <select id="add-ownership" name="ownership" defaultValue="" required>
+                              <option value="" disabled>Choose…</option>
+                              <option value="company">Company</option>
+                              <option value="owner_op">Owner-operator</option>
+                            </select>
+                          </div>
+                          <div className="field">
+                            <label htmlFor="add-tank">Tank size (gal, both tanks)</label>
+                            <input id="add-tank" name="tank_capacity_gal" type="number" min={1} max={999} placeholder="e.g. 240" required style={{ maxWidth: 160 }} />
+                          </div>
+                          <div className="field">
+                            <label htmlFor="add-since">Working since</label>
+                            <input id="add-since" name="in_service_date" type="date" required />
+                          </div>
+                          <button type="submit" className="primary">Add ticked trucks</button>
+                        </form>
+                      </>
+                    )}
                   </section>
                 )}
 

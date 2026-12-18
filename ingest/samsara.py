@@ -9,11 +9,14 @@ import math
 import os
 import re
 import socket
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, time as time_of_day, timedelta, timezone
+
+from .common import CENTRAL
 
 _secret = ""
 BUDGET_S = 8.0
@@ -34,6 +37,9 @@ PACE = {
 ORDER = ["vehicles", "drivers", "assignments", "gps", "faults", "dvirs", "defects", "hos", "schedules", "work_orders"]
 NO_ACCESS = "Not in your Samsara plan, or the token doesn't allow it"
 KINDS = {"preTrip": "pre_trip", "postTrip": "post_trip", "mechanic": "mechanic", "unspecified": "unspecified"}
+BY_HAND = ("chosen by hand", "unmatched by hand")
+# these drop or leave unlinked what belongs to a truck or driver that is not confirmed yet, so a new match reads them again
+FOLLOW = {"gps", "faults", "dvirs", "defects", "hos", "schedules", "work_orders"}
 CLOSED = {"Closed", "Completed", "Cancelled"}
 
 
@@ -65,9 +71,10 @@ def base_url(demo: bool) -> str | None:
         raw = "" if demo else "https://api.samsara.com"
     if not raw:
         return None
-    if not (raw.startswith("https://") or raw.startswith("http://127.0.0.1")):
+    here = re.fullmatch(r"http://127\.0\.0\.1(:\d+)?", raw)
+    if not (raw.startswith("https://") or here):
         raise ApiError("outage", "Samsara address is not allowed")
-    if demo and not raw.startswith("http://127.0.0.1"):
+    if demo and not here:
         return None
     return raw
 
@@ -124,9 +131,13 @@ def _as_list(value):
     return value if isinstance(value, list) else [value]
 
 
+def _decided(row) -> bool:
+    return bool(row) and (row["match"] in ("confirmed", "ignored") or row.get("match_reason") in BY_HAND)
+
+
 def decide_vehicle(existing, name, vin, plate, trucks, taken) -> tuple | None:
     """None means a person already decided and the worker must leave the match alone."""
-    if existing and (existing["match"] in ("confirmed", "ignored") or existing.get("match_reason") == "chosen by hand"):
+    if _decided(existing):
         return None
     vin_n, unit_n, plate_n = _norm_vin(vin), _norm_unit(name), _norm_plate(plate)
     by_vin = next((t for t in trucks if t["vin"] and t["vin"] == vin_n and t["id"] not in taken), None)
@@ -143,7 +154,7 @@ def decide_vehicle(existing, name, vin, plate, trucks, taken) -> tuple | None:
 
 def decide_driver(existing, name, people, taken) -> tuple | None:
     """A name only ever suggests. It never confirms, and it never overwrites a person's decision."""
-    if existing and (existing["match"] in ("confirmed", "ignored") or existing.get("match_reason") == "chosen by hand"):
+    if _decided(existing):
         return None
     n = _norm_unit(name)
     hit = next((p for p in people if n and p["name"] == n and p["id"] not in taken), None)
@@ -152,29 +163,32 @@ def decide_driver(existing, name, people, taken) -> tuple | None:
     return ("none", None, None)
 
 
+def _moving(p) -> bool:
+    return float(p.get("speed") or 0) >= MOVING_MPH
+
+
 def thin(points: list[dict]) -> list[dict]:
-    """At most one point per 30 seconds, plus a change between moving and stopped, and always the newest."""
+    """About one point per 30 seconds, both sides of a change between moving and stopped, and always the newest.
+
+    The newest point is provisional: the next one replaces it while that still leaves no more than 30 seconds
+    since the point before it.
+    """
     kept: list[dict] = []
     for p in points:
-        if not kept:
-            kept.append(p)
+        if kept and p["ts"] < kept[-1]["ts"]:
             continue
-        prev = kept[-1]
-        dt = (p["ts"] - prev["ts"]).total_seconds()
-        if dt < 0:
-            continue
-        change = (float(prev.get("speed") or 0) >= MOVING_MPH) != (float(p.get("speed") or 0) >= MOVING_MPH)
-        if change or dt >= 30:
-            kept.append(p)
-        else:
+        if (len(kept) > 1 and _moving(kept[-2]) == _moving(kept[-1]) == _moving(p)
+                and (p["ts"] - kept[-2]["ts"]).total_seconds() <= 30):
             kept[-1] = p
+        else:
+            kept.append(p)
     return kept
 
 
 def possible(point, prev, now) -> bool:
     if point["ts"] > now + timedelta(seconds=FUTURE_S):
         return False
-    if not (-90 <= point["lat"] <= 90 and -180 <= point["lon"] <= 180):
+    if not (-90 <= point["lat"] <= 90 and -180 <= point["lon"] <= 180) or (point["lat"] == 0 and point["lon"] == 0):
         return False
     if point.get("speed") is not None and float(point["speed"]) > MAX_MPH:
         return False
@@ -244,7 +258,7 @@ class Client:
         if status in (400, 404, 422) and "cursor" in message.lower():
             raise ApiError("cursor", "Samsara cursor expired")
         if 400 <= status < 500:
-            raise ApiError("no_access", NO_ACCESS)
+            raise ApiError("no_access", f"{NO_ACCESS} (Samsara answered {status})")
         if status >= 500 and tries > 0 and time.monotonic() + 0.4 < self.deadline:
             time.sleep(0.4)
             return self.get(path, query, tries - 1)
@@ -296,7 +310,7 @@ def _mark_error(conn, account_id, feed, err: ApiError, cursor):
     current = _feed_row(conn, account_id, feed)
     cursor = current["cursor"] if current else cursor
     status = "no_access" if err.kind == "no_access" else "error"
-    message = NO_ACCESS if err.kind == "no_access" else str(err)
+    message = str(err)
     _write_feed(conn, account_id, feed, cursor, status, message, 0)
     if feed == "gps":
         _write_feed(conn, account_id, "odometer", cursor, status, message, 0)
@@ -375,8 +389,9 @@ def pull_vehicles(conn, client, account_id, row):
                                 values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, now())
                                 on conflict (account_id, samsara_id) do update set
                                   name=excluded.name, vin=excluded.vin, plate=excluded.plate, make=excluded.make, model=excluded.model, year=excluded.year,
-                                  truck_id=excluded.truck_id, match=excluded.match, match_reason=excluded.match_reason, last_seen_at=now()""",
-                             (account_id, sid, v.get("name"), v.get("vin"), v.get("licensePlate"), v.get("make"), v.get("model"), year, truck_id, match, reason))
+                                  truck_id=excluded.truck_id, match=excluded.match, match_reason=excluded.match_reason, last_seen_at=now()
+                                where samsara_vehicles.match not in ('confirmed','ignored') and coalesce(samsara_vehicles.match_reason, '') <> all(%s)""",
+                             (account_id, sid, v.get("name"), v.get("vin"), v.get("licensePlate"), v.get("make"), v.get("model"), year, truck_id, match, reason, list(BY_HAND)))
             n += 1
         end, more = _page(body)
         cursor = end if more else None
@@ -413,8 +428,9 @@ def pull_drivers(conn, client, account_id, row):
                                 values (%s,%s,%s,%s,%s,%s,%s, now())
                                 on conflict (account_id, samsara_id) do update set
                                   name=excluded.name, active=excluded.active, person_id=excluded.person_id,
-                                  match=excluded.match, match_reason=excluded.match_reason, last_seen_at=now()""",
-                             (account_id, sid, d.get("name"), active, person_id, match, reason))
+                                  match=excluded.match, match_reason=excluded.match_reason, last_seen_at=now()
+                                where samsara_drivers.match not in ('confirmed','ignored') and coalesce(samsara_drivers.match_reason, '') <> all(%s)""",
+                             (account_id, sid, d.get("name"), active, person_id, match, reason, list(BY_HAND)))
             n += 1
         end, more = _page(body)
         cursor = end if more else None
@@ -463,8 +479,21 @@ def _nearest(series, ts):
     return best
 
 
-def _gps_points(vehicle, now):
-    obd, gps_odo = _readings(vehicle.get("obdOdometerMeters")), _readings(vehicle.get("gpsOdometerMeters"))
+def _engine_odometer(conn, account_id) -> set[str]:
+    return {r["samsara_id"] for r in conn.execute("select samsara_id from samsara_vehicles where account_id = %s and engine_odometer", (account_id,))}
+
+
+def _note_engine_odometer(conn, account_id, vehicle, known: set[str]) -> bool:
+    """Samsara's own GPS odometer can be far from the dashboard's. A truck never switches back to it, or its miles would jump."""
+    sid = str(vehicle.get("id"))
+    if sid not in known and vehicle.get("obdOdometerMeters"):
+        conn.execute("update samsara_vehicles set engine_odometer = true where account_id = %s and samsara_id = %s", (account_id, sid))
+        known.add(sid)
+    return sid in known
+
+
+def _gps_points(vehicle, now, engine_only=False):
+    odometers = _readings(vehicle.get("obdOdometerMeters")) or ([] if engine_only else _readings(vehicle.get("gpsOdometerMeters")))
     points = []
     prev = None
     for g in _as_list(vehicle.get("gps")):
@@ -481,7 +510,7 @@ def _gps_points(vehicle, now):
             continue
         if not possible(point, prev, now):
             continue
-        reading = _nearest(obd, ts) or _nearest(gps_odo, ts)
+        reading = _nearest(odometers, ts)
         point["odometer"] = _odo_ok(metres_to_miles(reading["value"]) if reading else None, None if prev is None else prev.get("odometer"))
         points.append(point)
         prev = point
@@ -492,24 +521,15 @@ def _gps_points(vehicle, now):
 def _store_points(conn, org, truck_id, device, points):
     if not points:
         return 0, 0
-    anchor = conn.execute("""select id, ts, lat, lon, speed_mph, odometer from gps_positions
-                              where device_id = %s order by ts desc limit 1""", (device,)).fetchone()
-    batch = points
-    if anchor:
-        batch = [p for p in points if p["ts"] > anchor["ts"]]
-        if not batch:
-            return 0, 0
-        anchor_point = {"ts": anchor["ts"], "lat": float(anchor["lat"]), "lon": float(anchor["lon"]),
-                        "speed": float(anchor["speed_mph"] or 0), "odometer": float(anchor["odometer"]) if anchor["odometer"] is not None else None,
-                        "anchor": True, "id": anchor["id"]}
-        kept = thin([anchor_point, *batch])
-        if anchor_point not in kept:
-            conn.execute("delete from gps_positions where id = %s", (anchor["id"],))
-    else:
-        kept = thin(batch)
+    last = conn.execute("""select id, ts, speed_mph from gps_positions
+                            where device_id = %s order by ts desc limit 2""", (device,)).fetchall()
+    saved = [{"id": r["id"], "ts": r["ts"], "speed": float(r["speed_mph"] or 0)} for r in reversed(last)]
+    kept = thin([*saved, *(p for p in points if not saved or p["ts"] > saved[-1]["ts"])])
+    if saved and saved[-1] not in kept:
+        conn.execute("delete from gps_positions where id = %s", (saved[-1]["id"],))
     n = odo = 0
     for p in kept:
-        if p.get("anchor"):
+        if "id" in p:
             continue
         conn.execute("""insert into gps_positions (org_id, truck_id, device_id, ts, lat, lon, speed_mph, heading, odometer, source)
                         values (%s,%s,%s,%s,%s,%s,%s,%s,%s,'samsara') on conflict (org_id, device_id, ts) do nothing""",
@@ -522,7 +542,7 @@ def _store_points(conn, org, truck_id, device, points):
 
 
 def pull_gps(conn, client, account_id, row):
-    trucks = _confirmed(conn, account_id)
+    trucks, engine = _confirmed(conn, account_id), _engine_odometer(conn, account_id)
     org, cursor, n, odo = _org(conn), (row or {}).get("cursor"), 0, 0
     now = datetime.now(timezone.utc)
     while True:
@@ -535,7 +555,8 @@ def pull_gps(conn, client, account_id, row):
             truck = trucks.get(str(v.get("id")))
             if not truck:
                 continue
-            got, got_odo = _store_points(conn, org, truck, "samsara:" + str(v.get("id")), _gps_points(v, now))
+            got, got_odo = _store_points(conn, org, truck, "samsara:" + str(v.get("id")),
+                                         _gps_points(v, now, _note_engine_odometer(conn, account_id, v, engine)))
             added += got
             with_odo += got_odo
         n += added
@@ -612,6 +633,7 @@ def pull_faults(conn, client, account_id, row):
     while True:
         if time.monotonic() > client.deadline:
             return n
+        before = n
         body, cursor = _get_page(client, "/fleet/vehicles/stats/feed", {"types": "faultCodes"}, cursor)
         for v in body.get("data") or []:
             truck = trucks.get(str(v.get("id")))
@@ -626,7 +648,7 @@ def pull_faults(conn, client, account_id, row):
                 n += len(codes)
         end, more = _page(body)
         cursor = end or cursor
-        _write_feed(conn, account_id, "faults", cursor, "ok", None, n, again=more)
+        _write_feed(conn, account_id, "faults", cursor, "ok", None, n - before, again=more)
         save(conn)
         if not more or time.monotonic() > client.deadline:
             return n
@@ -645,6 +667,7 @@ def pull_dvirs(conn, client, account_id, row):
         if time.monotonic() > client.deadline:
             return n
         query = {"limit": PAGE} if cursor else {"limit": PAGE, "startTime": start}
+        before = n
         body, cursor = _get_page(client, "/dvirs/stream", query, cursor)
         for d in body.get("data") or []:
             kind = KINDS.get(d.get("type") or "", "unspecified")
@@ -665,7 +688,7 @@ def pull_dvirs(conn, client, account_id, row):
             n += 1
         end, more = _page(body)
         cursor = end or cursor
-        _write_feed(conn, account_id, "dvirs", cursor, "ok", None, n, again=more)
+        _write_feed(conn, account_id, "dvirs", cursor, "ok", None, n - before, again=more)
         save(conn)
         if not more or time.monotonic() > client.deadline:
             return n
@@ -679,6 +702,7 @@ def pull_defects(conn, client, account_id, row):
         if time.monotonic() > client.deadline:
             return n
         query = {"limit": PAGE} if cursor else {"limit": PAGE, "startTime": start}
+        before = n
         body, cursor = _get_page(client, "/defects/stream", query, cursor)
         for d in body.get("data") or []:
             when = _when(d.get("createdAtTime"))
@@ -697,7 +721,7 @@ def pull_defects(conn, client, account_id, row):
             n += 1
         end, more = _page(body)
         cursor = end or cursor
-        _write_feed(conn, account_id, "defects", cursor, "ok", None, n, again=more)
+        _write_feed(conn, account_id, "defects", cursor, "ok", None, n - before, again=more)
         save(conn)
         if not more or time.monotonic() > client.deadline:
             return n
@@ -735,16 +759,24 @@ def _cents(amount):
 
 def _day(value):
     ts = _when(value)
-    return ts.date() if ts else None
+    return ts.astimezone(CENTRAL).date() if ts else None
+
+
+def _one_truck(conn, what, external_id, truck):
+    """After a corrected match, the copy on the wrong truck goes away."""
+    conn.execute("""delete from external_maintenance where source = 'samsara' and what = %s and external_id = %s
+                     and truck_id is distinct from %s and copied_to is null""", (what, external_id, truck))
 
 
 def pull_schedules(conn, client, account_id, row):
     """Due dates come from /maintenance/preventive/upcoming. The schedule list only has titles and intervals."""
     trucks, titles = _confirmed(conn, account_id), _titles(client)
     org, cursor, n = _org(conn), (row or {}).get("cursor"), 0
+    from_start, seen = not cursor, []
     while True:
         if time.monotonic() > client.deadline:
             return n
+        before = n
         body, cursor = _get_page(client, "/maintenance/preventive/upcoming", {"limit": PAGE}, cursor)
         for s in body.get("data") or []:
             asset = str(((s.get("asset") or {}).get("id") or ""))
@@ -755,17 +787,25 @@ def pull_schedules(conn, client, account_id, row):
             note = None
             if s.get("dueInDays") is not None:
                 note = f"due in {s['dueInDays']} days" if s["dueInDays"] >= 0 else f"{-s['dueInDays']} days overdue"
-            conn.execute("""insert into external_maintenance (org_id, source, what, external_id, truck_id, title, status, due_on, due_miles, due_hours, odometer, notes, updated_at)
+            seen.append(f"{sched}:{asset}")
+            _one_truck(conn, "schedule", seen[-1], truck)
+            # copied_to clears when the next service moves forward, so that one can be added to ABN too
+            conn.execute("""insert into external_maintenance as em (org_id, source, what, external_id, truck_id, title, status, due_on, due_miles, due_hours, odometer, notes, updated_at)
                             values (%s,'samsara','schedule',%s,%s,%s,%s,%s,%s,%s,%s,%s, now())
                             on conflict (org_id, source, what, external_id, truck_id) do update set
                               title=excluded.title, status=excluded.status, due_on=excluded.due_on, due_miles=excluded.due_miles,
-                              due_hours=excluded.due_hours, odometer=excluded.odometer, notes=excluded.notes, updated_at=now()""",
+                              due_hours=excluded.due_hours, odometer=excluded.odometer, notes=excluded.notes, updated_at=now(),
+                              copied_to=case when coalesce(excluded.due_miles - em.due_miles >= 1000, excluded.due_hours - em.due_hours >= 50,
+                                                           excluded.due_on - em.due_on >= 14, false) then null else em.copied_to end""",
                          (org, f"{sched}:{asset}", truck, titles.get(sched) or "Service", s.get("status"), _day(s.get("nextTime")),
                           metres_to_miles(s.get("nextOdometer")), s.get("nextEngineHours"), metres_to_miles(s.get("currentOdometer")), note))
             n += 1
         end, more = _page(body)
         cursor = end if more else None
-        _write_feed(conn, account_id, "schedules", cursor, "ok", None, n, again=more)
+        if from_start and not more:      # the whole list was read in one go: what is not in it was removed in Samsara
+            conn.execute("""delete from external_maintenance where source = 'samsara' and what = 'schedule' and copied_to is null
+                             and truck_id = any(%s) and external_id <> all(%s)""", (list(trucks.values()), seen))
+        _write_feed(conn, account_id, "schedules", cursor, "ok", None, n - before, again=more)
         save(conn)
         if not more:
             return n
@@ -779,11 +819,13 @@ def pull_work_orders(conn, client, account_id, row):
         if time.monotonic() > client.deadline:
             return n
         query = {"limit": PAGE} if cursor else {"limit": PAGE, "startTime": start}
+        before = n
         body, cursor = _get_page(client, "/maintenance/work-orders/stream", query, cursor)
         for w in body.get("data") or []:
             truck = trucks.get(str(w.get("assetId") or ""))
             if not truck or not w.get("id"):
                 continue
+            _one_truck(conn, "work_order", str(w["id"]), truck)
             status = w.get("status")
             closed = _day(w.get("completedAtTime") or w.get("archivedAtTime")) if status in CLOSED else None
             cost = _cents(((w.get("totalCost") or {}).get("amount")))
@@ -799,7 +841,7 @@ def pull_work_orders(conn, client, account_id, row):
             n += 1
         end, more = _page(body)
         cursor = end or cursor
-        _write_feed(conn, account_id, "work_orders", cursor, "ok", None, n, again=more)
+        _write_feed(conn, account_id, "work_orders", cursor, "ok", None, n - before, again=more)
         save(conn)
         if not more or time.monotonic() > client.deadline:
             return n
@@ -821,6 +863,7 @@ def pull_hos(conn, client, account_id, row):
     while True:
         if time.monotonic() > client.deadline:
             return n
+        before = n
         body, cursor = _get_page(client, "/fleet/hos/clocks", {"limit": PAGE}, cursor)
         for h in body.get("data") or []:
             person = by_samsara.get(str(((h.get("driver") or {}).get("id") or "")))
@@ -840,7 +883,7 @@ def pull_hos(conn, client, account_id, row):
             n += 1
         end, more = _page(body)
         cursor = end if more else None
-        _write_feed(conn, account_id, "hos", cursor, "ok", None, n, again=more)
+        _write_feed(conn, account_id, "hos", cursor, "ok", None, n - before, again=more)
         save(conn)
         if not more:
             return n
@@ -853,16 +896,45 @@ PULL = {
 }
 
 
-def _sync_account(conn, account_id, token, base) -> dict:
+def _follow_matches(conn, account_id, feed) -> None:
+    """When who-is-who changed since this feed was read, read it again from the start: it skipped what had no truck yet."""
+    key = conn.execute("""select md5(coalesce(string_agg(pair, ',' order by pair), '')) k from (
+                            select 'v' || samsara_id || '=' || truck_id as pair from samsara_vehicles where account_id = %s and match = 'confirmed'
+                            union all select 'd' || samsara_id || '=' || person_id from samsara_drivers where account_id = %s and match = 'confirmed') m""",
+                       (account_id, account_id)).fetchone()["k"]
+    changed = conn.execute("""insert into samsara_feeds (account_id, feed, matched) values (%s, %s, %s)
+                              on conflict (account_id, feed) do update set cursor = null, last_run_at = null, matched = excluded.matched
+                                where samsara_feeds.matched is distinct from excluded.matched returning id""", (account_id, feed, key)).fetchone()
+    if changed and feed == "gps":        # a Samsara vehicle is always the same truck, so a corrected match moves its trail too
+        conn.execute("""update gps_positions g set truck_id = v.truck_id from samsara_vehicles v
+                         where v.account_id = %s and v.match = 'confirmed' and g.org_id = v.org_id
+                           and g.device_id = 'samsara:' || v.samsara_id and g.truck_id is distinct from v.truck_id""", (account_id,))
+    gone = "not in (select truck_id from samsara_vehicles where match = 'confirmed')"
+    if changed and feed == "faults":
+        conn.execute(f"update truck_faults set cleared_at = greatest(now(), last_seen_at) where source = 'samsara' and cleared_at is null and truck_id {gone}")
+    if changed and feed in ("schedules", "work_orders"):
+        conn.execute(f"delete from external_maintenance where source = 'samsara' and what = %s and copied_to is null and truck_id {gone}",
+                     (feed.removesuffix("s"),))
+    if changed:
+        save(conn)
+
+
+def _sync_account(conn, account_id, token, base, fresh=False) -> dict:
     global _secret
     _secret = token
     client = Client(base, token, time.monotonic() + BUDGET_S)
     now, out, ok = datetime.now(timezone.utc), {}, False
-    feeds = {r["feed"]: r for r in conn.execute("select * from samsara_feeds where account_id = %s", (account_id,))}
-    for name in sorted((n for n in ORDER if _due(feeds.get(n), n, now)), key=ORDER.index):
+    if fresh:                            # a new token, or "Check again": try what failed before without waiting a day
+        conn.execute("update samsara_feeds set last_run_at = null where account_id = %s and status in ('no_access','error')", (account_id,))
+        save(conn)
+    for name in ORDER:
         if time.monotonic() > client.deadline:
             break
+        if name in FOLLOW:
+            _follow_matches(conn, account_id, name)
         row = _feed_row(conn, account_id, name)
+        if not _due(row, name, now):
+            continue
         try:
             out[name] = PULL[name](conn, client, account_id, row)
             ok = True
@@ -876,6 +948,10 @@ def _sync_account(conn, account_id, token, base) -> dict:
                 return out
             _mark_error(conn, account_id, name, e, (row or {}).get("cursor"))
             out[name] = e.kind
+        except Exception as e:           # data we did not expect: show it on the page and go on with the other feeds
+            print(f"samsara {name}: {type(e).__name__}: {scrub(e, token)}", file=sys.stderr, flush=True)
+            _mark_error(conn, account_id, name, ApiError("data", f"ABN could not read what Samsara sent ({type(e).__name__})"), (row or {}).get("cursor"))
+            out[name] = "data"
     if ok:
         conn.execute("update samsara_accounts set status = 'ok', last_ok_at = now(), last_error = null where id = %s and status <> 'refused'", (account_id,))
         save(conn)
@@ -889,7 +965,7 @@ def _sync_account(conn, account_id, token, base) -> dict:
 def run(conn) -> dict:
     global _secret
     try:
-        accounts = conn.execute("select id from samsara_accounts where active and status <> 'refused' order by id").fetchall()
+        accounts = conn.execute("select id, status from samsara_accounts where active and status <> 'refused' order by id").fetchall()
         if not accounts:
             return {"accounts": 0}
         demo = bool(conn.execute("select app.is_demo() d").fetchone()["d"])
@@ -907,7 +983,7 @@ def run(conn) -> dict:
             if not token:
                 continue
             try:
-                out[acct["id"]] = _sync_account(conn, acct["id"], token, base)
+                out[acct["id"]] = _sync_account(conn, acct["id"], token, base, acct["status"] == "new")
             except Exception as e:
                 undo(conn)
                 raise RuntimeError(scrub(e, _secret)) from None
@@ -931,7 +1007,6 @@ def _history_ok(ts, newest, now, arrived_at, on_load) -> bool:
 
 def history(conn, start: date, end: date, unit: str | None = None) -> dict:
     """Backfill thinned positions for the fuel checks. Safe to stop and run again."""
-    from .common import CENTRAL
     demo = bool(conn.execute("select app.is_demo() d").fetchone()["d"])
     base = base_url(demo)
     if base is None:
@@ -956,13 +1031,13 @@ def history(conn, start: date, end: date, unit: str | None = None) -> dict:
     feed = _feed_row(conn, acct["id"], "history")
     saved = (feed["cursor"] if feed else "") or ""
     parts = saved.split("|")
-    if len(parts) == 3 and parts[0] == start.isoformat() and parts[1] == end.isoformat():
+    if len(parts) == 4 and parts[0] == start.isoformat() and parts[1] == end.isoformat() and parts[3] == (unit or ""):
         cursor_at = _when(parts[2])
         if cursor_at is not None and cursor_at >= stop:
             return {"inserted": 0, "trucks": len(trucks), "done": True}
         if cursor_at is not None and begin <= cursor_at < stop:
             begin = cursor_at
-    org, inserted, now = _org(conn), 0, datetime.now(timezone.utc)
+    org, inserted, now, engine = _org(conn), 0, datetime.now(timezone.utc), _engine_odometer(conn, acct["id"])
     info = {}
     for sid, truck in trucks.items():
         newest = conn.execute("select max(ts) m from gps_positions where truck_id = %s", (truck,)).fetchone()["m"]
@@ -990,7 +1065,7 @@ def history(conn, start: date, end: date, unit: str | None = None) -> dict:
                 if not got:
                     continue
                 truck, newest, arrived, on_load = got
-                points = [p for p in _gps_points(v, now) if _history_ok(p["ts"], newest, now, arrived, on_load)]
+                points = [p for p in _gps_points(v, now, _note_engine_odometer(conn, acct["id"], v, engine)) if _history_ok(p["ts"], newest, now, arrived, on_load)]
                 for p in thin(points):
                     cur = conn.execute("""insert into gps_positions (org_id, truck_id, device_id, ts, lat, lon, speed_mph, heading, odometer, source)
                                     values (%s,%s,%s,%s,%s,%s,%s,%s,%s,'samsara') on conflict (org_id, device_id, ts) do nothing""",
@@ -1003,7 +1078,7 @@ def history(conn, start: date, end: date, unit: str | None = None) -> dict:
             if not more:
                 break
         inserted += window_n
-        mark = f"{start.isoformat()}|{end.isoformat()}|{nxt.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}"
+        mark = f"{start.isoformat()}|{end.isoformat()}|{nxt.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}|{unit or ''}"
         _write_feed(conn, acct["id"], "history", mark, "ok", None, window_n)
         save(conn)
         at = nxt
