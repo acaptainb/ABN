@@ -217,7 +217,7 @@ export default async function Maintenance(props: PageProps<"/maintenance">) {
                                     <div className="mono">{f.code}</div>
                                     <div className="small muted">
                                       {f.description || "Engine fault"}
-                                      {f.lamps.length > 0 ? ` · lamps: ${f.lamps.join(", ")}` : ""}
+                                      {f.lamps.length > 0 ? ` · lamps: ${f.lamps.join(", ").replace(/_/g, " ")}` : ""}
                                       {f.occurrences && f.occurrences > 1 ? ` · ×${f.occurrences}` : ""}
                                     </div>
                                   </td>

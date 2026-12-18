@@ -95,3 +95,12 @@ Token permissions to tick, all Read, no Write:
 Kept GPS is at most one point per truck per 30 seconds, plus a moving/stopped change. For 25 trucks that is about 2,880 points per truck per day, about 72,000 points a day. Measured on a scratch database with 36,025 points (25 trucks, 12 hours): the live-map lookup was 9 ms, the on-time engine 18 ms, one truck's 12 hours (what state miles reads) 1.4 ms, the insights odometer check 0.4 ms, and a fuel-check nearest-point lookup 0.7 ms.
 
 For the pages: feed names are `vehicles`, `drivers`, `assignments`, `gps`, `odometer` (same pull as gps), `faults`, `dvirs`, `defects`, `schedules`, `work_orders`, `hos`, plus `history` while a backfill is in progress. A person's match uses `match_reason` `chosen by hand` and is left alone. Schedule `status` is Samsara's word (`overdue`, `upcoming`, `unknown`); `due_on`, `due_miles`, and `due_hours` come from the upcoming route. Work-order `cost_cents` is the dollar amount times 100. `copied_to` is never set by the worker. HOS is written only after a driver is confirmed, and `duty_status` is `offDuty`, `sleeperBed`, `driving`, `onDuty`, `yardMove`, or `personalConveyance`. `driver_clocks` minutes are the remaining milliseconds divided by 60000. GPS `device_id` is `samsara:<vehicle id>`. Account `refused` means the worker will not call until something sets `status` back to `new`.
+
+## After review (Claude, 2026-12-17)
+
+- A feed is read again from the start when the confirmed matches change (`samsara_feeds.matched`), so a truck matched or added later still gets its faults, inspections, schedules and work orders.
+- `match_reason` `unmatched by hand` is a person's decision too, like `chosen by hand`.
+- A truck that ever sent an engine odometer (`samsara_vehicles.engine_odometer`) never falls back to Samsara's GPS odometer.
+- Setting an account's `status` to `new` ("Check again", a new token, Resume) retries refused and failed feeds at once.
+- Samsara vehicles ABN doesn't know can be added as ABN trucks from Admin → Samsara.
+- One account is shown on the page. The worker can read several; the page needs work if the company has more than one.
