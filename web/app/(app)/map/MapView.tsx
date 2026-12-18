@@ -6,6 +6,7 @@ import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { LiveTruck } from "@/lib/fleet-live";
 import { dwellLabel, positionFreshnessText } from "@/lib/map-labels";
+import { isEstimateRoute, planLeg, type Leg } from "@/lib/truck-route";
 import { parseRoutePolyline } from "./polyline";
 
 // MapLibre v6 runs map rendering work in a web worker; let the bundler emit it as an asset.
@@ -309,7 +310,27 @@ export function MapView({
     };
   }, [selected, day, liveKey]);
 
-  // GeoJSON layers (fills, dashed routes, stops, solid emerald GPS breadcrumbs, 20-pt Bezier F5 arcs)
+  const plans = useMemo(() => {
+    const out: Record<number, Leg> = {};
+    const now = new Date();
+    for (const t of trucks) {
+      if (t.lat == null || t.lon == null || t.stop_lat == null || t.stop_lon == null) continue;
+      const raw = t.load_id ? routePolylines[t.load_id] : undefined;
+      const line = parseRoutePolyline(raw);
+      out[t.id] = planLeg({
+        line,
+        here: [Number(t.lon), Number(t.lat)],
+        stop: [Number(t.stop_lon), Number(t.stop_lat)],
+        estimate: !raw || isEstimateRoute(raw),
+        pickup: t.stop_kind === "pickup",
+        appt: t.stop_appt,
+        now,
+      });
+    }
+    return out;
+  }, [trucks, routePolylines]);
+
+  // GeoJSON layers (fills, roads or a dashed estimate, stops, solid emerald GPS breadcrumbs, 20-pt Bezier F5 arcs)
   useEffect(() => {
     const m = map.current;
     if (!m || !ready) return;
@@ -345,18 +366,29 @@ export function MapView({
         withPos
           .filter((t) => t.stop_lat != null || (t.load_id && routePolylines[t.load_id]))
           .map((t) => {
-            const decoded = t.load_id ? parseRoutePolyline(routePolylines[t.load_id]) : [];
+            const raw = t.load_id ? routePolylines[t.load_id] : undefined;
+            const decoded = parseRoutePolyline(raw);
+            const estimate = !raw || isEstimateRoute(raw) || decoded.length < 2;
             const coords =
-              decoded.length >= 2
+              !estimate && decoded.length >= 2
                 ? decoded
                 : [
                     [Number(t.lon), Number(t.lat)],
                     [Number(t.stop_lon), Number(t.stop_lat)],
                   ];
+            const plan = plans[t.id];
+            const risk = plan?.risk ?? t.stop_risk ?? "ok";
+            const color = risk === "late" ? "#F43F5E" : plan?.empty || t.stop_kind === "pickup" ? "#F59E0B" : "#22C55E";
             return {
               type: "Feature" as const,
               geometry: { type: "LineString" as const, coordinates: coords },
-              properties: { color: RISK_COLOR[t.stop_risk ?? "ok"] ?? RISK_COLOR.ok },
+              properties: {
+                color,
+                estimate: estimate ? 1 : 0,
+                miles: plan?.miles ?? null,
+                unit: t.unit_no,
+                empty: plan?.empty ? 1 : 0,
+              },
             };
           }),
       ),
@@ -431,8 +463,17 @@ export function MapView({
         id: "routes",
         type: "line",
         source: "routes",
+        filter: ["==", ["get", "estimate"], 0],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": ["get", "color"], "line-width": 3, "line-opacity": 0.9 },
+      });
+      m.addLayer({
+        id: "routes-estimate",
+        type: "line",
+        source: "routes",
+        filter: ["==", ["get", "estimate"], 1],
         layout: { "line-cap": "round" },
-        paint: { "line-color": ["get", "color"], "line-width": 2, "line-dasharray": [3, 3], "line-opacity": 0.85 },
+        paint: { "line-color": ["get", "color"], "line-width": 2, "line-dasharray": [2, 2], "line-opacity": 0.85 },
       });
       m.addLayer({
         id: "trail",
@@ -499,13 +540,30 @@ export function MapView({
           `<br/><span style="color:#A1A1AA">${ct(String(p.ts))} CT</span>` +
           `${p.flagged ? '<br/><b style="color:#F43F5E">Flagged transaction</b>' : ""}</div>`,
       );
+      for (const id of ["routes", "routes-estimate"]) {
+        m.on("click", id, (e) => {
+          const f = e.features?.[0];
+          if (!f || !e.lngLat) return;
+          const p = f.properties ?? {};
+          const kind = p.empty ? "Empty miles" : "Loaded";
+          new maplibregl.Popup({ offset: 12 })
+            .setLngLat(e.lngLat)
+            .setHTML(
+              `<div style="font-size:12px"><b>TRK #${esc(String(p.unit ?? ""))}</b><br/>${kind}${p.estimate ? " · estimate" : " · truck road"}` +
+              `<br/>${p.miles ?? "—"} mi left</div>`,
+            )
+            .addTo(m);
+        });
+        m.on("mouseenter", id, () => (m.getCanvas().style.cursor = "pointer"));
+        m.on("mouseleave", id, () => (m.getCanvas().style.cursor = ""));
+      }
     }
 
     m.setLayoutProperty("fills", "visibility", showFills ? "visible" : "none");
     m.setLayoutProperty("routes", "visibility", showRoutes ? "visible" : "none");
     m.setLayoutProperty("stops", "visibility", showRoutes ? "visible" : "none");
     m.setLayoutProperty("fraud-arcs", "visibility", showFraudArcs ? "visible" : "none");
-  }, [ready, visible, fills, showFills, showRoutes, showFraudArcs, trail, replay, fraudArcs, routePolylines]);
+  }, [ready, visible, fills, showFills, showRoutes, showFraudArcs, trail, replay, fraudArcs, routePolylines, plans]);
 
   // HTML Truck Markers + 24px circular Driver Avatar + click Popover
   useEffect(() => {
@@ -896,11 +954,21 @@ export function MapView({
     map.current.fitBounds(b, { padding: 60, maxZoom: 12 });
   };
 
+  const shownRisk = (t: LiveTruck) => plans[t.id]?.risk ?? t.stop_risk;
   const counts = {
     moving: trucks.filter((t) => t.state === "moving").length,
     active: trucks.filter((t) => t.state === "moving" || t.state === "at_stop").length,
-    risk: trucks.filter((t) => t.stop_risk === "late" || t.stop_risk === "at_risk").length,
+    risk: trucks.filter((t) => shownRisk(t) === "late" || shownRisk(t) === "at_risk").length,
     silent: trucks.filter((t) => t.state === "silent").length,
+    loaded: trucks.filter((t) => t.load_id && plans[t.id] && !plans[t.id].empty).length,
+    empty: trucks.filter((t) => t.load_id && plans[t.id]?.empty).length,
+  };
+
+  const legWords = (t: LiveTruck) => {
+    const plan = plans[t.id];
+    if (!plan) return positionFreshnessText(t.age_min);
+    const kind = plan.empty ? "empty" : "loaded";
+    return `${plan.miles} mi ${kind}${plan.estimate ? " · estimate" : ""} · ETA ${ct(plan.eta)}`;
   };
 
   const totalAlertExposure = alerts.reduce((s, a) => s + Math.abs(a.amount_cents ?? 0), 0);
@@ -1013,6 +1081,9 @@ export function MapView({
                       <span className="text-[11px] font-mono shrink-0 whitespace-nowrap" style={{ color: st(t.state)[1] }}>● {st(t.state)[0]} · {positionFreshnessText(t.age_min)}</span>
                     </div>
                     <div className="text-[11px] text-zinc-400 leading-snug mt-0.5">{t.drivers ?? t.short_name}</div>
+                    {plans[t.id] && (
+                      <div className={`text-[11px] font-mono mt-0.5 ${plans[t.id].empty ? "text-amber-300" : "text-emerald-300"}`}>{legWords(t)}</div>
+                    )}
                   </button>
                 ))}
               </div>
@@ -1057,6 +1128,8 @@ export function MapView({
               >
                 Routes
               </button>
+              <span className="inline-flex items-center gap-1 px-1 text-[11px] text-emerald-300"><span className="inline-block w-3 h-0.5 bg-emerald-400" /> Loaded {counts.loaded}</span>
+              <span className="inline-flex items-center gap-1 px-1 text-[11px] text-amber-300"><span className="inline-block w-3 h-0.5 bg-amber-400" /> Deadhead {counts.empty}</span>
               <button
                 type="button"
                 onClick={() => setShowDetention((v) => !v)}
@@ -1167,6 +1240,12 @@ export function MapView({
                   </button>
                 </div>
                 <div className="text-xs text-zinc-400">{sel.drivers ?? "No driver assigned"}</div>
+                {plans[sel.id] && (
+                  <div className={`text-xs font-mono ${plans[sel.id].empty ? "text-amber-300" : "text-emerald-300"}`}>
+                    {legWords(sel)}
+                    {plans[sel.id].risk === "late" ? " · late" : plans[sel.id].risk === "at_risk" ? " · tight" : ""}
+                  </div>
+                )}
                 {sel.load_id && (
                   <div className="text-xs">
                     <Link href={`/dispatch/loads/${sel.load_id}`} className="font-mono text-blue-400 hover:underline">
@@ -1216,7 +1295,7 @@ export function MapView({
             {/* Fleet Filter + List */}
             <div className="panel flex-1 space-y-2">
               <div className="panel-head mb-0">
-                <h2>Fleet ({visible.length})</h2>
+                <h2>Active routes ({counts.loaded + counts.empty})</h2>
               </div>
               <div className="seg small w-full flex">
                 {(
@@ -1260,23 +1339,19 @@ export function MapView({
                       </span>
                     </div>
                     <div className="w-full text-[11.5px] text-zinc-300 leading-snug">
-                      {t.drivers ?? t.short_name}
+                      TRK #{t.unit_no} · {t.drivers ?? t.short_name}
                     </div>
-                    {(t.load_number || t.stop_city) && (
-                      <div className="w-full text-[11px] truncate text-zinc-500">
-                        {t.load_number && <span className="font-mono text-zinc-400">#{t.load_number}</span>}
-                        {t.load_number && t.stop_city ? " · " : ""}
-                        {t.stop_city && (
-                          <span
-                            className={
-                              t.stop_risk === "late" ? "text-rose-400" : t.stop_risk === "at_risk" ? "text-amber-400" : ""
-                            }
-                          >
-                            → {t.stop_city}, {t.stop_state}
-                            {t.stop_eta ? ` · ETA ${ct(t.stop_eta)}` : ""}
-                          </span>
-                        )}
+                    {plans[t.id] ? (
+                      <div className={`w-full text-[11px] font-mono truncate ${plans[t.id].empty ? "text-amber-300" : plans[t.id].risk === "late" ? "text-rose-400" : "text-emerald-300"}`}>
+                        {t.stop_city ? `${t.stop_city}, ${t.stop_state} · ` : ""}{legWords(t)}
                       </div>
+                    ) : (
+                      (t.load_number || t.stop_city) && (
+                        <div className="w-full text-[11px] truncate text-zinc-500">
+                          {t.load_number && <span className="font-mono text-zinc-400">#{t.load_number}</span>}
+                          {t.stop_city ? ` → ${t.stop_city}, ${t.stop_state}` : ""}
+                        </div>
+                      )
                     )}
                   </button>
                 ))}
