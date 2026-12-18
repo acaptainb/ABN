@@ -129,10 +129,37 @@ function initials(name: string | null): string {
 }
 
 function fmtDwell(mins: number): string {
-  const h = Math.floor(mins / 60);
-  const m = Math.round(mins % 60);
+  const safe = Math.max(0, Math.round(mins));
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
+
+type ScreenBox = { x1: number; y1: number; x2: number; y2: number };
+
+function boxesOverlap(a: ScreenBox, b: ScreenBox): boolean {
+  return a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+}
+
+type TruckMarkerMeta = {
+  marker: maplibregl.Marker;
+  el: HTMLElement;
+  lon: number;
+  lat: number;
+  w: number;
+  h: number;
+};
+
+type OverlayMarkerMeta = {
+  marker: maplibregl.Marker;
+  el: HTMLElement;
+  lon: number;
+  lat: number;
+  fullW: number;
+  fullH: number;
+  mode: "full" | "dot";
+  applyMode: (mode: "full" | "dot") => void;
+};
 
 /** 20-point quadratic Bezier curve in lon/lat space for F5 fuel fraud arcs. */
 function quadraticBezierArc(
@@ -193,8 +220,9 @@ export function MapView({
 }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
-  const truckMarkers = useRef<maplibregl.Marker[]>([]);
-  const overlayMarkers = useRef<maplibregl.Marker[]>([]);
+  const truckMarkers = useRef<TruckMarkerMeta[]>([]);
+  const overlayMarkers = useRef<OverlayMarkerMeta[]>([]);
+  const layoutRaf = useRef<number | null>(null);
 
   const [style, setStyle] = useState<keyof typeof STYLES>("dark");
   const [showFills, setShowFills] = useState(true);
@@ -202,7 +230,14 @@ export function MapView({
   const [showFraudArcs, setShowFraudArcs] = useState(true);
   const [showDetention, setShowDetention] = useState(true);
   const [deadheadRadar, setDeadheadRadar] = useState(false);
+  const [sideOpen, setSideOpen] = useState(true);
   const [ready, setReady] = useState(0);
+
+  useEffect(() => {
+    if (embedded && window.innerWidth < 640) {
+      setSideOpen(false);
+    }
+  }, [embedded]);
   const [filter, setFilter] = useState<"all" | "moving" | "risk" | "silent">("all");
   const [selected, setSelected] = useState<number | null>(null);
   const [follow, setFollow] = useState(false);
@@ -232,9 +267,10 @@ export function MapView({
     m.on("load", () => setReady((n) => n + 1));
     map.current = m;
     return () => {
-      truckMarkers.current.forEach((mk) => mk.remove());
+      if (layoutRaf.current != null) cancelAnimationFrame(layoutRaf.current);
+      truckMarkers.current.forEach((mk) => mk.marker.remove());
       truckMarkers.current = [];
-      overlayMarkers.current.forEach((mk) => mk.remove());
+      overlayMarkers.current.forEach((mk) => mk.marker.remove());
       overlayMarkers.current = [];
       m.remove();
       map.current = null;
@@ -474,7 +510,7 @@ export function MapView({
     const m = map.current;
     if (!m || !ready) return;
 
-    truckMarkers.current.forEach((mk) => mk.remove());
+    truckMarkers.current.forEach((mk) => mk.marker.remove());
     truckMarkers.current = [];
 
     const withPos = visible.filter((t) => t.lat != null);
@@ -562,53 +598,267 @@ export function MapView({
         .setLngLat([Number(t.lon), Number(t.lat)])
         .setPopup(popup)
         .addTo(m);
-      truckMarkers.current.push(mk);
+      truckMarkers.current.push({
+        marker: mk,
+        el: wrap,
+        lon: Number(t.lon),
+        lat: Number(t.lat),
+        w: wrap.offsetWidth || 96,
+        h: wrap.offsetHeight || 26,
+      });
     }
   }, [ready, visible, selected, deadheadRadar, driversByTruck]);
 
-  // HTML Overlays: F5 Fraud Callouts & Live Detention Badges
+  // HTML Overlays: F5 Fraud Callouts & Live Detention Badges with screen-space de-overlapping
   useEffect(() => {
     const m = map.current;
     if (!m || !ready) return;
 
-    overlayMarkers.current.forEach((mk) => mk.remove());
+    overlayMarkers.current.forEach((mk) => mk.marker.remove());
     overlayMarkers.current = [];
+
+    const layoutOverlays = () => {
+      const occupied: ScreenBox[] = [];
+      for (const tm of truckMarkers.current) {
+        const pt = m.project([tm.lon, tm.lat]);
+        const tw = tm.el.offsetWidth || tm.w || 96;
+        const th = tm.el.offsetHeight || tm.h || 26;
+        tm.w = tw;
+        tm.h = th;
+        occupied.push({
+          x1: pt.x - tw / 2 - 4,
+          y1: pt.y - th / 2 - 4,
+          x2: pt.x + tw / 2 + 4,
+          y2: pt.y + th / 2 + 4,
+        });
+      }
+
+      const fullCandidates: [number, number][] = [
+        [0, -28],
+        [0, 28],
+        [68, 0],
+        [-68, 0],
+        [58, -26],
+        [-58, -26],
+        [58, 26],
+        [-58, 26],
+        [0, -52],
+        [0, 52],
+        [104, 0],
+        [-104, 0],
+        [92, -32],
+        [-92, -32],
+        [92, 32],
+        [-92, 32],
+      ];
+      const dotCandidates: [number, number][] = [
+        [0, -18],
+        [0, 18],
+        [18, 0],
+        [-18, 0],
+        [15, -15],
+        [-15, -15],
+        [15, 15],
+        [-15, 15],
+        [0, -30],
+        [0, 30],
+      ];
+
+      for (const ov of overlayMarkers.current) {
+        const pt = m.project([ov.lon, ov.lat]);
+        let placed = false;
+        for (const [dx, dy] of fullCandidates) {
+          const box: ScreenBox = {
+            x1: pt.x + dx - ov.fullW / 2,
+            y1: pt.y + dy - ov.fullH / 2,
+            x2: pt.x + dx + ov.fullW / 2,
+            y2: pt.y + dy + ov.fullH / 2,
+          };
+          if (!occupied.some((o) => boxesOverlap(box, o))) {
+            ov.applyMode("full");
+            ov.marker.setOffset([dx, dy]);
+            occupied.push({ x1: box.x1 - 3, y1: box.y1 - 3, x2: box.x2 + 3, y2: box.y2 + 3 });
+            placed = true;
+            break;
+          }
+        }
+        if (!placed) {
+          ov.applyMode("dot");
+          let dotPlaced = false;
+          for (const [dx, dy] of dotCandidates) {
+            const box: ScreenBox = {
+              x1: pt.x + dx - 7,
+              y1: pt.y + dy - 7,
+              x2: pt.x + dx + 7,
+              y2: pt.y + dy + 7,
+            };
+            if (!occupied.some((o) => boxesOverlap(box, o))) {
+              ov.marker.setOffset([dx, dy]);
+              occupied.push({ x1: box.x1 - 2, y1: box.y1 - 2, x2: box.x2 + 2, y2: box.y2 + 2 });
+              dotPlaced = true;
+              break;
+            }
+          }
+          if (!dotPlaced) {
+            ov.marker.setOffset([0, -20]);
+          }
+        }
+      }
+    };
+
+    if (showDetention) {
+      // Group detentions at identical or near-identical facility coordinates so they never stack directly on top of each other.
+      const clusters: { lat: number; lon: number; items: MapDetention[] }[] = [];
+      for (const d of detentions) {
+        const lat = Number(d.lat);
+        const lon = Number(d.lon);
+        const match = clusters.find((c) => Math.abs(c.lat - lat) <= 0.002 && Math.abs(c.lon - lon) <= 0.002);
+        if (match) match.items.push(d);
+        else clusters.push({ lat, lon, items: [d] });
+      }
+      clusters.sort(
+        (a, b) => Math.max(...b.items.map((x) => x.dwell_min)) - Math.max(...a.items.map((x) => x.dwell_min)),
+      );
+
+      for (const cl of clusters) {
+        cl.items.sort((a, b) => b.dwell_min - a.dwell_min);
+        const maxDwell = Math.max(...cl.items.map((x) => Math.max(0, x.dwell_min)));
+        const activeDet = cl.items.some((x) => x.dwell_min >= 120);
+        const border = activeDet ? "rgba(244,63,94,0.65)" : "rgba(245,158,11,0.5)";
+        const textCol = activeDet ? "#FB7185" : "#FBBF24";
+        const dotCol = activeDet ? "#F43F5E" : "#F59E0B";
+        const single = cl.items.length === 1 ? cl.items[0] : null;
+        const label = single
+          ? `${activeDet ? "DET" : "WAIT"} ${single.unit_no ? `#${single.unit_no} ` : ""}${fmtDwell(single.dwell_min)}`
+          : `${activeDet ? "DET" : "WAIT"} ×${cl.items.length} · ${fmtDwell(maxDwell)}`;
+        const tip = cl.items
+          .map((x) => {
+            const loc = [x.facility, x.city && x.state ? `${x.city}, ${x.state}` : x.city].filter(Boolean).join(" · ");
+            return `${x.unit_no ? `TRK #${x.unit_no}` : "Truck"}${loc ? ` (${loc})` : ""}: ${fmtDwell(x.dwell_min)}${x.dwell_min >= 120 ? " • Detention active" : ""}`;
+          })
+          .join("\n");
+
+        const elNode = single ? document.createElement("a") : document.createElement("button");
+        if (single) {
+          (elNode as HTMLAnchorElement).href = `/dispatch/loads/${single.load_id}`;
+        } else {
+          (elNode as HTMLButtonElement).type = "button";
+        }
+        elNode.title = tip;
+        const fullCss =
+          `display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:4px;` +
+          `background:#111114;border:1px solid ${border};color:${textCol};` +
+          `font-family:ui-monospace,monospace;font-size:10px;font-weight:600;line-height:1.25;` +
+          `text-decoration:none;white-space:nowrap;box-shadow:0 4px 12px rgba(0,0,0,0.65);cursor:pointer;`;
+        const dotCss =
+          `display:inline-flex;align-items:center;justify-content:center;width:12px;height:12px;padding:0;border-radius:9999px;` +
+          `background:#111114;border:2px solid ${dotCol};box-shadow:0 2px 6px rgba(0,0,0,0.7);cursor:pointer;`;
+        elNode.style.cssText = fullCss;
+        elNode.textContent = label;
+
+        const mk = new maplibregl.Marker({ element: elNode, anchor: "center" }).setLngLat([cl.lon, cl.lat]);
+        if (!single) {
+          const rowsHtml = cl.items
+            .map((x) => {
+              const loc = [x.facility, x.city && x.state ? `${x.city}, ${x.state}` : x.city].filter(Boolean).join(" · ");
+              const col = x.dwell_min >= 120 ? "#FB7185" : "#FBBF24";
+              return `<div style="margin-top:5px;padding-top:5px;border-top:1px solid #27272A">` +
+                `<a href="/dispatch/loads/${x.load_id}" style="color:#93C5FD;font-family:monospace;font-weight:600;text-decoration:none">${x.unit_no ? `TRK #${esc(x.unit_no)}` : `Load #${x.load_id}`}</a>` +
+                ` · <span style="font-family:monospace;color:${col}">${esc(fmtDwell(x.dwell_min))}</span>` +
+                (loc ? `<div style="font-size:11px;color:#A1A1AA">${esc(loc)}</div>` : "") +
+                `</div>`;
+            })
+            .join("");
+          mk.setPopup(
+            new maplibregl.Popup({ offset: 12, maxWidth: "260px" }).setHTML(
+              `<div style="font-size:12px"><b>${cl.items.length} waiting stops</b>${rowsHtml}</div>`,
+            ),
+          );
+        }
+        mk.addTo(m);
+
+        const ov: OverlayMarkerMeta = {
+          marker: mk,
+          el: elNode,
+          lon: cl.lon,
+          lat: cl.lat,
+          fullW: elNode.offsetWidth || 84,
+          fullH: elNode.offsetHeight || 20,
+          mode: "full",
+          applyMode: (mode) => {
+            if (ov.mode === mode) return;
+            ov.mode = mode;
+            if (mode === "full") {
+              elNode.style.cssText = fullCss;
+              elNode.textContent = label;
+            } else {
+              elNode.style.cssText = dotCss;
+              elNode.innerHTML = `<span style="width:5px;height:5px;border-radius:9999px;background:${dotCol};display:block"></span>`;
+            }
+          },
+        };
+        overlayMarkers.current.push(ov);
+      }
+    }
 
     if (showFraudArcs) {
       for (const a of fraudArcs) {
         const { mid } = quadraticBezierArc([Number(a.gps_lon), Number(a.gps_lat)], [Number(a.fill_lon), Number(a.fill_lat)], 20);
         const card = document.createElement("a");
         card.href = `/alerts/${a.alert_id}`;
-        card.style.cssText =
+        const fullCss =
           "display:inline-flex;align-items:center;gap:5px;padding:2px 7px;border-radius:4px;" +
           "background:#111114;border:1px solid rgba(244,63,94,0.55);color:#FDA4AF;font-family:ui-monospace,monospace;" +
           "font-size:10px;font-weight:600;text-decoration:none;white-space:nowrap;box-shadow:0 4px 12px rgba(0,0,0,0.6);";
-        card.textContent = `F5 · ${a.unit_no ?? "?"} · ${a.distance_mi} mi · ${usd(a.amount_cents)}`;
+        const dotCss =
+          "display:inline-flex;align-items:center;justify-content:center;width:12px;height:12px;padding:0;border-radius:9999px;" +
+          "background:#111114;border:2px solid #F43F5E;box-shadow:0 2px 6px rgba(0,0,0,0.7);";
+        const label = `F5 · ${a.unit_no ?? "?"} · ${a.distance_mi} mi · ${usd(a.amount_cents)}`;
+        card.title = `${label} (${a.merchant})`;
+        card.style.cssText = fullCss;
+        card.textContent = label;
         const mk = new maplibregl.Marker({ element: card, anchor: "center" }).setLngLat(mid).addTo(m);
-        overlayMarkers.current.push(mk);
+        const ov: OverlayMarkerMeta = {
+          marker: mk,
+          el: card,
+          lon: mid[0],
+          lat: mid[1],
+          fullW: card.offsetWidth || 120,
+          fullH: card.offsetHeight || 20,
+          mode: "full",
+          applyMode: (mode) => {
+            if (ov.mode === mode) return;
+            ov.mode = mode;
+            if (mode === "full") {
+              card.style.cssText = fullCss;
+              card.textContent = label;
+            } else {
+              card.style.cssText = dotCss;
+              card.innerHTML = `<span style="width:5px;height:5px;border-radius:9999px;background:#F43F5E;display:block"></span>`;
+            }
+          },
+        };
+        overlayMarkers.current.push(ov);
       }
     }
 
-    if (showDetention) {
-      for (const d of detentions) {
-        const activeDet = d.dwell_min >= 120;
-        const badge = document.createElement("a");
-        badge.href = `/dispatch/loads/${d.load_id}`;
-        badge.style.cssText =
-          `display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:4px;` +
-          `background:#111114;border:1px solid ${activeDet ? "rgba(244,63,94,0.6)" : "rgba(245,158,11,0.45)"};` +
-          `color:${activeDet ? "#FB7185" : "#FBBF24"};font-family:ui-monospace,monospace;font-size:10px;font-weight:600;` +
-          `text-decoration:none;white-space:nowrap;box-shadow:0 4px 12px rgba(0,0,0,0.6);`;
-        badge.textContent = activeDet
-          ? `DWELL: ${fmtDwell(d.dwell_min)} • DETENTION ACTIVE`
-          : `DWELL: ${fmtDwell(d.dwell_min)}`;
-        const mk = new maplibregl.Marker({ element: badge, anchor: "bottom" })
-          .setLngLat([Number(d.lon), Number(d.lat)])
-          .addTo(m);
-        overlayMarkers.current.push(mk);
-      }
-    }
-  }, [ready, fraudArcs, detentions, showFraudArcs, showDetention]);
+    layoutOverlays();
+    const schedule = () => {
+      if (layoutRaf.current != null) cancelAnimationFrame(layoutRaf.current);
+      layoutRaf.current = requestAnimationFrame(() => {
+        layoutRaf.current = null;
+        layoutOverlays();
+      });
+    };
+    m.on("move", schedule);
+    m.on("zoomend", layoutOverlays);
+    m.on("moveend", layoutOverlays);
+    return () => {
+      m.off("move", schedule);
+      m.off("zoomend", layoutOverlays);
+      m.off("moveend", layoutOverlays);
+    };
+  }, [ready, visible, fraudArcs, detentions, showFraudArcs, showDetention]);
 
   // Follow selected truck
   useEffect(() => {
@@ -668,7 +918,7 @@ export function MapView({
           <button
             type="button"
             onClick={() => setFilter(filter === "moving" ? "all" : "moving")}
-            className="kpi text-left hover:border-zinc-700 transition-colors"
+            className={`kpi block w-full text-left hover:border-zinc-700 transition-colors ${filter === "moving" ? "border-emerald-500/60" : ""}`}
           >
             <div className="label">Active Trucks</div>
             <div className="value text-emerald-400">
@@ -679,13 +929,13 @@ export function MapView({
           <button
             type="button"
             onClick={() => setFilter(filter === "risk" ? "all" : "risk")}
-            className="kpi text-left hover:border-zinc-700 transition-colors"
+            className={`kpi block w-full text-left hover:border-zinc-700 transition-colors ${filter === "risk" ? "border-amber-500/60" : ""}`}
           >
             <div className="label">On-Time ETA %</div>
             <div className="value text-zinc-100">{kpis.on_time_pct != null ? `${kpis.on_time_pct}%` : "—"}</div>
             <div className="sub font-mono">{counts.risk} at risk / late</div>
           </button>
-          <Link href="/dispatch" className="kpi hover:border-zinc-700 transition-colors">
+          <Link href="/dispatch" className="kpi col-span-2 md:col-span-1 hover:border-zinc-700 transition-colors">
             <div className="label">Unbilled Detention</div>
             <div className={`value ${kpis.detention_active_count > 0 ? "text-amber-400" : "text-zinc-100"}`}>
               {kpis.detention_active_count}
@@ -696,54 +946,78 @@ export function MapView({
       )}
 
       <div className={embedded ? "" : "grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-3"}>
-        <div className="map-page" style={height ? { height, minHeight: height } : undefined}>
-          <div ref={el} className="map-canvas" />
+        <div className="relative min-w-0">
+          <div className="map-page" style={height ? ({ "--map-h": `${height}px` } as React.CSSProperties) : undefined}>
+            <div ref={el} className="map-canvas" />
 
-          {/* Embedded mode keeps compact left overlay rail */}
-          {embedded && (
-            <div className="map-side">
-              <div className="row">
-                <div className="seg">
+            {/* Embedded mode keeps compact, collapsible left overlay rail */}
+            {embedded && !sideOpen && (
+              <button
+                type="button"
+                onClick={() => setSideOpen(true)}
+                className="absolute top-3 left-3 z-[2] inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#111114] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-600"
+              >
+                Fleet ({visible.length})
+              </button>
+            )}
+            {embedded && sideOpen && (
+              <div className="map-side">
+                <div className="flex items-center justify-between gap-2 pb-0.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Fleet ({visible.length})
+                  </span>
                   <button
                     type="button"
-                    className={`border-0 rounded-none px-2.5 py-1 text-xs ${style === "dark" ? "bg-[#18181B] text-zinc-100" : "bg-transparent text-zinc-400"}`}
-                    onClick={() => setStyle("dark")}
+                    onClick={() => setSideOpen(false)}
+                    className="px-1.5 py-0.5 text-[11px] text-zinc-400 hover:text-zinc-100 rounded border border-[#27272A] bg-[#09090B]"
+                    aria-label="Hide truck list"
                   >
-                    Dark
-                  </button>
-                  <button
-                    type="button"
-                    className={`border-0 rounded-none px-2.5 py-1 text-xs ${style === "streets" ? "bg-[#18181B] text-zinc-100" : "bg-transparent text-zinc-400"}`}
-                    onClick={() => setStyle("streets")}
-                  >
-                    Streets
+                    Hide
                   </button>
                 </div>
-                <label className="check small">
-                  <input type="checkbox" checked={showRoutes} onChange={(e) => setShowRoutes(e.target.checked)} /> Routes
-                </label>
-              </div>
-              {demo && gpsConnected && <div className="notice small"><b>DEMO:</b> simulated GPS.</div>}
-              {!gpsConnected && (
-                <div className="notice small">
-                  <b>No live GPS yet.</b> {gpsConfigured ? "Waiting for first position." : "Set GPS_INGEST_TOKEN."}
-                </div>
-              )}
-              {visible.slice(0, 12).map((t) => (
-                <button key={t.id} className={`item ${t.id === selected ? "on" : ""}`} onClick={() => pick(t)}>
-                  <div className="row" style={{ justifyContent: "space-between" }}>
-                    <b className="font-mono">{t.unit_no}</b>
-                    <span className="small font-mono" style={{ color: st(t.state)[1] }}>● {st(t.state)[0]}</span>
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="seg">
+                    <button
+                      type="button"
+                      className={`border-0 rounded-none px-2 py-0.5 text-[11px] ${style === "dark" ? "bg-[#18181B] text-zinc-100" : "bg-transparent text-zinc-400"}`}
+                      onClick={() => setStyle("dark")}
+                    >
+                      Dark
+                    </button>
+                    <button
+                      type="button"
+                      className={`border-0 rounded-none px-2 py-0.5 text-[11px] ${style === "streets" ? "bg-[#18181B] text-zinc-100" : "bg-transparent text-zinc-400"}`}
+                      onClick={() => setStyle("streets")}
+                    >
+                      Streets
+                    </button>
                   </div>
-                  <div className="small muted truncate">{t.drivers ?? t.short_name}</div>
-                </button>
-              ))}
-            </div>
-          )}
+                  <label className="check text-[11px]">
+                    <input type="checkbox" checked={showRoutes} onChange={(e) => setShowRoutes(e.target.checked)} /> Routes
+                  </label>
+                </div>
+                {demo && gpsConnected && <div className="notice text-[11px] py-1.5 px-2"><b>DEMO:</b> simulated GPS.</div>}
+                {!gpsConnected && (
+                  <div className="notice text-[11px] py-1.5 px-2">
+                    <b>No live GPS yet.</b> {gpsConfigured ? "Waiting for first position." : "Set GPS_INGEST_TOKEN."}
+                  </div>
+                )}
+                {visible.slice(0, 12).map((t) => (
+                  <button key={t.id} className={`item ${t.id === selected ? "on" : ""}`} onClick={() => pick(t)}>
+                    <div className="flex items-center justify-between gap-2">
+                      <b className="font-mono text-xs text-zinc-100 shrink-0">{t.unit_no}</b>
+                      <span className="text-[11px] font-mono shrink-0 whitespace-nowrap" style={{ color: st(t.state)[1] }}>● {st(t.state)[0]}</span>
+                    </div>
+                    <div className="text-[11px] text-zinc-400 leading-snug mt-0.5">{t.drivers ?? t.short_name}</div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
-          {/* Full Map v2 bottom-left layer toggles */}
+          {/* Layer toggles: below the map on phones so they never cover the map or ScaleControl; overlaid bottom-left on sm+ */}
           {!embedded && (
-            <div className="absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-1.5 rounded-md border border-[#27272A] bg-[#111114] p-1.5">
+            <div className="mt-2 sm:mt-0 sm:absolute sm:bottom-3 sm:left-3 sm:z-10 flex flex-wrap items-center gap-1.5 rounded-md border border-[#27272A] bg-[#111114] p-1.5">
               <button
                 type="button"
                 onClick={() => setStyle((s) => (s === "dark" ? "streets" : "dark"))}
@@ -801,7 +1075,7 @@ export function MapView({
 
         {/* Right-hand Command Rail (Option B) */}
         {!embedded && (
-          <aside className="flex flex-col gap-2.5 max-h-[calc(100vh-180px)] min-h-[520px] overflow-y-auto">
+          <aside className="flex flex-col gap-2.5 lg:max-h-[calc(100vh-180px)] lg:min-h-[520px] lg:overflow-y-auto">
             {demo && gpsConnected && (
               <div className="notice small">
                 <b>DEMO:</b> simulated truck positions.
@@ -851,18 +1125,18 @@ export function MapView({
                         key={a.id}
                         type="button"
                         onClick={() => flyToAlert(a)}
-                        className="w-full text-left rounded border border-[#27272A] bg-[#09090B] px-2.5 py-2 hover:border-zinc-700 hover:bg-[#18181B]"
+                        className="flex flex-col items-stretch gap-1 w-full text-left rounded border border-[#27272A] bg-[#09090B] px-2.5 py-2 hover:border-zinc-700 hover:bg-[#18181B]"
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="flex items-center gap-1.5">
+                        <div className="flex w-full items-center justify-between gap-2">
+                          <span className="flex items-center gap-1.5 min-w-0">
                             <span className={`badge ${a.severity}`}>{a.rule_code}</span>
                             <span className="font-mono text-xs font-semibold text-zinc-200">{a.unit_no ?? "Fleet"}</span>
                           </span>
-                          <span className="font-mono text-xs tabular-nums text-rose-400">
+                          <span className="font-mono text-xs tabular-nums text-rose-400 shrink-0">
                             {a.amount_cents ? usd(Math.abs(a.amount_cents)) : ""}
                           </span>
                         </div>
-                        <div className="mt-1 truncate text-[11px] text-zinc-400">{a.title}</div>
+                        <div className="w-full truncate text-[11px] text-zinc-400">{a.title}</div>
                       </button>
                     ))}
                   </div>
@@ -967,31 +1241,36 @@ export function MapView({
                     key={t.id}
                     type="button"
                     onClick={() => pick(t)}
-                    className={`w-full text-left rounded border p-2 transition-colors ${
+                    className={`flex flex-col items-stretch gap-1 w-full text-left rounded border p-2.5 transition-colors ${
                       t.id === selected
                         ? "border-zinc-500 bg-[#18181B]"
                         : "border-[#27272A] bg-[#09090B] hover:border-zinc-700 hover:bg-[#18181B]"
                     }`}
                   >
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-mono font-semibold text-zinc-100">{t.unit_no}</span>
-                      <span className="font-mono text-[11px]" style={{ color: st(t.state)[1] }}>
+                    <div className="flex w-full items-center justify-between gap-2 text-xs">
+                      <span className="font-mono font-semibold text-zinc-100 shrink-0">{t.unit_no}</span>
+                      <span className="font-mono text-[11px] shrink-0 whitespace-nowrap" style={{ color: st(t.state)[1] }}>
                         ● {st(t.state)[0]}
                         {t.state === "moving" && t.speed_mph ? ` ${Math.round(t.speed_mph)} mph` : ""}
                       </span>
                     </div>
-                    <div className="text-[11px] text-zinc-400 truncate">
+                    <div className="w-full text-[11.5px] text-zinc-300 leading-snug">
                       {t.drivers ?? t.short_name}
-                      {t.load_number ? ` · #${t.load_number}` : ""}
                     </div>
-                    {t.stop_city && (
-                      <div
-                        className={`text-[11px] truncate ${
-                          t.stop_risk === "late" ? "text-rose-400" : t.stop_risk === "at_risk" ? "text-amber-400" : "text-zinc-500"
-                        }`}
-                      >
-                        → {t.stop_city}, {t.stop_state}
-                        {t.stop_eta ? ` · ETA ${ct(t.stop_eta)}` : ""}
+                    {(t.load_number || t.stop_city) && (
+                      <div className="w-full text-[11px] truncate text-zinc-500">
+                        {t.load_number && <span className="font-mono text-zinc-400">#{t.load_number}</span>}
+                        {t.load_number && t.stop_city ? " · " : ""}
+                        {t.stop_city && (
+                          <span
+                            className={
+                              t.stop_risk === "late" ? "text-rose-400" : t.stop_risk === "at_risk" ? "text-amber-400" : ""
+                            }
+                          >
+                            → {t.stop_city}, {t.stop_state}
+                            {t.stop_eta ? ` · ETA ${ct(t.stop_eta)}` : ""}
+                          </span>
+                        )}
                       </div>
                     )}
                   </button>

@@ -197,7 +197,7 @@ export default async function Overview(props: PageProps<"/">) {
       })()}
       {d.canOps && (
         <>
-          <section className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", marginBottom: 12 }}>
+          <section className="grid kpis kpis-6" style={{ marginBottom: 12 }}>
             <Link href="/trucks" className="stat-chip" style={{ color: "var(--text)" }}>
               <span className="ico"><IconTruck size={16} /></span>
               <div><b>{d.ops.trucks}</b><div className="small muted">trucks · {d.ops.on_load} on load</div></div>
@@ -257,7 +257,7 @@ export default async function Overview(props: PageProps<"/">) {
       )}
 
       {!d.money ? null : <>
-      <section className="grid kpis">
+      <section className="grid kpis kpis-6">
         <div className="kpi">
           <div className="label">Gross revenue</div>
           <div className="value">{money(p.gross_cents)}</div>

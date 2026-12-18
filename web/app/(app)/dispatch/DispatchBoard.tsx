@@ -243,7 +243,10 @@ export function DispatchBoard({
             <Badge variant="emerald">{avail.length}</Badge>
           </div>
           {canEdit && unassigned.length > 0 && avail.length > 0 && (
-            <p className="muted small" style={{ marginBottom: 8 }}>Tip: drag a load card onto a truck below to assign it.</p>
+            <>
+              <p className="muted small hidden lg:block" style={{ marginBottom: 8 }}>Tip: drag a load card onto a truck below to assign it.</p>
+              <p className="muted small lg:hidden" style={{ marginBottom: 8 }}>Tap a load card to view or assign.</p>
+            </>
           )}
           {avail.length === 0 ? (
             <p className="muted small">No trucks free right now.</p>
@@ -355,7 +358,7 @@ export function DispatchBoard({
                     key={c.id}
                     type="button"
                     onClick={() => openLoad(c)}
-                    className="w-full text-left rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-2 text-xs text-zinc-200 hover:border-zinc-700 hover:bg-[#18181B]"
+                    className="block w-full text-left rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-2 text-xs text-zinc-200 hover:border-zinc-700 hover:bg-[#18181B]"
                   >
                     <span className="font-mono font-semibold text-zinc-100">#{c.load_number ?? c.trip_id}</span> ·{" "}
                     {c.late_stops ? (
