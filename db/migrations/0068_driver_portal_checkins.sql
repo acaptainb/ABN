@@ -338,10 +338,120 @@ begin
   return v_sr_id;
 end $$;
 
+-- G9: allow driver phone GPS fixes in gps_positions while keeping hardware ELD/GPS prioritized when fresh.
+alter table gps_positions drop constraint if exists gps_positions_source_check;
+alter table gps_positions
+  add constraint gps_positions_source_check check (source in ('panda','traccar','other','phone'));
+
+drop policy if exists gps_positions_portal on gps_positions;
+create policy gps_positions_portal on gps_positions for select
+  using ((select app.can('portal.view')) and truck_id in (select app.my_truck_ids()));
+
+create or replace function app.driver_gps_point(
+  p_ts timestamptz,
+  p_lat numeric,
+  p_lon numeric,
+  p_speed_mph numeric default null,
+  p_heading numeric default null
+) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_person bigint := app.person_id();
+  v_org bigint := app.org_id();
+  v_truck_id bigint;
+  v_unit text;
+  v_device text;
+  v_prev record;
+  v_dt_sec numeric;
+  v_dist numeric;
+begin
+  if not app.can('portal.view') or v_person is null then
+    raise exception 'Only drivers can do this';
+  end if;
+  if p_ts is null or p_lat is null or p_lon is null then
+    return jsonb_build_object('accepted', false, 'reason', 'missing_fields');
+  end if;
+  if p_ts > now() + interval '2 minutes' then
+    return jsonb_build_object('accepted', false, 'reason', 'future_timestamp');
+  end if;
+  if p_ts < now() - interval '48 hours' then
+    return jsonb_build_object('accepted', false, 'reason', 'too_old');
+  end if;
+  if p_lat not between -90 and 90 or p_lon not between -180 and 180 or (abs(p_lat) < 0.0001 and abs(p_lon) < 0.0001) then
+    return jsonb_build_object('accepted', false, 'reason', 'impossible_coordinates');
+  end if;
+  if p_speed_mph is not null and (p_speed_mph < 0 or p_speed_mph > 120) then
+    return jsonb_build_object('accepted', false, 'reason', 'impossible_speed');
+  end if;
+  if p_heading is not null and (p_heading < 0 or p_heading > 360) then
+    return jsonb_build_object('accepted', false, 'reason', 'impossible_heading');
+  end if;
+
+  -- Pick truck strictly from the driver's active load or current truck assignment (never from request input).
+  select t.id, t.unit_no into v_truck_id, v_unit
+    from loads l join trucks t on t.id = l.truck_id
+   where l.id in (select app.my_load_ids())
+     and l.truck_id is not null
+     and l.dispatch_status in ('assigned','dispatched','in_transit','at_pickup','picked_up','at_delivery')
+   order by case when l.dispatch_status = 'assigned' then 1 else 0 end, l.pu_date desc, l.id desc
+   limit 1;
+
+  if v_truck_id is null then
+    select t.id, t.unit_no into v_truck_id, v_unit
+      from truck_assignments a join trucks t on t.id = a.truck_id
+     where a.org_id = v_org and a.person_id = v_person
+       and current_date between a.start_date and coalesce(a.end_date, 'infinity')
+     order by a.start_date desc limit 1;
+  end if;
+
+  if v_truck_id is null then
+    return jsonb_build_object('accepted', false, 'reason', 'no_truck');
+  end if;
+
+  v_device := 'phone:' || v_person;
+
+  -- Refuse too-frequent points (< 15s apart) and impossible teleport jumps (> 130 mph over > 1 mile).
+  select ts, lat, lon into v_prev
+    from gps_positions
+   where org_id = v_org and device_id = v_device
+   order by abs(extract(epoch from (ts - p_ts))) asc
+   limit 1;
+
+  if v_prev.ts is not null then
+    v_dt_sec := abs(extract(epoch from (p_ts - v_prev.ts)));
+    if v_dt_sec < 15 then
+      return jsonb_build_object('accepted', false, 'reason', 'too_frequent');
+    end if;
+    if v_dt_sec <= 3600 then
+      v_dist := app.miles(v_prev.lat, v_prev.lon, p_lat, p_lon);
+      if v_dist > 1 and (v_dist / (v_dt_sec / 3600.0)) > 130 then
+        return jsonb_build_object('accepted', false, 'reason', 'impossible_jump');
+      end if;
+    end if;
+  end if;
+
+  insert into gps_positions (org_id, truck_id, device_id, ts, lat, lon, speed_mph, heading, source)
+  values (
+    v_org,
+    v_truck_id,
+    v_device,
+    p_ts,
+    round(p_lat::numeric, 6),
+    round(p_lon::numeric, 6),
+    case when p_speed_mph is not null then round(p_speed_mph::numeric, 1) else null end,
+    case when p_heading is not null then round(mod(p_heading::numeric, 360), 1) else null end,
+    'phone'
+  )
+  on conflict do nothing;
+
+  return jsonb_build_object('accepted', true, 'truck_id', v_truck_id, 'unit_no', v_unit, 'ts', p_ts);
+end $$;
+
 revoke execute on all functions in schema app from public;
 grant execute on function
   app.driver_pickup_info(bigint, text, text, int, numeric, smallint),
   app.driver_check_call(bigint, bigint, text, int, text, text, text, text, bigint),
   app.driver_empty_status(boolean, numeric, text),
-  app.driver_daily_report(numeric, text, text, bigint)
+  app.driver_daily_report(numeric, text, text, bigint),
+  app.driver_gps_point(timestamptz, numeric, numeric, numeric, numeric)
   to abn_app;

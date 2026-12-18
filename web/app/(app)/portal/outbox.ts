@@ -37,6 +37,16 @@ export type OutboxItem =
       kind: "checkin";
       payload: Record<string, unknown>;
       queuedAt: string;
+    }
+  | {
+      id?: number;
+      kind: "gps";
+      ts: string;
+      lat: number;
+      lon: number;
+      speedMph: number | null;
+      heading: number | null;
+      queuedAt: string;
     };
 
 export type StoredSnapshot<T = unknown> = {
@@ -214,6 +224,18 @@ export function flushOutbox(): Promise<FlushResult> {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify(item.payload),
+          });
+        } else if (item.kind === "gps") {
+          res = await fetch("/api/portal/gps", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              ts: item.ts,
+              lat: item.lat,
+              lon: item.lon,
+              speedMph: item.speedMph,
+              heading: item.heading,
+            }),
           });
         } else {
           const fd = new FormData();

@@ -156,16 +156,46 @@ export const PORTAL_STRINGS = {
   activeWord: { en: "active", tg: "фаъол" },
   needsPodWord: { en: "needs POD", tg: "POD лозим" },
 
-  // Tracking tab
+  // Tracking tab & G9 location sharing
   onlineBadge: { en: "Online", tg: "Онлайн" },
   offlineBadge: { en: "Offline", tg: "Бе интернет" },
   assignedTruck: { en: "Assigned truck", tg: "Мошини таъиншуда" },
   noTruckAssigned: { en: "No truck assigned", tg: "Мошин таъин нашудааст" },
   activeLoadLabel: { en: "Active load:", tg: "Бори фаъол:" },
-  trackingHonestPrefix: { en: "Location sharing update:", tg: "Дар бораи макон:" },
+  sharingLocationSign: { en: "Sharing location", tg: "Макон фиристода мешавад" }, // REVIEW_TG
+  stopSharingBtn: { en: "Stop", tg: "Қатъ" },
+  shareLocationTitle: { en: "Share location while app is open", tg: "Фиристодани макон ҳангоми кушода будани барнома" }, // REVIEW_TG
+  shareLocationOff: { en: "Off until you agree", tg: "Хомӯш то розигии шумо" },
+  shareLocationOn: { en: "Sharing live points", tg: "Нуқтаҳои макон фиристода мешаванд" },
+  turnOnSharing: { en: "I agree — Start sharing location", tg: "Розиам — Фиристодани маконро сар кунед" }, // REVIEW_TG
+  turnOffSharing: { en: "Stop sharing location", tg: "Қатъи фиристодани макон" },
+  shareWhoSeesTitle: { en: "Who sees it and when:", tg: "Кӣ ва кай мебинад:" },
+  shareWhoSeesBody: {
+    en: "Your dispatch team and live fleet map see your truck's location only while this switch is ON and ABN Driver is open. Hardware ELD/GPS stays primary whenever fresh. Sharing stops automatically when you sign out.",
+    tg: "Диспетчерҳо ва харитаи ширкат макони мошини шуморо танҳо вақте мебинанд, ки ин тугма фаъол ва барномаи ABN Driver кушода аст. Агар GPS-и мошин кор кунад, он аввалият дорад. Ҳангоми баромадан (Sign out) худкор қатъ мешавад.", // REVIEW_TG
+  },
+  trackingHonestPrefix: { en: "Important web-app limit:", tg: "Маҳдудияти муҳими браузер:" }, // REVIEW_TG
   trackingHonestBody: {
-    en: "Right now your phone sends location only when you tap I arrived or I left on a stop. Live location controls are being added after background tracking support is ready.",
-    tg: "Ҳоло телефон маконро танҳо вақте мефиристад, ки шумо «Ман расидам» ё «Ман рафтам»-ро пахш мекунед.", // REVIEW_TG
+    en: "A web app cannot track when your phone screen is locked or while another app such as Google Maps is in front. When switching to navigation, updates pause until you return here.",
+    tg: "Барномаи веб ҳангоми қулф будани экран ё кушода будани барномаи дигар (масалан Google Maps) маконро пайгирӣ карда наметавонад. Ҳангоми кушодани харита, фиристодан то баргаштан муваққатан меистад.", // REVIEW_TG
+  },
+  lastSeenPhone: { en: "Phone last seen:", tg: "Макони охирини телефон:" }, // REVIEW_TG
+  lastSeenEld: { en: "Truck ELD/GPS:", tg: "GPS / ELD-и мошин:" }, // REVIEW_TG
+  notSharedYet: { en: "Not shared yet", tg: "Ҳоло фиристода нашудааст" },
+  wakeLockActive: { en: "Screen kept awake while sharing", tg: "Экран ҳангоми мубодила бедор мемонад" }, // REVIEW_TG
+  wakeLockUnavailable: { en: "Keep your screen on manually while sharing", tg: "Экранро ҳангоми фиристодан фаъол нигоҳ доред" }, // REVIEW_TG
+  gpsQueuedSuffix: { en: "point(s) queued offline", tg: "нуқта дар навбати офлайн" }, // REVIEW_TG
+  gpsPermDenied: {
+    en: "Location permission was denied. Allow location in browser/phone settings and try again.",
+    tg: "Дастрасӣ ба макон рад шуд. Дар танзимоти браузер ё телефон иҷозат диҳед.",
+  },
+  gpsNoBrowser: {
+    en: "This browser does not support live location.",
+    tg: "Ин браузер макони зиндаро дастгирӣ намекунад.",
+  },
+  gpsNoTruckWarn: {
+    en: "Assign a truck/load first so location points attach to your truck.",
+    tg: "Аввал ба шумо мошин ё бор таъин шавад.", // REVIEW_TG
   },
   stopStamps: { en: "This load's stop stamps", tg: "Вақтҳои ин бор" },
 

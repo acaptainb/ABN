@@ -29,6 +29,12 @@ import {
   RoadStatusCard,
   StopStageCard,
 } from "./DriverCheckins";
+import {
+  GPS_SHARING_STORAGE_KEY,
+  LocationTrackingCard,
+  SharingLocationBanner,
+  useDriverLocationSharing,
+} from "./DriverLocation";
 import { driverNote } from "./actions";
 import { clearPortalSnapshot, loadPortalSnapshot, savePortalSnapshot } from "./outbox";
 import { pt, STATUS_TG, type PortalLang } from "./i18n";
@@ -116,6 +122,8 @@ export type PortalData = {
   assignedTruckUnit: string | null;
   assignedTruckOdometer: number | null;
   assignedTruckOdometerAt: string | null;
+  lastEldGpsAt: string | null;
+  lastPhoneGpsAt: string | null;
   trailerOptions: string[];
   readyForLoad: boolean | null;
   hosHoursLeft: number | null;
@@ -245,14 +253,30 @@ export function PortalApp({
   const [notePending, startNote] = React.useTransition();
   const [noteMsg, setNoteMsg] = React.useState<string | null>(null);
   const [confirmingId, setConfirmingId] = React.useState<number | null>(null);
+  const [gpsSharing, setGpsSharing] = React.useState(false);
 
-  // Restore saved portal language preference
+  // Restore saved portal language preference & location sharing agreement
   React.useEffect(() => {
     try {
       const saved = localStorage.getItem("abn_driver_lang");
       if (saved === "en" || saved === "tg") setLang(saved);
+      if (localStorage.getItem(GPS_SHARING_STORAGE_KEY) === "1") setGpsSharing(true);
     } catch {}
   }, []);
+
+  const chooseGpsSharing = (next: boolean) => {
+    setGpsSharing(next);
+    try {
+      if (next) localStorage.setItem(GPS_SHARING_STORAGE_KEY, "1");
+      else localStorage.removeItem(GPS_SHARING_STORAGE_KEY);
+    } catch {}
+  };
+
+  const gpsState = useDriverLocationSharing({
+    enabled: gpsSharing,
+    initialPhoneSeenAt: data.lastPhoneGpsAt,
+    lang,
+  });
 
   const chooseLang = (next: PortalLang) => {
     setLang(next);
@@ -376,6 +400,7 @@ export function PortalApp({
   };
 
   const handleSignOut = async () => {
+    chooseGpsSharing(false);
     await clearPortalSnapshot();
     if ("serviceWorker" in navigator && navigator.serviceWorker.controller) {
       navigator.serviceWorker.controller.postMessage({ type: "CLEAR_PORTAL_CACHE" });
@@ -434,6 +459,16 @@ export function PortalApp({
           )}
         </div>
       </div>
+
+      {gpsSharing && (
+        <SharingLocationBanner
+          lastSeenAt={gpsState.lastSeenAt}
+          queuedCount={gpsState.queuedGpsCount}
+          lang={lang}
+          onOpenTracking={() => setTab("tracking")}
+          onStop={() => chooseGpsSharing(false)}
+        />
+      )}
 
       <OutboxBanner lang={lang} />
 
@@ -828,9 +863,17 @@ export function PortalApp({
               </div>
             )}
           </div>
-          <div className="notice small">
-            <b>{pt("trackingHonestPrefix", lang)}</b> {pt("trackingHonestBody", lang)}
-          </div>
+          <LocationTrackingCard
+            sharing={gpsSharing}
+            hasTruck={Boolean(data.assignedTruckUnit || current?.unit_no)}
+            lastPhoneAt={gpsState.lastSeenAt}
+            lastEldAt={data.lastEldGpsAt}
+            wakeLocked={gpsState.wakeLocked}
+            error={gpsState.error}
+            queuedCount={gpsState.queuedGpsCount}
+            lang={lang}
+            onToggle={chooseGpsSharing}
+          />
           {current && stopsOf(current.id).some((s) => s.arrived_at) && (
             <div className="space-y-1.5">
               <h3>{pt("stopStamps", lang)}</h3>

@@ -93,12 +93,20 @@ export default async function Portal() {
       "select ready_for_load, hos_hours_left::float8 hos_hours_left, preferred_next_area from people where id = app.person_id()",
     );
     const trailers = await q<{ number: string }>("select number from trailers where active order by number limit 50");
+    const [gpsSeen] = await q<{ eld_ts: Date | null; phone_ts: Date | null }>(
+      `select max(ts) filter (where source <> 'phone') eld_ts,
+              max(ts) filter (where source = 'phone') phone_ts
+         from gps_positions
+        where truck_id in (select app.my_truck_ids())`,
+    );
     return {
       loads,
       assignedTruckId: assignedTruck?.id ?? null,
       assignedTruckUnit: assignedTruck?.unit_no ?? loads[0]?.unit_no ?? null,
       assignedTruckOdometer: assignedTruck?.odometer ?? null,
       assignedTruckOdometerAt: assignedTruck?.odometer_at ?? null,
+      lastEldGpsAt: gpsSeen?.eld_ts ? gpsSeen.eld_ts.toISOString() : null,
+      lastPhoneGpsAt: gpsSeen?.phone_ts ? gpsSeen.phone_ts.toISOString() : null,
       trailerOptions: trailers.map((tr) => tr.number),
       readyForLoad: driverRow?.ready_for_load ?? null,
       hosHoursLeft: driverRow?.hos_hours_left ?? null,
@@ -187,6 +195,8 @@ export default async function Portal() {
     assignedTruckUnit: d.assignedTruckUnit,
     assignedTruckOdometer: d.assignedTruckOdometer,
     assignedTruckOdometerAt: d.assignedTruckOdometerAt,
+    lastEldGpsAt: d.lastEldGpsAt,
+    lastPhoneGpsAt: d.lastPhoneGpsAt,
     trailerOptions: d.trailerOptions,
     readyForLoad: d.readyForLoad,
     hosHoursLeft: d.hosHoursLeft,

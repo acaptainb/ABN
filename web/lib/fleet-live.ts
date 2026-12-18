@@ -26,7 +26,13 @@ export async function liveTrucksQ(q: Q, opts: { month?: string; entityId?: numbe
        from trucks t join entities e on e.id = t.entity_id
        left join truck_status_now ts on ts.truck_id = t.id
        ${opts.month ? "left join truck_month_pnl_alloc p on p.truck_id = t.id and p.month = $1" : ""}
-       left join lateral (select lat, lon, ts, speed_mph, heading from gps_positions where truck_id = t.id order by ts desc limit 1) lp on true
+       left join lateral (
+         select lat, lon, ts, speed_mph, heading
+           from gps_positions
+          where truck_id = t.id
+          order by (source <> 'phone' and ts >= now() - make_interval(mins => app.setting_num(t.org_id, 'gps_silent_minutes', 30)::int)) desc, ts desc
+          limit 1
+       ) lp on true
        left join lateral (select kind, city, state, lat, lon, eta, risk, appt_start, appt_end, arrived_at from load_stops
                            where load_id = ts.active_load_id and departed_at is null order by seq limit 1) ns on true
       where t.active ${opts.month ? "and ($2::bigint is null or t.entity_id = $2)" : ""}
