@@ -25,6 +25,7 @@ def email_of(f, uid):
 
 def test_nobody_reads_a_reset_link_back(db):  # noqa: F811
     dispatcher = user(db, "{dispatch.view,dispatch.edit,settings.view}")
+    db.c.execute("update people set email = 'td@example.test' where id = %s", (db.anna,))   # the address rule runs before row security
     i = ask(db, email_of(db, db.owner), "reset")
     for who in (db.owner, dispatcher):
         act_as(db, who)

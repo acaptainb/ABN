@@ -338,7 +338,10 @@ def test_negative_week_is_collected_on_the_next_draft(db):
 
 def test_deposit_matching_query_runs(db):
     from ingest.matching import run
-    inv = db.q("select invoice_id, customer_id, entity_id, balance_cents, issue_date from invoice_balances where status = 'sent' and balance_cents > 0 limit 1")[0]
+    cust = db.v("insert into customers (name) values ('T24 Broker') returning id")
+    inv_id = db.v("insert into invoices (entity_id, customer_id, invoice_number, issue_date, due_date, status) values (%s,%s,'T24-DEP',%s,%s,'sent') returning id", db.ent, cust, D, D)
+    db.c.execute("insert into invoice_lines (invoice_id, description, amount_cents) values (%s, 'Freight', 180000)", (inv_id,))
+    inv = db.q("select invoice_id, customer_id, entity_id, balance_cents, issue_date from invoice_balances where invoice_id = %s", inv_id)[0]
     tx = db.bank(inv["balance_cents"], "Revenue", posted_date=inv["issue_date"], entity_id=inv["entity_id"])
     m = run(db.c, tx)["matches"][0]
     assert any([i["invoice_id"] for i in p["invoices"]] == [inv["invoice_id"]] for p in m["proposals"])
