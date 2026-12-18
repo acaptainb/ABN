@@ -1,0 +1,28 @@
+/** Words for a wait and for how old a truck's last point is. Negative waits stay visible. */
+
+export function dwellLabel(mins: number): string {
+  if (!Number.isFinite(mins)) return "—";
+  const sign = mins < 0 ? "−" : "";
+  const whole = Math.abs(Math.round(mins));
+  const h = Math.floor(whole / 60);
+  const m = whole % 60;
+  return sign + (h > 0 ? `${h}h ${m}m` : `${m}m`);
+}
+
+/** live: under 2 minutes. minutes: still inside the 30-minute silent window. last_seen: older than that. */
+export function positionFreshness(ageMin: number | null): "none" | "live" | "minutes" | "last_seen" {
+  if (ageMin == null || !Number.isFinite(ageMin) || ageMin < 0) return "none";
+  if (ageMin < 2) return "live";
+  if (ageMin < 30) return "minutes";
+  return "last_seen";
+}
+
+export function positionFreshnessText(ageMin: number | null): string {
+  const kind = positionFreshness(ageMin);
+  if (kind === "none") return "no position";
+  if (kind === "live") return "live";
+  const mins = Math.round(ageMin ?? 0);
+  if (kind === "minutes") return `${mins}m ago`;
+  const h = Math.floor(mins / 60);
+  return h > 0 ? `last seen ${h}h` : `last seen ${mins}m`;
+}

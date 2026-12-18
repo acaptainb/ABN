@@ -61,6 +61,7 @@ export default async function MapPage(props: PageProps<"/map">) {
          left join trucks t on t.id = l.truck_id
         where s.arrived_at is not null and s.departed_at is null
           and s.lat is not null and s.lon is not null
+          and s.arrived_at <= now()
           and ${entityCond("l.entity_id", 1)}
         order by s.arrived_at asc limit 60`,
       [f.entityId],
@@ -161,7 +162,7 @@ export default async function MapPage(props: PageProps<"/map">) {
     leak_count: d.leak.n,
     on_time_pct: d.onTime.pct,
     detention_active_count: d.detentions.filter((x) => x.dwell_min >= 120).length,
-    detention_total_min: d.detentions.reduce((s, x) => s + Math.max(0, x.dwell_min), 0),
+    detention_total_min: d.detentions.reduce((s, x) => s + x.dwell_min, 0),
   };
 
   const gpsConnected = d.trucks.some((t) => t.lat != null);

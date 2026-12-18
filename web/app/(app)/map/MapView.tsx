@@ -5,6 +5,7 @@ import Link from "next/link";
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { LiveTruck } from "@/lib/fleet-live";
+import { dwellLabel, positionFreshnessText } from "@/lib/map-labels";
 import { parseRoutePolyline } from "./polyline";
 
 // MapLibre v6 runs map rendering work in a web worker; let the bundler emit it as an asset.
@@ -112,8 +113,6 @@ const ct = (iso: string | null, withDay = true) =>
         minute: "2-digit",
       })
     : "—";
-const ago = (m: number | null) =>
-  m == null ? "" : m < 1 ? "just now" : m < 60 ? `${m}m ago` : m < 1440 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`;
 const todayCT = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
 const st = (k: string) => STATE[k as LiveTruck["state"]] ?? STATE.none;
 const fc = (features: GeoJSON.Feature[]): GeoJSON.FeatureCollection => ({ type: "FeatureCollection", features });
@@ -129,10 +128,7 @@ function initials(name: string | null): string {
 }
 
 function fmtDwell(mins: number): string {
-  const safe = Math.max(0, Math.round(mins));
-  const h = Math.floor(safe / 60);
-  const m = safe % 60;
-  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+  return dwellLabel(mins);
 }
 
 type ScreenBox = { x1: number; y1: number; x2: number; y2: number };
@@ -232,11 +228,17 @@ export function MapView({
   const [deadheadRadar, setDeadheadRadar] = useState(false);
   const [sideOpen, setSideOpen] = useState(true);
   const [ready, setReady] = useState(0);
+  const sideTouched = useRef(false);
 
   useEffect(() => {
-    if (embedded && window.innerWidth < 640) {
-      setSideOpen(false);
-    }
+    const apply = () => {
+      if (!embedded || sideTouched.current) return;
+      const short = window.innerWidth < 860 || window.innerHeight < 700;
+      setSideOpen(!short);
+    };
+    apply();
+    window.addEventListener("resize", apply);
+    return () => window.removeEventListener("resize", apply);
   }, [embedded]);
   const [filter, setFilter] = useState<"all" | "moving" | "risk" | "silent">("all");
   const [selected, setSelected] = useState<number | null>(null);
@@ -539,12 +541,14 @@ export function MapView({
         `font-size:10.5px;font-weight:600;box-shadow:0 4px 12px rgba(0,0,0,0.55);white-space:nowrap;`;
 
       const heading = t.heading != null ? Number(t.heading) : 0;
+      const moving = t.state === "moving";
+      const fresh = positionFreshnessText(t.age_min);
       const arrow =
-        t.state === "moving"
+        moving
           ? `<svg width="11" height="11" viewBox="0 0 24 24" fill="${color}" style="transform:rotate(${heading}deg);flex:none"><path d="M12 2L19 21L12 17L5 21L12 2Z"/></svg>`
           : `<span style="width:7px;height:7px;border-radius:50%;background:${color};display:inline-block;flex:none"></span>`;
 
-      pill.innerHTML = `${arrow}<span>TRK #${esc(t.unit_no)}</span>`;
+      pill.innerHTML = `${arrow}<span>TRK #${esc(t.unit_no)}</span><span style="color:#A1A1AA;font-weight:500">${esc(fresh)}</span>`;
 
       const av = document.createElement("div");
       av.style.cssText =
@@ -569,7 +573,7 @@ export function MapView({
         `<div style="min-width:230px;font-size:12px;line-height:1.45">` +
         `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">` +
         `<b style="font-family:monospace;font-size:13px">TRK #${esc(t.unit_no)}</b>` +
-        `<span style="font-size:10.5px;padding:1px 6px;border-radius:4px;background:#18181B;border:1px solid #27272A;color:${color}">${esc(label)}${t.speed_mph ? ` · ${Math.round(t.speed_mph)} mph` : ""}</span>` +
+        `<span style="font-size:10.5px;padding:1px 6px;border-radius:4px;background:#18181B;border:1px solid #27272A;color:${color}">${esc(label)}${moving && t.speed_mph ? ` · ${Math.round(t.speed_mph)} mph` : ""}</span>` +
         `</div>` +
         `<div style="margin-top:4px;color:#E4E4E7">${esc(t.drivers ?? "No driver assigned")} · <span style="color:#A1A1AA">${esc(t.short_name)}</span></div>` +
         (expLine ? `<div style="margin-top:2px;font-family:monospace;font-size:10.5px;color:#A1A1AA">${esc(expLine)}</div>` : "") +
@@ -580,7 +584,7 @@ export function MapView({
             (t.stop_eta ? `<div style="font-family:monospace;font-size:11px;color:#A1A1AA">ETA ${ct(t.stop_eta)} CT</div>` : "") +
             `</div>`
           : `<div style="margin-top:6px;color:#71717A;font-size:11px">Idle / Ready for dispatch</div>`) +
-        `<div style="margin-top:4px;font-family:monospace;font-size:10.5px;color:#71717A">Last fix ${ct(t.ts)} (${ago(t.age_min)})</div>` +
+        `<div style="margin-top:4px;font-family:monospace;font-size:10.5px;color:#71717A">${esc(fresh)}${t.ts ? ` · ${ct(t.ts)}` : ""}</div>` +
         `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">` +
         `${phoneHtml}` +
         `<a href="${tgHref}" style="padding:4px 8px;border-radius:5px;border:1px solid #27272A;background:#18181B;color:#93C5FD;font-size:11px;text-decoration:none">Telegram / Driver</a>` +
@@ -707,12 +711,12 @@ export function MapView({
     };
 
     if (showDetention) {
-      // Group detentions at identical or near-identical facility coordinates so they never stack directly on top of each other.
+      // Group only points on the same pin (about 20m). A wider net merged two docks on one block.
       const clusters: { lat: number; lon: number; items: MapDetention[] }[] = [];
       for (const d of detentions) {
         const lat = Number(d.lat);
         const lon = Number(d.lon);
-        const match = clusters.find((c) => Math.abs(c.lat - lat) <= 0.002 && Math.abs(c.lon - lon) <= 0.002);
+        const match = clusters.find((c) => Math.abs(c.lat - lat) <= 0.0002 && Math.abs(c.lon - lon) <= 0.0002);
         if (match) match.items.push(d);
         else clusters.push({ lat, lon, items: [d] });
       }
@@ -931,9 +935,9 @@ export function MapView({
             onClick={() => setFilter(filter === "risk" ? "all" : "risk")}
             className={`kpi block w-full text-left hover:border-zinc-700 transition-colors ${filter === "risk" ? "border-amber-500/60" : ""}`}
           >
-            <div className="label">On-Time ETA %</div>
+            <div className="label">Stops on time</div>
             <div className="value text-zinc-100">{kpis.on_time_pct != null ? `${kpis.on_time_pct}%` : "—"}</div>
-            <div className="sub font-mono">{counts.risk} at risk / late</div>
+            <div className="sub font-mono">this month · {counts.risk} trucks late now</div>
           </button>
           <Link href="/dispatch" className="kpi col-span-2 md:col-span-1 hover:border-zinc-700 transition-colors">
             <div className="label">Unbilled Detention</div>
@@ -954,7 +958,7 @@ export function MapView({
             {embedded && !sideOpen && (
               <button
                 type="button"
-                onClick={() => setSideOpen(true)}
+                onClick={() => { sideTouched.current = true; setSideOpen(true); }}
                 className="absolute top-3 left-3 z-[2] inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#111114] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-600"
               >
                 Fleet ({visible.length})
@@ -968,7 +972,7 @@ export function MapView({
                   </span>
                   <button
                     type="button"
-                    onClick={() => setSideOpen(false)}
+                    onClick={() => { sideTouched.current = true; setSideOpen(false); }}
                     className="px-1.5 py-0.5 text-[11px] text-zinc-400 hover:text-zinc-100 rounded border border-[#27272A] bg-[#09090B]"
                     aria-label="Hide truck list"
                   >
@@ -1006,7 +1010,7 @@ export function MapView({
                   <button key={t.id} className={`item ${t.id === selected ? "on" : ""}`} onClick={() => pick(t)}>
                     <div className="flex items-center justify-between gap-2">
                       <b className="font-mono text-xs text-zinc-100 shrink-0">{t.unit_no}</b>
-                      <span className="text-[11px] font-mono shrink-0 whitespace-nowrap" style={{ color: st(t.state)[1] }}>● {st(t.state)[0]}</span>
+                      <span className="text-[11px] font-mono shrink-0 whitespace-nowrap" style={{ color: st(t.state)[1] }}>● {st(t.state)[0]} · {positionFreshnessText(t.age_min)}</span>
                     </div>
                     <div className="text-[11px] text-zinc-400 leading-snug mt-0.5">{t.drivers ?? t.short_name}</div>
                   </button>
@@ -1252,6 +1256,7 @@ export function MapView({
                       <span className="font-mono text-[11px] shrink-0 whitespace-nowrap" style={{ color: st(t.state)[1] }}>
                         ● {st(t.state)[0]}
                         {t.state === "moving" && t.speed_mph ? ` ${Math.round(t.speed_mph)} mph` : ""}
+                        {" · "}{positionFreshnessText(t.age_min)}
                       </span>
                     </div>
                     <div className="w-full text-[11.5px] text-zinc-300 leading-snug">
