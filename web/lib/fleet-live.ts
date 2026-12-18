@@ -3,6 +3,7 @@ import type { Q } from "./db";
 /** One row per active truck: last real GPS fix, what it is doing, its load and next stop. */
 export type LiveTruck = {
   id: number; unit_no: string; short_name: string; net_cents: number | null; gps_device_id: string | null;
+  pos_source: string | null; has_stop_fault: boolean; has_unsafe_inspection: boolean;
   lat: number | null; lon: number | null; ts: string | null; speed_mph: number | null; heading: number | null; age_min: number | null;
   state: "moving" | "stopped" | "at_stop" | "silent" | "none";
   drivers: string | null; load_id: number | null; load_number: string | null; dispatch_status: string | null;
@@ -14,7 +15,10 @@ export async function liveTrucksQ(q: Q, opts: { month?: string; entityId?: numbe
   const rows = await q<LiveTruck & { ts: Date | null; stop_eta: Date | null; stop_appt: Date | null }>(
     `select t.id, t.unit_no, e.short_name,
             ${opts.month ? "p.truck_net_cents - coalesce(p.overhead_share_cents,0)" : "null::bigint"} net_cents,
-            t.gps_device_id, lp.lat::float8 lat, lp.lon::float8 lon, lp.ts, lp.speed_mph::float8 speed_mph, lp.heading::float8 heading,
+            t.gps_device_id, lp.source pos_source,
+            exists (select 1 from truck_faults f where f.truck_id = t.id and f.cleared_at is null and (f.severity = 'stop' or 'stop' = any(f.lamps))) has_stop_fault,
+            coalesce((select i.result = 'unsafe' from truck_inspections i where i.truck_id = t.id order by i.done_at desc limit 1), false) has_unsafe_inspection,
+            lp.lat::float8 lat, lp.lon::float8 lon, lp.ts, lp.speed_mph::float8 speed_mph, lp.heading::float8 heading,
             floor(extract(epoch from now() - lp.ts) / 60)::int age_min,
             case when lp.ts is null then 'none'
                  when lp.ts < now() - make_interval(mins => app.setting_num(t.org_id, 'gps_silent_minutes', 30)::int) then 'silent'
@@ -27,7 +31,7 @@ export async function liveTrucksQ(q: Q, opts: { month?: string; entityId?: numbe
        left join truck_status_now ts on ts.truck_id = t.id
        ${opts.month ? "left join truck_month_pnl_alloc p on p.truck_id = t.id and p.month = $1" : ""}
        left join lateral (
-         select lat, lon, ts, speed_mph, heading
+         select source, lat, lon, ts, speed_mph, heading
            from gps_positions
           where truck_id = t.id
           order by (source <> 'phone' and ts >= now() - make_interval(mins => app.setting_num(t.org_id, 'gps_silent_minutes', 30)::int)) desc, ts desc
