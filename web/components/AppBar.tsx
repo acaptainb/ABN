@@ -45,7 +45,7 @@ export function AppBar({
           <button
             type="button"
             onClick={() => window.dispatchEvent(new Event("abn:cmdk"))}
-            className="hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-[#27272A] bg-[#111114] text-xs text-zinc-400 hover:text-zinc-100 hover:border-zinc-700"
+            className="hidden sm:inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 h-8 px-2.5 rounded-md border border-[#27272A] bg-[#111114] text-xs text-zinc-400 hover:text-zinc-100 hover:border-zinc-700"
             title="Open Command Bar (⌘K)"
           >
             <IconCommand size={13} />
