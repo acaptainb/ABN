@@ -23,5 +23,7 @@ for _ in range(3): out.append(m.strftime('%Y-%m')); m=(m-d.timedelta(days=1)).re
 print(' '.join(out))"); do
   DATABASE_URL="postgres://abn_app:abn_app_local@localhost:5432/abn_demo" ABN_USER_ID=1 ingest/.venv/bin/python -I ingest/cli.py rules --month "$m" >/dev/null || true
 done
+# truck roads for the open loads, when the local road map is running
+(cd web && node --experimental-strip-types --no-warnings ../scripts/demo-routes.mts) || echo "No truck roads added (is ABN running?)"
 echo "DEMO database ready. Login saved in private/demo-login.txt"
 echo "Start it with:  ./scripts/demo-server.sh"

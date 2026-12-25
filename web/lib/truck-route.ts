@@ -7,8 +7,8 @@
  * on Valhalla. Miles for an estimate are straight-line miles times 1.2, the same pad the GPS
  * ETA already uses. A real road uses the miles Valhalla returned, with no second pad.
  *
- * The truck we ask for is a US dry van: 13 ft 6 in high, 8 ft 6 in wide, 53 ft long,
- * 80,000 lb unless the load has its own weight.
+ * The truck we ask for is a tractor with a 53 ft trailer: 13 ft 6 in high, 8 ft 6 in wide, about 70 ft long,
+ * 80,000 lb in total. A load's own weight is only its cargo, so it can raise that total but never lower it.
  */
 import { decodePolyline6, encodePolyline6 } from "../app/(app)/map/polyline.ts";
 
@@ -19,8 +19,9 @@ const EARTH_MI = 3958.7613;
 export const TRUCK = {
   heightM: 4.11,
   widthM: 2.59,
-  lengthM: 16.15,
+  lengthM: 21.5,
   weightTonnes: 36.287,
+  emptyLbs: 35000,
   axleLoadTonnes: 9.07,
 };
 
@@ -75,8 +76,8 @@ export function parseOsrm(body: unknown): { polyline: string; miles: number } | 
   return { polyline: encodePolyline6(coords), miles: Math.round((route.distance / 1609.344) * 10) / 10 };
 }
 
-export function valhallaRequest(stops: { lat: number; lon: number }[], weightLbs: number | null) {
-  const weight = weightLbs && weightLbs > 0 ? weightLbs / 2204.6226218 : TRUCK.weightTonnes;
+export function valhallaRequest(stops: { lat: number; lon: number }[], cargoLbs: number | null) {
+  const weight = Math.max(TRUCK.weightTonnes, ((cargoLbs ?? 0) + TRUCK.emptyLbs) / 2204.6226218);
   return {
     locations: stops.map((s) => ({ lat: s.lat, lon: s.lon })),
     costing: "truck" as const,

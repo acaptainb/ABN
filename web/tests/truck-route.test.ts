@@ -15,15 +15,18 @@ test("a saved Valhalla answer becomes one road, in miles", () => {
   assert.equal(parseValhalla({}), null);
 });
 
-test("the request asks for a truck, with our height, length and the load weight", () => {
+test("the request asks for a truck, with our height, the whole length, and cargo added to the empty truck", () => {
   const body = valhallaRequest(
     [{ lat: 41.88, lon: -87.63 }, { lat: 41.5, lon: -88 }],
     40000,
   );
   assert.equal(body.costing, "truck");
   assert.equal(body.costing_options.truck.height, 4.11);
-  assert.equal(body.costing_options.truck.length, 16.15);
-  assert.ok(Math.abs(body.costing_options.truck.weight - 40000 / 2204.6226218) < 0.01);
+  assert.equal(body.costing_options.truck.length, 21.5);
+  const tonnes = (cargo: number | null) => valhallaRequest([], cargo).costing_options.truck.weight;
+  assert.equal(body.costing_options.truck.weight, 36.287);   // cargo alone never makes the truck look lighter than 80,000 lb
+  assert.equal(tonnes(null), 36.287);
+  assert.ok(Math.abs(tonnes(48000) - 83000 / 2204.6226218) < 0.01);
   assert.equal(body.directions_options.units, "miles");
 });
 
