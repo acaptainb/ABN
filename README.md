@@ -25,6 +25,25 @@ Open http://localhost:3000 and create the first admin account.
 
 Tests: `ingest/.venv/bin/python -m pytest ingest/tests`
 
+## Mac
+
+ABN lives on the external disk. Plug that disk in before you start.
+
+**Start once:** double-click `ABN.command`. It starts ABN and opens http://localhost:3000 in Chrome. Use Chrome: Safari will not keep you signed in on a plain http address.
+
+**Start at login:** in Terminal, from the ABN folder:
+
+```bash
+./scripts/mac/abn.sh install
+```
+
+After that, ABN starts by itself when you log in. If macOS asks to use the external disk, click **Allow**. If the disk is not plugged in yet, ABN waits for it.
+
+**Stop:** `./scripts/mac/abn.sh stop`  
+**Demo (fake data):** `./scripts/mac/abn.sh demo start` then open http://localhost:3001
+
+The database is already a Homebrew service. ABN checks it; it does not start or stop it.
+
 ## Windows
 
 Install PostgreSQL 18, Python 3.13, and Node 22. Add `C:\Program Files\PostgreSQL\18\bin` to PATH so `psql` is available. The PostgreSQL service has to be running.
