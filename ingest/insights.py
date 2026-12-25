@@ -441,6 +441,8 @@ def collect(conn) -> list[Finding]:
                c.truck_net_cents - coalesce(c.overhead_share_cents, 0) cur_cents
           from truck_month_pnl_alloc c left join truck_month_pnl_alloc p on p.truck_id = c.truck_id and p.month = c.month - interval '1 month'
          where c.month = date_trunc('month', current_date) - interval '1 month' and c.load_count > 0 and p.load_count > 0       -- not a month that wasn't entered
+           -- a first import that starts mid-month makes that month look smaller than the next: wait until both months were fully on the books
+           and (select min(l.pu_date) from valid_loads l where l.truck_id = c.truck_id) <= (c.month - interval '1 month')::date
            -- an owner-operator's costs come back when the settlement is approved: until both months are, the two can't be compared
            and (c.ownership <> 'owner_op' or (c.recovered_cents > 0 and p.recovered_cents > 0))"""))
     found += idle_trucks(q("""

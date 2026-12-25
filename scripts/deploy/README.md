@@ -11,13 +11,15 @@
    ```
 4. Point **Cloudflare Tunnel** (`cloudflared`) to `http://127.0.0.1:3000`, exposing only `/portal`, `/track/*`, `/customer/*`, `/site/*`, and `/api/site/*` publicly; put `/`, `/admin/*`, `/dispatch/*`, `/finance/*`, `/settlements/*`, and `/api/*` behind **Cloudflare Access** or **Tailscale**.
 
-## macOS (`launchd`)
-1. Copy `com.abn.web.plist` and `com.abn.worker.plist` into `~/Library/LaunchAgents/` (adjusting paths if not `/Users/captain/ABN`).
-2. Load:
-   ```bash
-   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.abn.web.plist
-   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.abn.worker.plist
-   ```
+## macOS
+Use the Mac scripts, not launchd plists in this folder. From the ABN folder on the external disk:
+
+```bash
+./scripts/mac/abn.sh install    # start at login
+./scripts/mac/abn.sh start      # or double-click ABN.command
+```
+
+See the Mac section in the main README.
 
 ## Phone alerts
 Nothing to set up: the key is made on first use and kept in `data/push-keys.json`. They need the HTTPS address, and on an iPhone ABN must be added to the Home Screen first.

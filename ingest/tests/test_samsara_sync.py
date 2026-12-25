@@ -17,9 +17,26 @@ TOKEN = "samsara_api_test_not_a_real_token"
 SP = "samsara_test"
 
 
+def free_unit(db, unit):
+    """A demo copy already uses 101–112. Rename that truck for this rolled-back test."""
+    db.c.execute("update trucks set unit_no = unit_no || '-held-' || id::text where unit_no = %s", (unit,))
+
+
+def claim_unit(db, truck, unit):
+    free_unit(db, unit)
+    db.c.execute("update trucks set unit_no = %s where id = %s", (unit, truck))
+
+
+def new_truck(db, unit):
+    free_unit(db, unit)
+    return db.truck(unit)
+
+
 @pytest.fixture
 def box(db, monkeypatch):
     db.c.execute("select set_config('app.worker', '1', true)")
+    for v in FLEET:
+        free_unit(db, v["name"])
     httpd = serve()
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
     monkeypatch.setenv("ABN_SAMSARA_URL", base)
@@ -83,9 +100,9 @@ def test_paging_matching_gps_faults_and_maintenance(box, db):
     vin(db, db.t2, FLEET[1])
     unit = db.truck("SG-UNIT")
     plate = db.truck("SG-PLATE")
-    db.c.execute("update trucks set unit_no = %s where id = %s", (FLEET[2]["name"], unit))
+    claim_unit(db, unit, FLEET[2]["name"])
     db.c.execute("update trucks set plate = %s, vin = 'DIFFERENTVIN00001' where id = %s", (FLEET[3]["licensePlate"], plate))
-    taken = db.truck("105")
+    taken = new_truck(db, "105")
     db.c.execute("update trucks set vin = %s where id = %s", (FLEET[4]["vin"], taken))
     account(db)
     db.c.execute("insert into samsara_vehicles (account_id, samsara_id, name, truck_id, match, match_reason) values ((select id from samsara_accounts), 'already', 'x', %s, 'confirmed', 'chosen by hand')", (taken,))
@@ -361,7 +378,7 @@ def test_unmatch_by_hand_is_left_alone(box, db):
 
 def test_a_choice_made_during_a_round_wins(box, db, monkeypatch):
     unit = db.truck("SG-UNIT")
-    db.c.execute("update trucks set unit_no = %s where id = %s", (FLEET[2]["name"], unit))
+    claim_unit(db, unit, FLEET[2]["name"])
     account(db)
     box.run()
     real = samsara.decide_vehicle

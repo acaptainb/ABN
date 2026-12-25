@@ -122,8 +122,10 @@ def phone(db, tmp_path, monkeypatch):  # noqa: F811
 
 
 def add_load(f, number="T25-1", person=None, status="dispatched", arrived=None, appt=None):
+    # Company day, not the database calendar: after midnight Eastern, Chicago can still be yesterday.
+    today = f.v("select (now() at time zone app.org_tz())::date")
     load = f.v("""insert into loads (entity_id, truck_id, person_id, load_number, pu_date, source, dispatch_status, revenue_cents, status, reefer_temp_f)
-                  values (%s,%s,%s,%s,current_date,'dispatch',%s,245000,'completed',-10) returning id""", f.ent, f.t1, person or f.anna, number, status)
+                  values (%s,%s,%s,%s,%s,'dispatch',%s,245000,'completed',-10) returning id""", f.ent, f.t1, person or f.anna, number, today, status)
     stops = [f.v("insert into load_stops (load_id, seq, kind, facility, city, state, appt_start, arrived_at) values (%s,%s,%s,%s,%s,%s,%s,%s) returning id",
                  load, i, k, fac, c, s, a, arr) for i, k, fac, c, s, a, arr in
              ((1, "pickup", "Prairie Cold", "Joliet", "IL", appt or "2026-12-14T14:00Z", arrived), (2, "delivery", "Lone Star DC", "Dallas", "TX", None, None))]
