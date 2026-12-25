@@ -17,6 +17,8 @@ export default async function AdminHome() {
   }), ...([...new Set(SECTIONS.map((s) => secPerms(s).view))] as Perm[]));
 
   const visible = SECTIONS.filter((s) => has(u, secPerms(s).view as Perm, secPerms(s).edit as Perm));
+  const canFleetList =
+    has(u, "fleet.create", "fleet.edit") && has(u, "drivers.create", "drivers.edit") && has(u, "settlements.edit");
   const groups = ["Fleet", "Money", "System"] as const;
   return (
     <>
@@ -39,6 +41,14 @@ export default async function AdminHome() {
           <section key={g}>
             <h3 style={{ margin: "6px 0 10px" }}>{g}</h3>
             <div className="grid g3">
+              {g === "Fleet" && canFleetList && (
+                <Link href="/admin/fleet-list" className="panel hover:bg-[#18181B] transition-colors">
+                  <h2>Load fleet list</h2>
+                  <p className="muted small mt-1" style={{ marginBottom: 0 }}>
+                    Upload one Excel file with all trucks, drivers, pay and trailers.
+                  </p>
+                </Link>
+              )}
               {visible.filter((s) => s.group === g).map((s) => (
                 <Link key={s.key} href={`/admin/${s.key}`} className="panel hover:bg-[#18181B] transition-colors">
                   <h2>{s.title}</h2>
