@@ -99,6 +99,7 @@ def main(argv=None) -> int:
     sh.add_argument("--truck")
     sub.add_parser("telegram")      # the Telegram bot alone (the worker runs it too)
     sub.add_parser("ai-queue")      # run queued AI jobs now
+    sub.add_parser("fleet-list-template")
     a = p.parse_args(argv)
     if a.cmd == "worker":           # long-running; no single user, logs to stderr
         from .worker import main as worker_main
@@ -124,13 +125,23 @@ def main(argv=None) -> int:
     try:
         with connect() as conn:
             if a.cmd == "import":
-                from .importers import IMPORTERS
-                from .importers.base import run_import
-                if a.source not in IMPORTERS:
-                    out = {"error": f"unknown source {a.source}"}
+                if a.source == "fleet_list":
+                    from .importers.fleet_list import run_fleet_list
+                    out = run_fleet_list(conn, Path(a.file), a.mode)
+                    if a.mode == "preview" or out.get("error"):
+                        conn.rollback()
                 else:
-                    out = run_import(IMPORTERS[a.source](), conn, Path(a.file), a.filename or Path(a.file).name, a.mode,
-                                     account_id=a.account_id, entity_id=a.entity_id)
+                    from .importers import IMPORTERS
+                    from .importers.base import run_import
+                    if a.source not in IMPORTERS:
+                        out = {"error": f"unknown source {a.source}"}
+                    else:
+                        out = run_import(IMPORTERS[a.source](), conn, Path(a.file), a.filename or Path(a.file).name, a.mode,
+                                         account_id=a.account_id, entity_id=a.entity_id)
+            elif a.cmd == "fleet-list-template":
+                import base64
+                from .importers.fleet_list import build_template_bytes
+                out = {"filename": "abn-fleet-list.xlsx", "base64": base64.b64encode(build_template_bytes(conn)).decode("ascii")}
             elif a.cmd == "telegram-import":
                 from .telegram_history import NotAnExport, run as telegram_import
                 try:
