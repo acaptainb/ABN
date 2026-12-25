@@ -75,6 +75,15 @@ cap_log() {
   fi
 }
 
+# While the programs run they keep writing to the same file, so shorten it in place.
+trim_logs() {
+  local f
+  for f in "$DATA"/*.log; do
+    [[ -f "$f" ]] || continue
+    if (( $(wc -c <"$f") > LOG_CAP_BYTES )); then cp -f "$f" "$f.1"; : >"$f"; fi
+  done
+}
+
 log_file() {
   local f="$DATA/$1.log"
   cap_log "$f"
@@ -101,6 +110,22 @@ ours() {
 
 save_pid() { echo "$2" >"$RUN/$1.pid"; }
 
+# launch NAME FOLDER COMMAND...  "exec" matters: the saved pid must be the program itself, not a shell around it.
+launch() {
+  local name="$1" dir="$2" log
+  shift 2
+  log="$(log_file "$name")"
+  ( cd "$dir" && exec nohup "$@" ) >>"$log" 2>&1 </dev/null &
+  save_pid "$name" $!
+}
+
+# A program and everything it started (npx → next → its workers).
+family() {
+  local c
+  for c in $(pgrep -P "$1" 2>/dev/null || true); do family "$c"; done
+  echo "$1"
+}
+
 clear_pid() { rm -f "$RUN/$1.pid"; }
 
 port_pid() {
@@ -111,10 +136,13 @@ stop_ours() {
   local name="$1" needle="$2" pid
   pid="$(read_pid "$name")"
   if ours "$name" "$needle"; then
-    kill "$pid" 2>/dev/null || true
-    local i=0
-    while pid_alive "$pid" && (( i < 20 )); do sleep 0.25; i=$((i + 1)); done
-    pid_alive "$pid" && kill -9 "$pid" 2>/dev/null || true
+    local all p i=0
+    all="$(family "$pid")"
+    for p in $all; do kill "$p" 2>/dev/null || true; done
+    for p in $all; do
+      while pid_alive "$p" && (( i < 40 )); do sleep 0.25; i=$((i + 1)); done
+      if pid_alive "$p"; then kill -9 "$p" 2>/dev/null || true; fi
+    done
   elif pid_alive "$pid"; then
     err "$name pid $pid is not the process ABN started; leaving it alone."
   fi
@@ -175,8 +203,7 @@ start_ollama() {
     return 0
   fi
   say "Starting Ollama..."
-  nohup /opt/homebrew/bin/ollama serve >>"$(log_file ollama)" 2>&1 &
-  save_pid ollama $!
+  launch ollama "$ROOT" /opt/homebrew/bin/ollama serve
   local i=0
   until ollama_up; do
     if (( i >= 30 )); then
@@ -206,8 +233,7 @@ start_valhalla() {
     return 0
   fi
   say "Starting Valhalla..."
-  nohup "$VALHALLA_BIN" "$VALHALLA_CONFIG" >>"$(log_file valhalla)" 2>&1 &
-  save_pid valhalla $!
+  launch valhalla "$ROOT" "$VALHALLA_BIN" "$VALHALLA_CONFIG" "$VALHALLA_THREADS"
 }
 
 worker_running() {
@@ -229,11 +255,11 @@ start_worker() {
     exit 1
   fi
   say "Starting the Python worker..."
-  (cd "$ROOT" && nohup "$PY" -m ingest worker >>"$(log_file worker)" 2>&1 & echo $! >"$RUN/worker.pid")
+  launch worker "$ROOT" "$PY" -m ingest worker
 }
 
 start_web() {
-  if ours web "next start"; then
+  if ours web "next"; then
     say "Website is already running."
     return 0
   fi
@@ -241,10 +267,10 @@ start_web() {
   taken="$(port_pid "$PORT")"
   if [[ -n "$taken" ]]; then
     err "Port $PORT is already in use by pid $taken, which ABN did not start."
-    exit 1
+    return 1
   fi
   say "Starting the website on 127.0.0.1:$PORT..."
-  (cd "$WEB" && nohup ./node_modules/.bin/next start -H 127.0.0.1 -p "$PORT" >>"$(log_file web)" 2>&1 & echo $! >"$RUN/web.pid")
+  launch web "$WEB" ./node_modules/.bin/next start -H 127.0.0.1 -p "$PORT"      # it renames itself to "next-server (v…)"
 }
 
 health_ok() {
@@ -274,6 +300,7 @@ wait_health() {
 cmd_start() {
   wait_for_ssd
   ensure_dirs
+  rm -f "$RUN/stopped"
   load_env
   check_postgres
   start_ollama
@@ -285,7 +312,9 @@ cmd_start() {
 }
 
 cmd_stop() {
-  stop_ours web "next start"
+  ensure_dirs
+  touch "$RUN/stopped"      # tells the login helper to leave ABN off until the next start or login
+  stop_ours web "next"
   stop_ours worker "ingest worker"
   stop_ours valhalla "valhalla_service"
   stop_ours ollama "ollama serve"
@@ -318,7 +347,7 @@ cmd_demo_start() {
   wait_for_ssd
   ensure_dirs
   if [[ -n "$(port_pid "$DEMO_PORT")" ]]; then
-    if ours demo "next" || ours demo "demo-server"; then
+    if ours demo "n"; then
       say "Demo is already running."
     else
       err "Port $DEMO_PORT is already in use by a program ABN did not start."
@@ -327,13 +356,13 @@ cmd_demo_start() {
     return 0
   fi
   say "Starting the demo on 127.0.0.1:$DEMO_PORT..."
-  nohup /bin/bash "$ROOT/scripts/demo-server.sh" >>"$(log_file demo)" 2>&1 &
-  save_pid demo $!
+  launch demo "$ROOT" /bin/bash "$ROOT/scripts/demo-server.sh"
   say "Demo: http://localhost:$DEMO_PORT"
 }
 
 cmd_demo_stop() {
-  stop_ours demo "next"
+  ensure_dirs
+  stop_ours demo "n"      # npm, npx, node or next, depending on the moment
   say "Demo stopped if this script had started it."
 }
 
@@ -403,7 +432,9 @@ cmd_supervise() {
   cmd_start
   while true; do
     sleep 15
-    ours web "next start" || start_web
+    [[ -f "$RUN/stopped" ]] && continue
+    trim_logs
+    ours web "next" || start_web || true
     worker_running || start_worker
     ollama_up || start_ollama
     if [[ -f "$VALHALLA_CONFIG" ]] && [[ -z "$(port_pid "$VALHALLA_PORT")" ]]; then

@@ -17,6 +17,7 @@ VALHALLA_BIN="${VALHALLA_BIN:-/Volumes/ssd/apps-data/valhalla/venv/lib/python3.1
 VALHALLA_CONFIG="${VALHALLA_CONFIG:-/Volumes/ssd/apps-data/valhalla/valhalla.json}"
 VALHALLA_HOST="127.0.0.1"
 VALHALLA_PORT="${VALHALLA_PORT:-8002}"
+VALHALLA_THREADS="${VALHALLA_THREADS:-2}"
 
 # Log files under data/mac/ (gitignored). Rotate when a file grows past this many bytes.
 LOG_CAP_BYTES="${LOG_CAP_BYTES:-5242880}"
