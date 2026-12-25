@@ -18,7 +18,7 @@ LABEL="com.abn.mac"
 AGENT_DIR="${HOME}/Library/LaunchAgents"
 AGENT_PLIST="$AGENT_DIR/${LABEL}.plist"
 SUPPORT="${HOME}/Library/Application Support/ABN"
-BOOTSTRAP="$SUPPORT/login-start.sh"
+HELPER="$SUPPORT/ABN Helper.app"      # tiny; on the internal disk because it waits for the SSD
 AGENT_LOG_DIR="${HOME}/Library/Logs/ABN"
 SSD="/Volumes/ssd"
 
@@ -366,10 +366,32 @@ cmd_demo_stop() {
   say "Demo stopped if this script had started it."
 }
 
-write_bootstrap() {
+build_helper() {
   mkdir -p "$SUPPORT" "$AGENT_LOG_DIR"
-  sed "s|__ABN_ROOT__|$ROOT|g" "$HERE/login-start.sh" >"$BOOTSTRAP"
-  chmod 755 "$BOOTSTRAP"
+  local new="$DATA/helper" src="$HERE/helper.c"
+  # Rebuilding changes its signature, and macOS would ask for the disk again: only when the source changed.
+  if [[ -x "$HELPER/Contents/MacOS/abn-helper" ]] && cmp -s "$src" "$HELPER/Contents/Resources/helper.c" \
+    && grep -qF "$ROOT" "$HELPER/Contents/Resources/root"; then return 0; fi
+  command -v clang >/dev/null || { err "Apple's command line tools are missing. Run: xcode-select --install"; exit 1; }
+  rm -rf "$HELPER"
+  mkdir -p "$HELPER/Contents/MacOS" "$HELPER/Contents/Resources"
+  clang -O2 -Wall -DABN_ROOT="\"$ROOT\"" -o "$HELPER/Contents/MacOS/abn-helper" "$src"
+  cp "$src" "$HELPER/Contents/Resources/helper.c"
+  echo "$ROOT" >"$HELPER/Contents/Resources/root"
+  cat >"$HELPER/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>com.abn.helper</string>
+  <key>CFBundleName</key><string>ABN Helper</string>
+  <key>CFBundleExecutable</key><string>abn-helper</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSUIElement</key><true/>
+  <key>NSRemovableVolumesUsageDescription</key><string>ABN and its files are on the external SSD.</string>
+</dict></plist>
+EOF
+  codesign --force --sign - "$HELPER"
 }
 
 write_plist() {
@@ -383,8 +405,7 @@ write_plist() {
   <string>${LABEL}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/bin/bash</string>
-    <string>${BOOTSTRAP}</string>
+    <string>${HELPER}/Contents/MacOS/abn-helper</string>
   </array>
   <key>RunAtLoad</key>
   <true/>
@@ -409,7 +430,7 @@ EOF
 cmd_install() {
   wait_for_ssd
   ensure_dirs
-  write_bootstrap
+  build_helper
   write_plist
   if [[ "${ABN_MAC_SKIP_LAUNCHCTL:-}" == 1 ]]; then
     say "Wrote $AGENT_PLIST (launchctl skipped)."
@@ -424,7 +445,8 @@ cmd_uninstall() {
   if [[ "${ABN_MAC_SKIP_LAUNCHCTL:-}" != 1 ]]; then
     launchctl bootout "gui/$(id -u)/${LABEL}" 2>/dev/null || true
   fi
-  rm -f "$AGENT_PLIST" "$BOOTSTRAP"
+  rm -f "$AGENT_PLIST"
+  rm -rf "$HELPER"
   say "Login start removed."
 }
 
