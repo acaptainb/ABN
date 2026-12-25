@@ -9,6 +9,7 @@ import { dwellLabel, positionFreshnessText, truckColor } from "@/lib/map-labels"
 import { positionSourceLabel } from "@/lib/samsara";
 import { isEstimateRoute, planLeg, type Leg } from "@/lib/truck-route";
 import { parseRoutePolyline } from "./polyline";
+import { loadBasemapStyle, mapPixelRatio } from "@/lib/basemap";
 
 // MapLibre v6 runs map rendering work in a web worker; let the bundler emit it as an asset.
 maplibregl.setWorkerUrl(new URL("maplibre-gl/dist/maplibre-gl-worker.mjs", import.meta.url).toString());
@@ -84,11 +85,6 @@ export type MapKpis = {
 };
 
 type Trail = [string, number, number, number | null][];
-
-const STYLES = {
-  dark: "https://tiles.openfreemap.org/styles/dark",
-  streets: "https://tiles.openfreemap.org/styles/liberty",
-};
 
 const STATE: Record<LiveTruck["state"], [string, string]> = {
   moving: ["Moving", "#10B981"],
@@ -223,7 +219,7 @@ export function MapView({
   const overlayMarkers = useRef<OverlayMarkerMeta[]>([]);
   const layoutRaf = useRef<number | null>(null);
 
-  const [style, setStyle] = useState<keyof typeof STYLES>("dark");
+  const [style, setStyle] = useState<"dark" | "streets">("dark");
   const [showFills, setShowFills] = useState(true);
   const [showRoutes, setShowRoutes] = useState(true);
   const [showFraudArcs, setShowFraudArcs] = useState(true);
@@ -252,32 +248,39 @@ export function MapView({
 
   useEffect(() => {
     if (!el.current) return;
-    const m = new maplibregl.Map({
-      container: el.current,
-      style: STYLES[style],
-      center: [-95.7, 37.1],
-      zoom: 3.7,
-      minZoom: 2,
-      maxZoom: 19,
-      pitch: 0,
-      maxPitch: 0,
-      dragRotate: false,
-      pitchWithRotate: false,
-      attributionControl: { compact: true },
+    let cancelled = false;
+    let m: maplibregl.Map | null = null;
+    void loadBasemapStyle(style).then((basemap) => {
+      if (cancelled || !el.current) return;
+      m = new maplibregl.Map({
+        container: el.current,
+        style: basemap,
+        center: [-95.7, 37.1],
+        zoom: 3.7,
+        minZoom: 2,
+        maxZoom: 19,
+        pitch: 0,
+        maxPitch: 0,
+        dragRotate: false,
+        pitchWithRotate: false,
+        pixelRatio: mapPixelRatio(),
+        attributionControl: { compact: true },
+      });
+      m.touchZoomRotate.disableRotation();
+      m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+      m.addControl(new maplibregl.FullscreenControl(), "top-right");
+      m.addControl(new maplibregl.ScaleControl({ unit: "imperial" }), "bottom-right");
+      m.on("load", () => setReady((n) => n + 1));
+      map.current = m;
     });
-    m.touchZoomRotate.disableRotation();
-    m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-    m.addControl(new maplibregl.FullscreenControl(), "top-right");
-    m.addControl(new maplibregl.ScaleControl({ unit: "imperial" }), "bottom-right");
-    m.on("load", () => setReady((n) => n + 1));
-    map.current = m;
     return () => {
+      cancelled = true;
       if (layoutRaf.current != null) cancelAnimationFrame(layoutRaf.current);
       truckMarkers.current.forEach((mk) => mk.marker.remove());
       truckMarkers.current = [];
       overlayMarkers.current.forEach((mk) => mk.marker.remove());
       overlayMarkers.current = [];
-      m.remove();
+      m?.remove();
       map.current = null;
     };
   }, [style]);

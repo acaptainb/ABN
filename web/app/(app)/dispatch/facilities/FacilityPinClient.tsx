@@ -7,6 +7,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { Badge } from "@/components/ui/badge";
 import { MapPin, Check } from "lucide-react";
 import { saveFacilityPin } from "./actions";
+import { loadBasemapStyle, mapPixelRatio } from "@/lib/basemap";
 
 maplibregl.setWorkerUrl(new URL("maplibre-gl/dist/maplibre-gl-worker.mjs", import.meta.url).toString());
 
@@ -25,8 +26,6 @@ export type FacilityRow = {
   notes: string | null;
   stop_count: number;
 };
-
-const OPENFREEMAP_DARK = "https://tiles.openfreemap.org/styles/dark";
 
 export function FacilityPinClient({
   rows,
@@ -59,40 +58,48 @@ export function FacilityPinClient({
   const mapEl = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
+  const [mapReady, setMapReady] = useState(0);
 
   useEffect(() => {
     if (!mapEl.current || mapRef.current) return;
+    let cancelled = false;
     const initLat = Number(lat) || 41.8781;
     const initLon = Number(lon) || -87.6298;
-    const map = new maplibregl.Map({
-      container: mapEl.current,
-      style: OPENFREEMAP_DARK,
-      center: [initLon, initLat],
-      zoom: sel?.lat != null ? 13 : 4,
+    void loadBasemapStyle("dark").then((basemap) => {
+      if (cancelled || !mapEl.current || mapRef.current) return;
+      const map = new maplibregl.Map({
+        container: mapEl.current,
+        style: basemap,
+        center: [initLon, initLat],
+        zoom: sel?.lat != null ? 13 : 4,
+        pixelRatio: mapPixelRatio(),
+      });
+      map.addControl(new maplibregl.NavigationControl(), "top-right");
+
+      const marker = new maplibregl.Marker({ color: "#10b981", draggable: canEdit })
+        .setLngLat([initLon, initLat])
+        .addTo(map);
+
+      marker.on("dragend", () => {
+        const p = marker.getLngLat();
+        setLat(p.lat.toFixed(6));
+        setLon(p.lng.toFixed(6));
+      });
+
+      map.on("click", (e: maplibregl.MapMouseEvent) => {
+        if (!canEdit) return;
+        marker.setLngLat(e.lngLat);
+        setLat(e.lngLat.lat.toFixed(6));
+        setLon(e.lngLat.lng.toFixed(6));
+      });
+
+      mapRef.current = map;
+      markerRef.current = marker;
+      setMapReady((n) => n + 1);
     });
-    map.addControl(new maplibregl.NavigationControl(), "top-right");
-
-    const marker = new maplibregl.Marker({ color: "#10b981", draggable: canEdit })
-      .setLngLat([initLon, initLat])
-      .addTo(map);
-
-    marker.on("dragend", () => {
-      const p = marker.getLngLat();
-      setLat(p.lat.toFixed(6));
-      setLon(p.lng.toFixed(6));
-    });
-
-    map.on("click", (e: maplibregl.MapMouseEvent) => {
-      if (!canEdit) return;
-      marker.setLngLat(e.lngLat);
-      setLat(e.lngLat.lat.toFixed(6));
-      setLon(e.lngLat.lng.toFixed(6));
-    });
-
-    mapRef.current = map;
-    markerRef.current = marker;
     return () => {
-      map.remove();
+      cancelled = true;
+      mapRef.current?.remove();
       mapRef.current = null;
       markerRef.current = null;
     };
@@ -107,7 +114,7 @@ export function FacilityPinClient({
     if (!map || !marker || !Number.isFinite(nLat) || !Number.isFinite(nLon)) return;
     marker.setLngLat([nLon, nLat]);
     map.easeTo({ center: [nLon, nLat], zoom: sel?.lat != null ? 13 : 5, duration: 400 });
-  }, [lat, lon, sel?.id, sel?.lat]);
+  }, [lat, lon, sel?.id, sel?.lat, mapReady]);
 
   return (
     <div className="grid g-wide" style={{ gridTemplateColumns: "minmax(260px, 340px) minmax(0, 1fr)" }}>
